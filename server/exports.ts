@@ -12,6 +12,7 @@ import path from 'path';
 import PDFDocument from 'pdfkit';
 import sharp from 'sharp';
 import { formatCAD } from '../shared/format.ts';
+import { formatDownPaymentPct } from '../shared/downPayment.ts';
 import { hexToArgb, normalizeHexDisplay } from '../shared/hex.ts';
 import { sizesColumnLines } from '../shared/sizeCounts.ts';
 import { formatMaterialSizeLine, formatSizeLabel } from '../shared/size.ts';
@@ -1026,6 +1027,8 @@ export interface ExportQuotePayload {
   quote_date: string;
   customer_name: string | null;
   seller_name?: string | null;
+  /** Down Payment share of the Grand Total; absent when none was agreed. */
+  down_payment_pct?: number | null;
   total_cents: number;
   items: Array<{
     product_name: string;
@@ -1325,29 +1328,63 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     { compactContact: true }
   );
 
-  // Customer & Quote metadata card — four columns: quote number, date,
-  // customer and seller, with a clear gap between the customer and seller
-  // columns so the values never overlap (each ellipsized within its own width).
+  // Customer & Quote metadata card: quote number, date, customer and seller, with a
+  // clear gap between the customer and seller columns so the values never overlap
+  // (each ellipsized within its own width). A Down Payment adds a fifth column right
+  // of SELLER, which then shifts left to make room; without one the card keeps the
+  // four-column geometry, with nothing drawn in the free fifth slot.
+  const downPaymentPct = typeof quote.down_payment_pct === 'number' ? quote.down_payment_pct : null;
+  const hasDownPayment = downPaymentPct !== null;
+  const meta = hasDownPayment
+    ? {
+        quoteNumber: { x: 54, w: 104 },
+        date: { x: 172, w: 70 },
+        customer: { x: 256, w: 104 },
+        seller: { x: 374, w: 96 },
+        downPayment: { x: 484, w: 74 },
+      }
+    : {
+        quoteNumber: { x: 54, w: 128 },
+        date: { x: 192, w: 88 },
+        customer: { x: 290, w: 128 },
+        seller: { x: 428, w: 130 },
+        downPayment: null,
+      };
+
+  // With five columns each value is narrower, so a value stays on its single line
+  // (ellipsised) instead of wrapping past the 50pt card. Without a Down Payment the
+  // boxes are exactly today's, so the four-column header renders unchanged.
+  const plainBox = (col: { w: number }) =>
+    hasDownPayment ? { width: col.w, height: 14 } : { width: col.w };
+  const ellipsisBox = (col: { w: number }) =>
+    hasDownPayment ? { width: col.w, height: 14, ellipsis: true } : { width: col.w, ellipsis: true };
+
   doc.rect(40, y, doc.page.width - 80, 50).fillAndStroke(NEUTRAL_BG, '#E2E8F0');
   doc.font('Helvetica-Bold').fontSize(9).fillColor(TEXT_MUTED);
-  doc.text('QUOTE NUMBER', 54, y + 10);
-  doc.text('DATE', 192, y + 10);
-  doc.text('CUSTOMER', 290, y + 10);
-  doc.text('SELLER', 428, y + 10);
+  doc.text('QUOTE NUMBER', meta.quoteNumber.x, y + 10);
+  doc.text('DATE', meta.date.x, y + 10);
+  doc.text('CUSTOMER', meta.customer.x, y + 10);
+  doc.text('SELLER', meta.seller.x, y + 10);
+  if (meta.downPayment) {
+    doc.text('DOWN PAYMENT', meta.downPayment.x, y + 10);
+  }
 
   doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND_BLUE);
-  doc.text(quote.quote_number, 54, y + 25, { width: 128 });
+  doc.text(quote.quote_number, meta.quoteNumber.x, y + 25, plainBox(meta.quoteNumber));
   doc.font('Helvetica').fontSize(10.5).fillColor(TEXT_DARK);
-  doc.text(quote.quote_date, 192, y + 25, { width: 88 });
+  doc.text(quote.quote_date, meta.date.x, y + 25, plainBox(meta.date));
   doc.font('Helvetica-Bold').fontSize(10.5).fillColor(TEXT_DARK);
-  doc.text(quote.customer_name?.trim() || '//', 290, y + 25, {
-    width: 128,
-    ellipsis: true,
-  });
-  doc.text(quote.seller_name?.trim() || '//', 428, y + 25, {
-    width: 130,
-    ellipsis: true,
-  });
+  doc.text(quote.customer_name?.trim() || '//', meta.customer.x, y + 25, ellipsisBox(meta.customer));
+  doc.text(quote.seller_name?.trim() || '//', meta.seller.x, y + 25, ellipsisBox(meta.seller));
+  // The fifth column carries the bare percentage only — no label text, no amount.
+  if (meta.downPayment && downPaymentPct !== null) {
+    doc.text(
+      formatDownPaymentPct(downPaymentPct),
+      meta.downPayment.x,
+      y + 25,
+      ellipsisBox(meta.downPayment)
+    );
+  }
 
   y += 64;
 

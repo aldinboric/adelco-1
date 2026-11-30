@@ -67,6 +67,8 @@ export interface IssuedQuoteRow {
   quote_date: string;
   customer_name: string | null;
   seller_name: string | null;
+  /** The Down Payment share of the Grand Total, or null when none was agreed. */
+  down_payment_pct: number | null;
   total_cents: number;
   created_by: string | null;
   created_at: string;
@@ -280,6 +282,7 @@ export function initSchema(db: Database.Database): void {
   `);
 
   ensureColumn(db, 'issued_quotes', 'seller_name', 'seller_name TEXT');
+  ensureColumn(db, 'issued_quotes', 'down_payment_pct', 'down_payment_pct INTEGER');
   ensureColumn(db, 'issued_quote_items', 'additional_costs_cents', 'additional_costs_cents INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'issued_quote_items', 'additional_costs_description', 'additional_costs_description TEXT');
   ensureColumn(db, 'issued_quote_items', 'note', 'note TEXT');

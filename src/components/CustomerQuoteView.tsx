@@ -8,6 +8,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { DOWN_PAYMENT_PCTS, formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { isPreview } from '../../shared/preview.ts';
 import { formatSizeLabel, noSizeResolution, resolvePricePerLfCents } from '../../shared/size.ts';
 import type {
@@ -370,6 +371,7 @@ export function CustomerQuoteView({
           quote_date: draft.quote_date,
           customer_name: draft.customer_name.trim() || null,
           seller_name: draft.seller_name.trim() || null,
+          down_payment_pct: draft.down_payment_pct,
           items,
         }),
       });
@@ -402,6 +404,7 @@ export function CustomerQuoteView({
           quote_date: draft.quote_date,
           customer_name: draft.customer_name.trim() || null,
           seller_name: draft.seller_name.trim() || null,
+          down_payment_pct: draft.down_payment_pct,
           items,
         }),
       });
@@ -1086,14 +1089,43 @@ export function CustomerQuoteView({
                   <tr className="border-t border-slate-200 bg-slate-50/90">
                     <td colSpan={anyRowHasColorSelected ? 7 : 5} className="px-4 py-3.5 text-left">
                       <div className="flex flex-wrap items-center justify-between gap-4">
-                        <button
-                          type="button"
-                          onClick={addProductRow}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#084091] bg-white px-3.5 py-2 text-xs font-semibold text-[#084091] hover:bg-[#084091] hover:text-white transition-colors"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          Add product
-                        </button>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={addProductRow}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#084091] bg-white px-3.5 py-2 text-xs font-semibold text-[#084091] hover:bg-[#084091] hover:text-white transition-colors"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Add product
+                          </button>
+
+                          <span
+                            className="hidden h-6 w-px shrink-0 bg-slate-200 sm:block"
+                            aria-hidden="true"
+                          />
+
+                          <label className="flex shrink-0 items-center gap-2 text-xs text-slate-600">
+                            <span className="font-semibold">Down Payment</span>
+                            <select
+                              value={draft.down_payment_pct ?? ''}
+                              onChange={(e) =>
+                                onChangeDraft({
+                                  ...draft,
+                                  down_payment_pct: e.target.value === '' ? null : Number(e.target.value),
+                                })
+                              }
+                              className="h-9 rounded-lg border border-slate-300/90 bg-white px-2 text-xs font-medium text-slate-900 transition-colors focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12"
+                            >
+                              <option value="">None</option>
+                              {DOWN_PAYMENT_PCTS.map((pct) => (
+                                <option key={pct} value={pct}>
+                                  {formatDownPaymentPct(pct)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+
                         <div className="flex items-center gap-2 text-xs text-slate-500">
                           <span>{draft.items.length} item(s)</span>
                           <span className="text-slate-300" aria-hidden="true">·</span>

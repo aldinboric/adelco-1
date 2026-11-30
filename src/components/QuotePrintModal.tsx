@@ -1,4 +1,5 @@
 import { Copy, FileSpreadsheet, FileText, Printer, X } from 'lucide-react';
+import { formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { formatMaterialSizeLine } from '../../shared/size.ts';
 import type { IssuedQuoteDetail } from '../types';
 import { downloadProtectedFile } from '../utils/api';
@@ -31,6 +32,26 @@ export function QuotePrintModal({
     item,
     detailLine: formatMaterialSizeLine(item.material_type, item),
   }));
+
+  // Seller and Down Payment join the metadata row only when the Issued Quote carries
+  // them, so a quote without either keeps today's three cells.
+  const sellerName = quote.seller_name?.trim() ?? '';
+  const downPaymentPct = quote.down_payment_pct ?? null;
+  const metaCells: Array<{ label: string; value: string; mono?: boolean; strong?: boolean }> = [
+    { label: 'Customer', value: quote.customer_name || 'Walk-in / General Quote', strong: true },
+    { label: 'Quote Date', value: quote.quote_date, mono: true },
+    { label: 'Currency', value: 'CAD', mono: true, strong: true },
+    ...(sellerName ? [{ label: 'Seller', value: sellerName, strong: true }] : []),
+    ...(downPaymentPct !== null
+      ? [{ label: 'Down Payment', value: formatDownPaymentPct(downPaymentPct), mono: true, strong: true }]
+      : []),
+  ];
+  const metaGridClass =
+    metaCells.length <= 3
+      ? 'grid-cols-3'
+      : metaCells.length === 4
+        ? 'grid-cols-2 sm:grid-cols-4'
+        : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5';
 
   return (
     // The overlay is the scroll container; the inner wrapper uses min-h-full so the
@@ -125,22 +146,25 @@ export function QuotePrintModal({
             </div>
 
             {/* Quote Metadata */}
-            <div className="mt-5 grid grid-cols-3 gap-4 rounded-xl border border-slate-200/80 bg-slate-50/80 px-5 py-3.5 text-xs">
-            <div>
-              <div className="font-semibold text-slate-500">Customer</div>
-              <div className="mt-0.5 text-sm font-semibold text-slate-900">
-                {quote.customer_name || 'Walk-in / General Quote'}
-              </div>
+            <div
+              className={`mt-5 grid ${metaGridClass} gap-4 rounded-xl border border-slate-200/80 bg-slate-50/80 px-5 py-3.5 text-xs`}
+            >
+              {metaCells.map((cell, idx) => (
+                <div
+                  key={cell.label}
+                  className={idx === metaCells.length - 1 ? 'text-right' : undefined}
+                >
+                  <div className="font-semibold text-slate-500">{cell.label}</div>
+                  <div
+                    className={`mt-0.5 text-sm text-slate-900 ${cell.mono ? 'font-mono' : ''} ${
+                      cell.strong ? 'font-semibold' : ''
+                    }`}
+                  >
+                    {cell.value}
+                  </div>
+                </div>
+              ))}
             </div>
-            <div>
-              <div className="font-semibold text-slate-500">Quote Date</div>
-              <div className="mt-0.5 font-mono text-sm text-slate-900">{quote.quote_date}</div>
-            </div>
-            <div className="text-right">
-              <div className="font-semibold text-slate-500">Currency</div>
-              <div className="mt-0.5 font-mono text-sm font-semibold text-slate-900">CAD</div>
-            </div>
-          </div>
 
           {/* Snapshot Items Table */}
           <div className="mt-6 overflow-x-auto rounded-xl border border-slate-200/90">

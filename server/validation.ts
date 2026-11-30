@@ -71,6 +71,26 @@ export function parseOptionalSellerName(raw: unknown): string | null {
   return trimmed ? trimmed.slice(0, 120) : null;
 }
 
+/**
+ * Parses an optional percentage against a whitelist. Unset stays absent — `null`, never `0` —
+ * so "no Down Payment" and "0%" cannot be confused, and anything outside the offered values
+ * is refused rather than stored.
+ */
+export function parseOptionalPct(
+  raw: unknown,
+  allowed: readonly number[],
+  label = 'Percentage'
+): number | null {
+  // An empty form value means "not chosen", whether it arrives as null, '' or blanks.
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw === 'string' && raw.trim() === '') return null;
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.trim()) : Number.NaN;
+  if (!Number.isInteger(n) || !allowed.includes(n)) {
+    throw new ValidationError(`${label} must be ${allowed.map((pct) => `${pct}%`).join(' or ')}, or left unset.`);
+  }
+  return n;
+}
+
 export interface ValidatedQuoteLine {
   source_product_id: number;
   source_color_id: number;

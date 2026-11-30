@@ -1,4 +1,5 @@
 import { type Request, type Response, Router } from 'express';
+import { DOWN_PAYMENT_PCTS } from '../../shared/downPayment.ts';
 import { resolveCopiedSize } from '../../shared/size.ts';
 import { type AuthenticatedRequest, requireAuth, requirePermission } from '../auth.ts';
 import {
@@ -23,6 +24,7 @@ import {
   EXCEL_MIME,
   parseIsoDate,
   parseOptionalCustomerName,
+  parseOptionalPct,
   parseOptionalSellerName,
   parsePositiveInt,
   sendBufferDownload,
@@ -113,6 +115,7 @@ function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuoteP
   const quoteDate = parseIsoDate(body.quote_date);
   const customerName = parseOptionalCustomerName(body.customer_name);
   const sellerName = parseOptionalSellerName(body.seller_name);
+  const downPaymentPct = parseOptionalPct(body.down_payment_pct, DOWN_PAYMENT_PCTS, 'Down Payment');
   const { items, totalCents } = validateAndBuildQuoteLines(body.items, { requireAvailable: false });
 
   return {
@@ -120,6 +123,7 @@ function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuoteP
     quote_date: quoteDate,
     customer_name: customerName,
     seller_name: sellerName,
+    down_payment_pct: downPaymentPct,
     total_cents: totalCents,
     items,
   };
@@ -207,6 +211,11 @@ export function createQuoteRouter(): Router {
         const quoteDate = parseIsoDate(req.body?.quote_date);
         const customerName = parseOptionalCustomerName(req.body?.customer_name);
         const sellerName = parseOptionalSellerName(req.body?.seller_name);
+        const downPaymentPct = parseOptionalPct(
+          req.body?.down_payment_pct,
+          DOWN_PAYMENT_PCTS,
+          'Down Payment'
+        );
         const { items: validatedItems, totalCents } = validateAndBuildQuoteLines(req.body?.items, {
           requireAvailable: true,
         });
@@ -218,9 +227,18 @@ export function createQuoteRouter(): Router {
 
           const quoteInfo = db
             .prepare(
-              'INSERT INTO issued_quotes (quote_number, quote_date, customer_name, seller_name, total_cents, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+              'INSERT INTO issued_quotes (quote_number, quote_date, customer_name, seller_name, down_payment_pct, total_cents, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
             )
-            .run(quoteNumber, quoteDate, customerName, sellerName, totalCents, req.authUser?.username ?? null, now);
+            .run(
+              quoteNumber,
+              quoteDate,
+              customerName,
+              sellerName,
+              downPaymentPct,
+              totalCents,
+              req.authUser?.username ?? null,
+              now
+            );
 
           const quoteId = Number(quoteInfo.lastInsertRowid);
           const insertItem = db.prepare(`
@@ -287,6 +305,16 @@ export function createQuoteRouter(): Router {
         return;
       }
 
+      // A copy restores the agreed terms, so a stored percentage the whitelist would
+      // have refused is surfaced instead of being carried into the new draft.
+      let downPaymentPct: number | null;
+      try {
+        downPaymentPct = parseOptionalPct(quote.down_payment_pct, DOWN_PAYMENT_PCTS, 'Down Payment');
+      } catch (err) {
+        res.status(400).json({ error: errorMessageOrLog(err, 'Failed to copy quote.', 'Failed to copy quote:') });
+        return;
+      }
+
       const oldItems = db
         .prepare('SELECT * FROM issued_quote_items WHERE quote_id = ? ORDER BY id ASC')
         .all(id) as IssuedQuoteItemRow[];
@@ -339,6 +367,7 @@ export function createQuoteRouter(): Router {
       res.json({
         customer_name: quote.customer_name ?? '',
         seller_name: quote.seller_name ?? '',
+        down_payment_pct: downPaymentPct,
         quote_date: new Date().toISOString().slice(0, 10),
         source_quote_number: quote.quote_number,
         items: draftItems,
@@ -396,6 +425,7 @@ export function createQuoteRouter(): Router {
         quote_date: quote.quote_date,
         customer_name: quote.customer_name,
         seller_name: quote.seller_name,
+        down_payment_pct: quote.down_payment_pct ?? null,
         total_cents: quote.total_cents,
         items,
       };

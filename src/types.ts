@@ -95,6 +95,8 @@ export interface QuoteDraftState {
   customer_name: string;
   seller_name: string;
   quote_date: string;
+  /** Chosen Down Payment percentage, or null when the quote leaves it unset. */
+  down_payment_pct: number | null;
   items: QuoteDraftItem[];
   copiedFromQuoteNumber?: string | null;
 }
@@ -117,6 +119,8 @@ export interface IssuedQuote {
   quote_date: string;
   customer_name: string | null;
   seller_name: string | null;
+  /** Snapshotted Down Payment share of the Grand Total, or null when none was agreed. */
+  down_payment_pct: number | null;
   total_cents: number;
   created_by: string | null;
   created_at: string;

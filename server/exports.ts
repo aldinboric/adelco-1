@@ -180,7 +180,8 @@ function pdfToBuffer(doc: PDFKit.PDFDocument): Promise<Buffer> {
 async function drawPdfBrandHeader(
   doc: PDFKit.PDFDocument,
   title: string,
-  subtitle: string
+  subtitle: string,
+  opts: { compactContact?: boolean } = {}
 ): Promise<number> {
   const logoBuf = await getCompanyLogoPng();
   const startX = 40;
@@ -211,13 +212,13 @@ async function drawPdfBrandHeader(
     .font('Helvetica')
     .fontSize(8)
     .fillColor(TEXT_DARK)
-    .text('Phone (Office): +1 (604) 676 2155', textX, startY + 32);
+    .text(opts.compactContact ? 'Office: (604) 676 2155' : 'Phone (Office): +1 (604) 676 2155', textX, startY + 32);
 
   doc
     .font('Helvetica')
     .fontSize(8)
     .fillColor(TEXT_DARK)
-    .text('Phone (WhatSapp): +1 (604) 369 9634', textX, startY + 43);
+    .text(opts.compactContact ? 'WhatSapp: (604) 369 9634' : 'Phone (WhatSapp): +1 (604) 369 9634', textX, startY + 43);
 
   doc
     .font('Helvetica-Bold')
@@ -229,10 +230,17 @@ async function drawPdfBrandHeader(
     .font('Helvetica')
     .fontSize(8.5)
     .fillColor(TEXT_MUTED)
-    .text(`Generated ${new Date().toISOString().slice(0, 10)} · Currency: CAD`, 40, startY + 25, {
-      align: 'right',
-      width: doc.page.width - 80,
-    });
+    .text(
+      opts.compactContact
+        ? `Generated ${new Date().toISOString().slice(0, 10)}`
+        : `Generated ${new Date().toISOString().slice(0, 10)} · Currency: CAD`,
+      40,
+      startY + 25,
+      {
+        align: 'right',
+        width: doc.page.width - 80,
+      }
+    );
 
   const lineY = startY + 62;
   doc
@@ -1312,8 +1320,9 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const doc = createPdfDocument({ size: 'LETTER', margin: 40 });
   let y = await drawPdfBrandHeader(
     doc,
-    'Customer Quote',
-    'WorkSafeBC: 201 255 418'
+    'Customer Quote / Invoice',
+    'WorkSafeBC: 201 255 418',
+    { compactContact: true }
   );
 
   // Customer & Quote metadata card — four columns: quote number, date,

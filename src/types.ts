@@ -97,6 +97,8 @@ export interface QuoteDraftState {
   quote_date: string;
   /** Chosen Down Payment percentage, or null when the quote leaves it unset. */
   down_payment_pct: number | null;
+  /** Chosen Senior Discount percentage, or null when the quote leaves it unset. */
+  senior_discount_pct: number | null;
   items: QuoteDraftItem[];
   copiedFromQuoteNumber?: string | null;
 }
@@ -121,6 +123,8 @@ export interface IssuedQuote {
   seller_name: string | null;
   /** Snapshotted Down Payment share of the Grand Total, or null when none was agreed. */
   down_payment_pct: number | null;
+  /** Snapshotted Senior Discount off the Grand Total, or null when none was agreed. */
+  senior_discount_pct: number | null;
   total_cents: number;
   created_by: string | null;
   created_at: string;

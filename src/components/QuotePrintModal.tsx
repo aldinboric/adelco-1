@@ -1,9 +1,11 @@
 import { Copy, FileSpreadsheet, FileText, Printer, X } from 'lucide-react';
+import { Fragment } from 'react';
 import { formatDownPaymentPct } from '../../shared/downPayment.ts';
+import { seniorDiscountLines } from '../../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../../shared/size.ts';
 import type { IssuedQuoteDetail } from '../types';
 import { downloadProtectedFile } from '../utils/api';
-import { formatCAD } from '../utils/format';
+import { formatCAD, splitCAD } from '../utils/format';
 import { ProductThumbnail } from './ProductThumbnail';
 
 interface QuotePrintModalProps {
@@ -52,6 +54,11 @@ export function QuotePrintModal({
       : metaCells.length === 4
         ? 'grid-cols-2 sm:grid-cols-4'
         : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5';
+
+  // The green block prints the same lines as the PDF, from the same shared module: the
+  // Grand Total alone, or with the discount percentage and the reduced amount beneath it.
+  const grandTotalLines = seniorDiscountLines(quote.total_cents, quote.senior_discount_pct ?? null);
+  const hasSeniorDiscount = grandTotalLines.length > 1;
 
   return (
     // The overlay is the scroll container; the inner wrapper uses min-h-full so the
@@ -235,14 +242,40 @@ export function QuotePrintModal({
             <p className="text-[11px] text-slate-500">
               Immutable snapshot issued on {quote.created_at.slice(0, 10)}. Prices quoted in Canadian Dollars (CAD).
             </p>
-            <div className="flex items-center gap-5 rounded-md bg-[#2a6f3b] px-5 py-3 text-white">
-              <span className="text-xs font-semibold uppercase tracking-wide">
-                Grand Total
-              </span>
-              <span className="font-mono text-lg font-bold tabular-nums">
-                {formatCAD(quote.total_cents)}
-              </span>
-            </div>
+            {hasSeniorDiscount ? (
+              // One row per printed line, four columns shared by both rows: the labels
+              // right-aligned as a fixed-width prefix, the colon, the currency symbol, and
+              // the digits left-aligned in tabular numerals — so the colons, the symbols and
+              // the leading digits of the two amounts line up without padded spaces.
+              <div className="grid grid-cols-[auto_auto_auto_auto] items-baseline rounded-md bg-[#2a6f3b] px-5 py-3 text-white">
+                {grandTotalLines.map((line, idx) => {
+                  const { symbol, digits } = splitCAD(formatCAD(line.amountCents));
+                  const labelText = idx === 0 ? 'text-xs' : 'text-[11px]';
+                  const amountText = idx === 0 ? 'text-lg font-bold' : 'text-sm font-bold';
+                  return (
+                    <Fragment key={line.label}>
+                      <span
+                        className={`pr-1.5 text-right font-semibold uppercase tracking-wide ${labelText}`}
+                      >
+                        {line.label}
+                      </span>
+                      <span className={`pr-1.5 ${labelText}`}>:</span>
+                      <span className={amountText}>{symbol}</span>
+                      <span className={`font-mono tabular-nums ${amountText}`}>{digits}</span>
+                    </Fragment>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex items-center gap-5 rounded-md bg-[#2a6f3b] px-5 py-3 text-white">
+                <span className="text-xs font-semibold uppercase tracking-wide">
+                  {grandTotalLines[0].label}
+                </span>
+                <span className="font-mono text-lg font-bold tabular-nums">
+                  {formatCAD(grandTotalLines[0].amountCents)}
+                </span>
+              </div>
+            )}
           </div>
         </div>
         </div>

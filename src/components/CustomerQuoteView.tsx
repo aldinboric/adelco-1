@@ -10,6 +10,7 @@ import {
 import { useMemo, useState } from 'react';
 import { DOWN_PAYMENT_PCTS, formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { isPreview } from '../../shared/preview.ts';
+import { SENIOR_DISCOUNT_PCTS, formatSeniorDiscountPct } from '../../shared/seniorDiscount.ts';
 import { formatSizeLabel, noSizeResolution, resolvePricePerLfCents } from '../../shared/size.ts';
 import type {
   IssuedQuoteDetail,
@@ -372,6 +373,7 @@ export function CustomerQuoteView({
           customer_name: draft.customer_name.trim() || null,
           seller_name: draft.seller_name.trim() || null,
           down_payment_pct: draft.down_payment_pct,
+          senior_discount_pct: draft.senior_discount_pct,
           items,
         }),
       });
@@ -405,6 +407,7 @@ export function CustomerQuoteView({
           customer_name: draft.customer_name.trim() || null,
           seller_name: draft.seller_name.trim() || null,
           down_payment_pct: draft.down_payment_pct,
+          senior_discount_pct: draft.senior_discount_pct,
           items,
         }),
       });
@@ -1120,6 +1123,27 @@ export function CustomerQuoteView({
                               {DOWN_PAYMENT_PCTS.map((pct) => (
                                 <option key={pct} value={pct}>
                                   {formatDownPaymentPct(pct)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className="flex shrink-0 items-center gap-2 text-xs text-slate-600">
+                            <span className="font-semibold">Senior Discount</span>
+                            <select
+                              value={draft.senior_discount_pct ?? ''}
+                              onChange={(e) =>
+                                onChangeDraft({
+                                  ...draft,
+                                  senior_discount_pct: e.target.value === '' ? null : Number(e.target.value),
+                                })
+                              }
+                              className="h-9 rounded-lg border border-slate-300/90 bg-white px-2 text-xs font-medium text-slate-900 transition-colors focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12"
+                            >
+                              <option value="">None</option>
+                              {SENIOR_DISCOUNT_PCTS.map((pct) => (
+                                <option key={pct} value={pct}>
+                                  {formatSeniorDiscountPct(pct)}
                                 </option>
                               ))}
                             </select>

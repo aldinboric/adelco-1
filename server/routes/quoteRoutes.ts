@@ -1,5 +1,6 @@
 import { type Request, type Response, Router } from 'express';
 import { DOWN_PAYMENT_PCTS } from '../../shared/downPayment.ts';
+import { SENIOR_DISCOUNT_PCTS } from '../../shared/seniorDiscount.ts';
 import { resolveCopiedSize } from '../../shared/size.ts';
 import { type AuthenticatedRequest, requireAuth, requirePermission } from '../auth.ts';
 import {
@@ -116,6 +117,11 @@ function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuoteP
   const customerName = parseOptionalCustomerName(body.customer_name);
   const sellerName = parseOptionalSellerName(body.seller_name);
   const downPaymentPct = parseOptionalPct(body.down_payment_pct, DOWN_PAYMENT_PCTS, 'Down Payment');
+  const seniorDiscountPct = parseOptionalPct(
+    body.senior_discount_pct,
+    SENIOR_DISCOUNT_PCTS,
+    'Senior Discount'
+  );
   const { items, totalCents } = validateAndBuildQuoteLines(body.items, { requireAvailable: false });
 
   return {
@@ -124,6 +130,7 @@ function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuoteP
     customer_name: customerName,
     seller_name: sellerName,
     down_payment_pct: downPaymentPct,
+    senior_discount_pct: seniorDiscountPct,
     total_cents: totalCents,
     items,
   };
@@ -216,6 +223,11 @@ export function createQuoteRouter(): Router {
           DOWN_PAYMENT_PCTS,
           'Down Payment'
         );
+        const seniorDiscountPct = parseOptionalPct(
+          req.body?.senior_discount_pct,
+          SENIOR_DISCOUNT_PCTS,
+          'Senior Discount'
+        );
         const { items: validatedItems, totalCents } = validateAndBuildQuoteLines(req.body?.items, {
           requireAvailable: true,
         });
@@ -227,7 +239,7 @@ export function createQuoteRouter(): Router {
 
           const quoteInfo = db
             .prepare(
-              'INSERT INTO issued_quotes (quote_number, quote_date, customer_name, seller_name, down_payment_pct, total_cents, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+              'INSERT INTO issued_quotes (quote_number, quote_date, customer_name, seller_name, down_payment_pct, senior_discount_pct, total_cents, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )
             .run(
               quoteNumber,
@@ -235,6 +247,7 @@ export function createQuoteRouter(): Router {
               customerName,
               sellerName,
               downPaymentPct,
+              seniorDiscountPct,
               totalCents,
               req.authUser?.username ?? null,
               now
@@ -308,8 +321,14 @@ export function createQuoteRouter(): Router {
       // A copy restores the agreed terms, so a stored percentage the whitelist would
       // have refused is surfaced instead of being carried into the new draft.
       let downPaymentPct: number | null;
+      let seniorDiscountPct: number | null;
       try {
         downPaymentPct = parseOptionalPct(quote.down_payment_pct, DOWN_PAYMENT_PCTS, 'Down Payment');
+        seniorDiscountPct = parseOptionalPct(
+          quote.senior_discount_pct,
+          SENIOR_DISCOUNT_PCTS,
+          'Senior Discount'
+        );
       } catch (err) {
         res.status(400).json({ error: errorMessageOrLog(err, 'Failed to copy quote.', 'Failed to copy quote:') });
         return;
@@ -368,6 +387,7 @@ export function createQuoteRouter(): Router {
         customer_name: quote.customer_name ?? '',
         seller_name: quote.seller_name ?? '',
         down_payment_pct: downPaymentPct,
+        senior_discount_pct: seniorDiscountPct,
         quote_date: new Date().toISOString().slice(0, 10),
         source_quote_number: quote.quote_number,
         items: draftItems,
@@ -426,6 +446,7 @@ export function createQuoteRouter(): Router {
         customer_name: quote.customer_name,
         seller_name: quote.seller_name,
         down_payment_pct: quote.down_payment_pct ?? null,
+        senior_discount_pct: quote.senior_discount_pct ?? null,
         total_cents: quote.total_cents,
         items,
       };

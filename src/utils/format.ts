@@ -4,6 +4,7 @@ export {
   dollarsInputToCents,
   formatCAD,
   formatMeasureDimensions,
+  splitCAD,
   todayIsoDate,
 } from '../../shared/format.ts';
 export { normalizeHexStrict as normalizeHexPreview } from '../../shared/hex.ts';

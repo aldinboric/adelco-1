@@ -103,6 +103,36 @@ function xlsxText(buf: Buffer): string {
     .join('\n');
 }
 
+/** A one-Size Product plus a Color, priced at $5.00 + $1.00 per lf. */
+async function quoteFixture(
+  cookie: string,
+  name: string
+): Promise<{ productId: number; sizeId: number; colorId: number }> {
+  const color = await api('/colors', {
+    method: 'POST',
+    cookie,
+    body: { name: `${name} Color`, hex_code: '#555555', price_per_lf_cents: 100 },
+  });
+  expect(color.status).toBe(201);
+
+  const form = new FormData();
+  form.append('name', name);
+  form.append(
+    'materials',
+    JSON.stringify([
+      { name: 'Aluminum', sizes: [{ price_per_lf_cents: 500, gauge: '26', width_in: 5, length_ft: 5 }] },
+    ])
+  );
+  const created = await api('/products', { method: 'POST', form, cookie });
+  expect(created.status).toBe(201);
+
+  return {
+    productId: created.body.id as number,
+    sizeId: created.body.materials[0].sizes[0].id as number,
+    colorId: color.body.id as number,
+  };
+}
+
 describe('issued quote size label', () => {
   it('keeps rendering the sold Size after the catalog edits it away, in the API and the exports', async () => {
     const adminCookie = await login('admin', 'admin');
@@ -303,36 +333,6 @@ describe('copying an issued quote re-resolves Sizes (#6)', () => {
 });
 
 describe('Down Payment on a Customer Quote', () => {
-  /** A one-Size Product plus a Color, priced at $5.00 + $1.00 per lf. */
-  async function quoteFixture(
-    cookie: string,
-    name: string
-  ): Promise<{ productId: number; sizeId: number; colorId: number }> {
-    const color = await api('/colors', {
-      method: 'POST',
-      cookie,
-      body: { name: `${name} Color`, hex_code: '#555555', price_per_lf_cents: 100 },
-    });
-    expect(color.status).toBe(201);
-
-    const form = new FormData();
-    form.append('name', name);
-    form.append(
-      'materials',
-      JSON.stringify([
-        { name: 'Aluminum', sizes: [{ price_per_lf_cents: 500, gauge: '26', width_in: 5, length_ft: 5 }] },
-      ])
-    );
-    const created = await api('/products', { method: 'POST', form, cookie });
-    expect(created.status).toBe(201);
-
-    return {
-      productId: created.body.id as number,
-      sizeId: created.body.materials[0].sizes[0].id as number,
-      colorId: color.body.id as number,
-    };
-  }
-
   it('stores the Down Payment on issue and returns it when the Issued Quote is read back', async () => {
     const cookie = await login('admin', 'admin');
     const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Down Payment');
@@ -498,5 +498,224 @@ describe('Down Payment on a Customer Quote', () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.body).toEqual({ error: 'Down Payment must be 40% or 50%, or left unset.' });
+  });
+});
+
+describe('Senior Discount on a Customer Quote', () => {
+  it('stores the Senior Discount on issue and returns it when the Issued Quote is read back', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Senior Discount');
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        quote_date: new Date().toISOString().slice(0, 10),
+        customer_name: 'Senior Discount Customer',
+        senior_discount_pct: 10,
+        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 10 }],
+      },
+    });
+    expect(issued.status).toBe(201);
+    expect(issued.body.quote.senior_discount_pct).toBe(10);
+
+    const detail = await api(`/quotes/${issued.body.quote.id}`, { cookie });
+    expect(detail.status).toBe(200);
+    expect(detail.body.quote.senior_discount_pct).toBe(10);
+
+    // The stored Grand Total is untouched: 10 lf x ($5.00 + $1.00) = $60.00.
+    expect(detail.body.quote.total_cents).toBe(6000);
+  });
+
+  it('returns an unset Senior Discount as absent, not as 0%', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia No Senior Discount');
+    const date = new Date().toISOString().slice(0, 10);
+    const line = {
+      product_id: productId,
+      material_type: 'Aluminum',
+      size_id: sizeId,
+      color_id: colorId,
+      linear_feet: 10,
+    };
+
+    // Omitted entirely: the quote simply has no Senior Discount.
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: { quote_date: date, items: [line] },
+    });
+    expect(issued.status).toBe(201);
+    expect(issued.body.quote.senior_discount_pct).toBeNull();
+
+    const detail = await api(`/quotes/${issued.body.quote.id}`, { cookie });
+    expect(detail.body.quote.senior_discount_pct).toBeNull();
+
+    // An empty form value means the same thing as omitting the field.
+    const emptyForm = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: { quote_date: date, senior_discount_pct: '', items: [line] },
+    });
+    expect(emptyForm.status).toBe(201);
+    expect(emptyForm.body.quote.senior_discount_pct).toBeNull();
+  });
+
+  it('refuses a Senior Discount that is not one of the offered percentages', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Bad Senior Discount');
+    const line = {
+      product_id: productId,
+      material_type: 'Aluminum',
+      size_id: sizeId,
+      color_id: colorId,
+      linear_feet: 10,
+    };
+
+    for (const bad of [0, 5, 15, 30, '10.5']) {
+      const res = await api('/quotes', {
+        method: 'POST',
+        cookie,
+        body: { quote_date: new Date().toISOString().slice(0, 10), senior_discount_pct: bad, items: [line] },
+      });
+      expect(res.status, `senior_discount_pct: ${JSON.stringify(bad)}`).toBe(400);
+      expect(res.body).toEqual({ error: 'Senior Discount must be 10% or 20%, or left unset.' });
+    }
+  });
+
+  it('stores both choices independently, and each stays independent of the other', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Both Choices');
+    const date = new Date().toISOString().slice(0, 10);
+    const line = {
+      product_id: productId,
+      material_type: 'Aluminum',
+      size_id: sizeId,
+      color_id: colorId,
+      linear_feet: 10,
+    };
+
+    const both = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: { quote_date: date, down_payment_pct: 40, senior_discount_pct: 20, items: [line] },
+    });
+    expect(both.status).toBe(201);
+    expect(both.body.quote.down_payment_pct).toBe(40);
+    expect(both.body.quote.senior_discount_pct).toBe(20);
+
+    // A Down Payment alone leaves the Senior Discount unset, and vice versa.
+    const downOnly = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: { quote_date: date, down_payment_pct: 50, items: [line] },
+    });
+    expect(downOnly.status).toBe(201);
+    expect(downOnly.body.quote.down_payment_pct).toBe(50);
+    expect(downOnly.body.quote.senior_discount_pct).toBeNull();
+
+    const discountOnly = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: { quote_date: date, senior_discount_pct: 10, items: [line] },
+    });
+    expect(discountOnly.status).toBe(201);
+    expect(discountOnly.body.quote.down_payment_pct).toBeNull();
+    expect(discountOnly.body.quote.senior_discount_pct).toBe(10);
+
+    // Neither choice rewrites the reported Grand Total (10 lf x $6.00 = $60.00).
+    for (const quote of [both, downOnly, discountOnly]) {
+      expect(quote.body.quote.total_cents).toBe(6000);
+    }
+  });
+
+  it('carries the Senior Discount into the draft a Copy to New Quote builds', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Copied Senior Discount');
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        quote_date: new Date().toISOString().slice(0, 10),
+        customer_name: 'Copied Customer',
+        down_payment_pct: 40,
+        senior_discount_pct: 20,
+        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 10 }],
+      },
+    });
+    expect(issued.status).toBe(201);
+
+    const copy = await api(`/quotes/${issued.body.quote.id}/copy`, { method: 'POST', cookie });
+    expect(copy.status).toBe(200);
+    expect(copy.body.senior_discount_pct).toBe(20);
+    // Both choices travel together: copying restores the agreed terms, not one of them.
+    expect(copy.body.down_payment_pct).toBe(40);
+  });
+
+  it('refuses to copy an Issued Quote carrying a percentage that is not offered', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Corrupt Senior Discount');
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        quote_date: new Date().toISOString().slice(0, 10),
+        customer_name: 'Corrupt Customer',
+        senior_discount_pct: 10,
+        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 10 }],
+      },
+    });
+    expect(issued.status).toBe(201);
+
+    // Simulate a stored value the whitelist would have refused.
+    getDb().prepare('UPDATE issued_quotes SET senior_discount_pct = 30 WHERE id = ?').run(issued.body.quote.id);
+
+    const copy = await api(`/quotes/${issued.body.quote.id}/copy`, { method: 'POST', cookie });
+    expect(copy.status).toBe(400);
+    expect(copy.body).toEqual({ error: 'Senior Discount must be 10% or 20%, or left unset.' });
+  });
+
+  it('accepts the offered Senior Discount on the draft exports and refuses anything else', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Draft Senior Discount');
+    const draft = {
+      quote_date: new Date().toISOString().slice(0, 10),
+      customer_name: 'Draft Customer',
+      seller_name: 'Draft Seller',
+      down_payment_pct: 40,
+      senior_discount_pct: 10,
+      items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 10 }],
+    };
+
+    const pdf = await fetch(`${baseUrl}/api/quotes/draft/export/pdf`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify(draft),
+    });
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers.get('content-type')).toBe('application/pdf');
+    const pdfBuf = Buffer.from(await pdf.arrayBuffer());
+    expect(pdfBuf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+
+    // The Excel draft export shares the payload builder and ignores the choice.
+    const excel = await fetch(`${baseUrl}/api/quotes/draft/export/excel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify(draft),
+    });
+    expect(excel.status).toBe(200);
+    expect(excel.headers.get('content-type')).toBe(
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+
+    const refused = await api('/quotes/draft/export/pdf', {
+      method: 'POST',
+      cookie,
+      body: { ...draft, senior_discount_pct: 30 },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body).toEqual({ error: 'Senior Discount must be 10% or 20%, or left unset.' });
   });
 });

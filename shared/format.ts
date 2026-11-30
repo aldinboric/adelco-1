@@ -8,6 +8,15 @@ export function formatCAD(cents: number): string {
   })}`;
 }
 
+/**
+ * Splits a formatted amount into its currency symbol and its digits. The quote documents
+ * give the symbol its own position so that, across two printed lines, the symbols and the
+ * leading digits of the amounts line up even when the amounts have different widths.
+ */
+export function splitCAD(money: string): { symbol: string; digits: string } {
+  return { symbol: money[0], digits: money.slice(1) };
+}
+
 export function dollarsInputToCents(raw: string): number | null {
   const cleaned = raw.trim().replace(/,/g, '.');
   if (!cleaned) return null;

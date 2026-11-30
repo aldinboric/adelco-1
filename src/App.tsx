@@ -61,6 +61,7 @@ function createEmptyDraft(): QuoteDraftState {
     seller_name: '',
     quote_date: todayIsoDate(),
     down_payment_pct: null,
+    senior_discount_pct: null,
     items: [],
     copiedFromQuoteNumber: null,
   };
@@ -75,6 +76,7 @@ interface CopyQuoteApiResponse {
   customer_name: string;
   seller_name: string;
   down_payment_pct: number | null;
+  senior_discount_pct: number | null;
   quote_date: string;
   source_quote_number: string;
   items: Array<{
@@ -356,6 +358,7 @@ export default function App() {
         seller_name: data.seller_name,
         quote_date: data.quote_date,
         down_payment_pct: data.down_payment_pct ?? null,
+        senior_discount_pct: data.senior_discount_pct ?? null,
         items: mappedItems,
         copiedFromQuoteNumber: data.source_quote_number,
       });

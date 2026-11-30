@@ -11,8 +11,9 @@ import fs from 'fs';
 import path from 'path';
 import PDFDocument from 'pdfkit';
 import sharp from 'sharp';
-import { formatCAD } from '../shared/format.ts';
+import { formatCAD, splitCAD } from '../shared/format.ts';
 import { formatDownPaymentPct } from '../shared/downPayment.ts';
+import { type GrandTotalLine, seniorDiscountLines } from '../shared/seniorDiscount.ts';
 import { hexToArgb, normalizeHexDisplay } from '../shared/hex.ts';
 import { sizesColumnLines } from '../shared/sizeCounts.ts';
 import { formatMaterialSizeLine, formatSizeLabel } from '../shared/size.ts';
@@ -447,6 +448,79 @@ function drawPdfCenteredText(
   const effectiveH = Math.min(visualH, maxHeight);
   const textY = rowTop + Math.max(2, (rowH - effectiveH) / 2);
   doc.text(text, x, textY, options);
+}
+
+/**
+ * The green Grand Total block when a Senior Discount is set: the Grand Total above, the
+ * percentage with the reduced amount below in smaller type. Both lines share four x
+ * positions — the labels right-aligned to a colon, the colon itself, the currency symbol,
+ * and the leading digit of each amount — so the block reads as one table. When the block is
+ * too narrow for the text, both lines shrink together rather than colliding.
+ */
+function drawSeniorDiscountBlock(
+  doc: PDFKit.PDFDocument,
+  lines: readonly GrandTotalLine[],
+  box: { x: number; right: number; top: number; height: number }
+): void {
+  const PAD = 6;
+  const GAP = 3;
+  const rowH = box.height / lines.length;
+  const labelSize = (i: number) => (i === 0 ? 8.5 : 8);
+  const amountSize = (i: number) => (i === 0 ? 10.5 : 9);
+
+  // The amounts are split from the project's single money format so the currency symbol
+  // gets its own x position and the digits start at a shared one.
+  const money = lines.map((line) => splitCAD(formatCAD(line.amountCents)));
+  const symbol = money[0].symbol;
+  const digits = money.map((part) => part.digits);
+
+  const measure = (scale: number) => {
+    let labelW = 0;
+    let digitsW = 0;
+    lines.forEach((line, i) => {
+      doc.font('Helvetica-Bold').fontSize(labelSize(i) * scale);
+      labelW = Math.max(labelW, doc.widthOfString(line.label.toUpperCase()));
+      doc.font('Helvetica-Bold').fontSize(amountSize(i) * scale);
+      digitsW = Math.max(digitsW, doc.widthOfString(digits[i]));
+    });
+    doc.font('Helvetica-Bold').fontSize(amountSize(0) * scale);
+    return {
+      labelW,
+      digitsW,
+      symbolW: doc.widthOfString(symbol),
+      colonW: doc.widthOfString(':'),
+    };
+  };
+
+  const availableW = box.right - box.x - PAD * 2;
+  const natural = measure(1);
+  const naturalW =
+    natural.labelW + natural.colonW + natural.symbolW + natural.digitsW + GAP * 3;
+  const scale = naturalW > availableW ? Math.max(0.6, availableW / naturalW) : 1;
+  const { labelW, digitsW, symbolW, colonW } = measure(scale);
+
+  // Laid out from the right so the amounts stay flush with the block's right edge.
+  const digitsX = box.right - PAD - digitsW;
+  const symbolX = digitsX - GAP - symbolW;
+  const colonX = symbolX - GAP - colonW;
+  const labelRight = colonX - GAP;
+
+  lines.forEach((line, i) => {
+    const rowTop = box.top + rowH * i;
+    const rowText = { height: rowH - 2, lineBreak: false } as const;
+
+    doc.font('Helvetica-Bold').fontSize(labelSize(i) * scale).fillColor('#FFFFFF');
+    drawPdfCenteredText(doc, line.label.toUpperCase(), labelRight - labelW, rowTop, rowH, {
+      ...rowText,
+      width: labelW + 2,
+      align: 'right',
+    });
+
+    doc.font('Helvetica-Bold').fontSize(amountSize(i) * scale).fillColor('#FFFFFF');
+    drawPdfCenteredText(doc, ':', colonX, rowTop, rowH, { ...rowText, width: colonW + 2 });
+    drawPdfCenteredText(doc, symbol, symbolX, rowTop, rowH, { ...rowText, width: symbolW + 2 });
+    drawPdfCenteredText(doc, digits[i], digitsX, rowTop, rowH, { ...rowText, width: digitsW + 2 });
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1029,6 +1103,8 @@ export interface ExportQuotePayload {
   seller_name?: string | null;
   /** Down Payment share of the Grand Total; absent when none was agreed. */
   down_payment_pct?: number | null;
+  /** Senior Discount taken off the Grand Total; absent when none was agreed. */
+  senior_discount_pct?: number | null;
   total_cents: number;
   items: Array<{
     product_name: string;
@@ -1694,7 +1770,13 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     y = 40;
   }
 
-  const footerH = 30;
+  // A Senior Discount turns the green block into two lines, so it grows by roughly half
+  // of its single-line height and the signature block below shifts down with it.
+  const seniorDiscountPct =
+    typeof quote.senior_discount_pct === 'number' ? quote.senior_discount_pct : null;
+  const grandTotalLines = seniorDiscountLines(quote.total_cents, seniorDiscountPct);
+  const hasSeniorDiscount = grandTotalLines.length > 1;
+  const footerH = hasSeniorDiscount ? 46 : 30;
   doc.rect(40, y, cols[5].x - 40, footerH).fill(NEUTRAL_BG);
   doc.rect(cols[5].x, y, doc.page.width - 40 - cols[5].x, footerH).fill(BRAND_GREEN);
 
@@ -1739,28 +1821,40 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     { width: cols[5].x - 60, height: footerH - 6, ellipsis: true }
   );
 
-  doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#FFFFFF');
-  drawPdfCenteredText(doc, 'GRAND TOTAL', cols[5].x + 4, y, footerH, {
-    width: cols[5].w - 8,
-    align: 'right',
-  });
+  if (hasSeniorDiscount) {
+    drawSeniorDiscountBlock(doc, grandTotalLines, {
+      x: cols[5].x,
+      right: doc.page.width - 40,
+      top: y,
+      height: footerH,
+    });
+  } else {
+    // The single line the block has always printed, drawn from the shared module's first
+    // line so neither renderer spells the Grand Total out on its own.
+    const grandTotal = grandTotalLines[0];
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#FFFFFF');
+    drawPdfCenteredText(doc, grandTotal.label.toUpperCase(), cols[5].x + 4, y, footerH, {
+      width: cols[5].w - 8,
+      align: 'right',
+    });
 
-  // Grand total: shrink the font size dynamically so a large amount always
-  // fits on a single line instead of wrapping to two.
-  const totalText = formatCAD(quote.total_cents);
-  let totalFontSize = 10.5;
-  doc.font('Helvetica-Bold');
-  while (
-    totalFontSize > 6 &&
-    doc.fontSize(totalFontSize).widthOfString(totalText) > cols[6].w - 8
-  ) {
-    totalFontSize -= 0.5;
+    // Grand total: shrink the font size dynamically so a large amount always
+    // fits on a single line instead of wrapping to two.
+    const totalText = formatCAD(grandTotal.amountCents);
+    let totalFontSize = 10.5;
+    doc.font('Helvetica-Bold');
+    while (
+      totalFontSize > 6 &&
+      doc.fontSize(totalFontSize).widthOfString(totalText) > cols[6].w - 8
+    ) {
+      totalFontSize -= 0.5;
+    }
+    doc.font('Helvetica-Bold').fontSize(totalFontSize).fillColor('#FFFFFF');
+    drawPdfCenteredText(doc, totalText, cols[6].x + 4, y, footerH, {
+      width: cols[6].w - 8,
+      align: 'right',
+    });
   }
-  doc.font('Helvetica-Bold').fontSize(totalFontSize).fillColor('#FFFFFF');
-  drawPdfCenteredText(doc, totalText, cols[6].x + 4, y, footerH, {
-    width: cols[6].w - 8,
-    align: 'right',
-  });
 
   // Signatures sit directly below the table footer (not at the bottom of the page),
   // with a gap of 51pt (34 + half of it).

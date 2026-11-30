@@ -53,21 +53,21 @@ describe('the Grand Total block lines', () => {
     ]);
   });
 
-  it('adds the percentage and the reduced amount beneath the Grand Total', () => {
+  it('adds the parenthesised percentage and the reduced amount beneath the Grand Total', () => {
     expect(seniorDiscountLines(100_000, 10)).toEqual([
       { label: 'Grand Total', amountCents: 100_000 },
-      { label: '-10%', amountCents: 90_000 },
+      { label: '(-10%)', amountCents: 90_000 },
     ]);
     expect(seniorDiscountLines(100_000, 20)).toEqual([
       { label: 'Grand Total', amountCents: 100_000 },
-      { label: '-20%', amountCents: 80_000 },
+      { label: '(-20%)', amountCents: 80_000 },
     ]);
   });
 
   it('prints the reduced amount, not the discount, on the second line of an odd-cent total', () => {
     expect(seniorDiscountLines(100_005, 10)).toEqual([
       { label: 'Grand Total', amountCents: 100_005 },
-      { label: '-10%', amountCents: 90_004 },
+      { label: '(-10%)', amountCents: 90_004 },
     ]);
   });
 });

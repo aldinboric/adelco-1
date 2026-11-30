@@ -1090,7 +1090,7 @@ export function CustomerQuoteView({
                 {/* Bottom Action + Grand Total Row */}
                 <tfoot>
                   <tr className="border-t border-slate-200 bg-slate-50/90">
-                    <td colSpan={anyRowHasColorSelected ? 7 : 5} className="px-4 py-3.5 text-left">
+                    <td colSpan={anyRowHasColorSelected ? 7 : 6} className="px-4 py-3.5 text-left">
                       <div className="flex flex-wrap items-center justify-between gap-4">
                         <div className="flex flex-wrap items-center gap-3">
                           <button
@@ -1101,12 +1101,9 @@ export function CustomerQuoteView({
                             <Plus className="h-3.5 w-3.5" />
                             Add product
                           </button>
+                        </div>
 
-                          <span
-                            className="hidden h-6 w-px shrink-0 bg-slate-200 sm:block"
-                            aria-hidden="true"
-                          />
-
+                        <div className="flex flex-wrap items-center gap-3">
                           <label className="flex shrink-0 items-center gap-2 text-xs text-slate-600">
                             <span className="font-semibold">Down Payment</span>
                             <select
@@ -1148,14 +1145,19 @@ export function CustomerQuoteView({
                               ))}
                             </select>
                           </label>
-                        </div>
 
-                        <div className="flex items-center gap-2 text-xs text-slate-500">
-                          <span>{draft.items.length} item(s)</span>
-                          <span className="text-slate-300" aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">
-                            {totalLinearFeet.toLocaleString('en-CA', { maximumFractionDigits: 2 })} lf total
-                          </span>
+                          <span
+                            className="hidden h-6 w-px shrink-0 bg-slate-200 sm:block"
+                            aria-hidden="true"
+                          />
+
+                          <div className="flex items-center gap-2 text-xs text-slate-500">
+                            <span>{draft.items.length} item(s)</span>
+                            <span className="text-slate-300" aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">
+                              {totalLinearFeet.toLocaleString('en-CA', { maximumFractionDigits: 2 })} lf total
+                            </span>
+                          </div>
                         </div>
                       </div>
                     </td>

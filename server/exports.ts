@@ -452,10 +452,12 @@ function drawPdfCenteredText(
 
 /**
  * The green Grand Total block when a Senior Discount is set: the Grand Total above, the
- * percentage with the reduced amount below in smaller type. Both lines share four x
- * positions — the labels right-aligned to a colon, the colon itself, the currency symbol,
- * and the leading digit of each amount — so the block reads as one table. When the block is
- * too narrow for the text, both lines shrink together rather than colliding.
+ * parenthesised percentage with the reduced amount below — both printed at the Grand Total's
+ * own type size (`8.5` label, `10.5` amount), so the discount line reads as part of the total
+ * rather than as a footnote under it. Both lines share four x positions — the labels
+ * right-aligned to a colon, the colon itself, the currency symbol, and the leading digit of
+ * each amount — so the block reads as one table. When the block is too narrow for the text,
+ * both lines shrink together rather than colliding.
  */
 function drawSeniorDiscountBlock(
   doc: PDFKit.PDFDocument,
@@ -464,9 +466,14 @@ function drawSeniorDiscountBlock(
 ): void {
   const PAD = 6;
   const GAP = 3;
-  const rowH = box.height / lines.length;
-  const labelSize = (i: number) => (i === 0 ? 8.5 : 8);
-  const amountSize = (i: number) => (i === 0 ? 10.5 : 9);
+  const LABEL_SIZE = 8.5;
+  const AMOUNT_SIZE = 10.5;
+  // The lines sit closer to each other than an equal split of the block would put them: the
+  // pair reads as one total. The block keeps its height, so the footer row and the signature
+  // block below stay put; the pair only tightens around its own centre.
+  const LINE_STEP = 0.8;
+  const rowH = (box.height / lines.length) * LINE_STEP;
+  const groupTop = box.top + (box.height - rowH * lines.length) / 2;
 
   // The amounts are split from the project's single money format so the currency symbol
   // gets its own x position and the digits start at a shared one.
@@ -478,12 +485,12 @@ function drawSeniorDiscountBlock(
     let labelW = 0;
     let digitsW = 0;
     lines.forEach((line, i) => {
-      doc.font('Helvetica-Bold').fontSize(labelSize(i) * scale);
+      doc.font('Helvetica-Bold').fontSize(LABEL_SIZE * scale);
       labelW = Math.max(labelW, doc.widthOfString(line.label.toUpperCase()));
-      doc.font('Helvetica-Bold').fontSize(amountSize(i) * scale);
+      doc.font('Helvetica-Bold').fontSize(AMOUNT_SIZE * scale);
       digitsW = Math.max(digitsW, doc.widthOfString(digits[i]));
     });
-    doc.font('Helvetica-Bold').fontSize(amountSize(0) * scale);
+    doc.font('Helvetica-Bold').fontSize(AMOUNT_SIZE * scale);
     return {
       labelW,
       digitsW,
@@ -506,17 +513,17 @@ function drawSeniorDiscountBlock(
   const labelRight = colonX - GAP;
 
   lines.forEach((line, i) => {
-    const rowTop = box.top + rowH * i;
+    const rowTop = groupTop + rowH * i;
     const rowText = { height: rowH - 2, lineBreak: false } as const;
 
-    doc.font('Helvetica-Bold').fontSize(labelSize(i) * scale).fillColor('#FFFFFF');
+    doc.font('Helvetica-Bold').fontSize(LABEL_SIZE * scale).fillColor('#FFFFFF');
     drawPdfCenteredText(doc, line.label.toUpperCase(), labelRight - labelW, rowTop, rowH, {
       ...rowText,
       width: labelW + 2,
       align: 'right',
     });
 
-    doc.font('Helvetica-Bold').fontSize(amountSize(i) * scale).fillColor('#FFFFFF');
+    doc.font('Helvetica-Bold').fontSize(AMOUNT_SIZE * scale).fillColor('#FFFFFF');
     drawPdfCenteredText(doc, ':', colonX, rowTop, rowH, { ...rowText, width: colonW + 2 });
     drawPdfCenteredText(doc, symbol, symbolX, rowTop, rowH, { ...rowText, width: symbolW + 2 });
     drawPdfCenteredText(doc, digits[i], digitsX, rowTop, rowH, { ...rowText, width: digitsW + 2 });

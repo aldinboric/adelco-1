@@ -32,8 +32,9 @@ export function seniorDiscountedTotalCents(totalCents: number, pct: number): num
 
 /**
  * The lines the block prints, top to bottom: the Grand Total alone, or the Grand Total
- * followed by the percentage and the reduced amount. The minus is the block's, not the
- * percentage's, so it is added here where the second line is composed.
+ * followed by the percentage and the reduced amount. The minus and the parentheses belong
+ * to the block's label, not to the percentage the form offers, so they are added here
+ * where the second line is composed: `(-20%)`.
  */
 export function seniorDiscountLines(
   totalCents: number,
@@ -42,7 +43,7 @@ export function seniorDiscountLines(
   const lines: GrandTotalLine[] = [{ label: 'Grand Total', amountCents: totalCents }];
   if (pct !== null) {
     lines.push({
-      label: `-${formatSeniorDiscountPct(pct)}`,
+      label: `(-${formatSeniorDiscountPct(pct)})`,
       amountCents: seniorDiscountedTotalCents(totalCents, pct),
     });
   }

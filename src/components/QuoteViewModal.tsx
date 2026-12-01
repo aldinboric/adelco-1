@@ -1,4 +1,4 @@
-import { Copy, FileSpreadsheet, FileText, Printer, X } from 'lucide-react';
+import { Copy, FileText, X } from 'lucide-react';
 import { Fragment } from 'react';
 import { formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { seniorDiscountLines } from '../../shared/seniorDiscount.ts';
@@ -8,7 +8,7 @@ import { downloadProtectedFile } from '../utils/api';
 import { formatCAD, splitCAD } from '../utils/format';
 import { ProductThumbnail } from './ProductThumbnail';
 
-interface QuotePrintModalProps {
+interface QuoteViewModalProps {
   detail: IssuedQuoteDetail | null;
   onClose: () => void;
   onCopyToNewQuote: (quoteId: number) => void;
@@ -17,14 +17,14 @@ interface QuotePrintModalProps {
   canCopy?: boolean;
 }
 
-export function QuotePrintModal({
+export function QuoteViewModal({
   detail,
   onClose,
   onCopyToNewQuote,
   onNotify,
   canExport = true,
   canCopy = true,
-}: QuotePrintModalProps) {
+}: QuoteViewModalProps) {
   if (!detail) return null;
   const { quote, items } = detail;
 
@@ -68,47 +68,26 @@ export function QuotePrintModal({
     <div className="ui-modal-backdrop" role="dialog" aria-modal="true">
       <div className="flex min-h-full items-center justify-center p-4">
         <div className="ui-modal-panel max-w-4xl">
-          {/* Modal Action Bar (hidden when printing) — sticky so it stays reachable on long quotes */}
-          <div className="no-print sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-t-2xl border-b border-slate-200/80 bg-slate-50/95 px-6 py-3.5 backdrop-blur-sm">
+          {/* Modal Action Bar — sticky so it stays reachable on long quotes */}
+          <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-t-2xl border-b border-slate-200/80 bg-slate-50/95 px-6 py-3.5 backdrop-blur-sm">
             <div className="text-sm font-semibold text-slate-900">
               Issued Quote <span className="font-mono text-[#084091]">{quote.quote_number}</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               {canExport && (
-                <>
-                  <button type="button" onClick={() => window.print()} className="ui-btn-primary">
-                    <Printer className="h-3.5 w-3.5" />
-                    Print
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      downloadProtectedFile(`/api/quotes/${quote.id}/export/pdf`, `${quote.quote_number}.pdf`).catch(
-                        (err) => onNotify?.('error', err instanceof Error ? err.message : 'Export failed.')
-                      )
-                    }
-                    className="ui-btn-secondary"
-                  >
-                    <FileText className="h-3.5 w-3.5 text-[#084091]" />
-                    Export PDF
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      downloadProtectedFile(
-                        `/api/quotes/${quote.id}/export/excel`,
-                        `${quote.quote_number}.xlsx`
-                      ).catch((err) =>
-                        onNotify?.('error', err instanceof Error ? err.message : 'Export failed.')
-                      )
-                    }
-                    className="ui-btn-secondary"
-                  >
-                    <FileSpreadsheet className="h-3.5 w-3.5 text-[#2a6f3b]" />
-                    Export Excel
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadProtectedFile(`/api/quotes/${quote.id}/export/pdf`, `${quote.quote_number}.pdf`).catch(
+                      (err) => onNotify?.('error', err instanceof Error ? err.message : 'Export failed.')
+                    )
+                  }
+                  className="ui-btn-secondary"
+                >
+                  <FileText className="h-3.5 w-3.5 text-[#084091]" />
+                  Export PDF
+                </button>
               )}
               {canCopy && (
                 <button
@@ -126,8 +105,8 @@ export function QuotePrintModal({
             </div>
           </div>
 
-          {/* Printable Document Sheet */}
-          <div id="printable-quote-sheet" className="p-8">
+          {/* Quote Document Sheet */}
+          <div className="p-8">
             {/* Brand Header */}
             <div className="flex items-start justify-between border-b-2 border-[#084091] pb-5">
               <div className="flex items-center gap-3.5">

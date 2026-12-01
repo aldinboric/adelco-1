@@ -1,7 +1,6 @@
 import {
   AlertCircle,
   CheckCircle2,
-  FileSpreadsheet,
   FileText,
   Plus,
   RotateCcw,
@@ -64,7 +63,7 @@ export function CustomerQuoteView({
   onNotify,
 }: CustomerQuoteViewProps) {
   const [issuing, setIssuing] = useState(false);
-  const [exporting, setExporting] = useState<'excel' | 'pdf' | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
   // The inline "add size" form open on one row: which row, its fields, and its error.
@@ -399,14 +398,14 @@ export function CustomerQuoteView({
     }
   };
 
-  const handleExportDraft = async (format: 'excel' | 'pdf') => {
+  const handleExportDraft = async () => {
     setValidationError(null);
     const items = validateBeforeSubmit();
     if (!items) return;
 
-    setExporting(format);
+    setExporting(true);
     try {
-      const res = await apiFetch(`/api/quotes/draft/export/${format}`, {
+      const res = await apiFetch('/api/quotes/draft/export/pdf', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -423,15 +422,14 @@ export function CustomerQuoteView({
         throw new Error(errData.error || 'Export failed.');
       }
       const blob = await res.blob();
-      const ext = format === 'excel' ? 'xlsx' : 'pdf';
-      downloadBlobResponse(blob, `AdelCo-Draft-Quote-${draft.quote_date}.${ext}`);
-      onNotify('success', `Draft quote exported to ${format.toUpperCase()}.`);
+      downloadBlobResponse(blob, `AdelCo-Draft-Quote-${draft.quote_date}.pdf`);
+      onNotify('success', 'Draft quote exported to PDF.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Export failed.';
       setValidationError(msg);
       onNotify('error', msg);
     } finally {
-      setExporting(null);
+      setExporting(false);
     }
   };
 
@@ -492,26 +490,15 @@ export function CustomerQuoteView({
                   Clear Draft
                 </button>
                 {canExport && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={exporting !== null}
-                      onClick={() => handleExportDraft('excel')}
-                      className="ui-btn-secondary"
-                    >
-                      <FileSpreadsheet className="h-3.5 w-3.5 text-[#2a6f3b]" />
-                      {exporting === 'excel' ? 'Exporting...' : 'Export Excel'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={exporting !== null}
-                      onClick={() => handleExportDraft('pdf')}
-                      className="ui-btn-secondary"
-                    >
-                      <FileText className="h-3.5 w-3.5 text-[#084091]" />
-                      {exporting === 'pdf' ? 'Exporting...' : 'Export PDF'}
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    disabled={exporting}
+                    onClick={handleExportDraft}
+                    className="ui-btn-secondary"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-[#084091]" />
+                    {exporting ? 'Exporting...' : 'Export PDF'}
+                  </button>
                 )}
                 <button
                   type="button"

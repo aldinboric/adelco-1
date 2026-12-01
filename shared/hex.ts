@@ -23,12 +23,3 @@ export function normalizeHexDisplay(hex: string, fallback = '#D4D4D8'): string {
   const clean = hex.replace('#', '').trim().toUpperCase();
   return HEX6_REGEX.test(clean) ? `#${clean}` : fallback;
 }
-
-/** Converts "#RRGGBB" to Excel ARGB "FFRRGGBB" (opaque). */
-export function hexToArgb(hex: string): string {
-  const clean = hex.replace('#', '').trim().toUpperCase();
-  if (HEX6_REGEX.test(clean)) {
-    return `FF${clean}`;
-  }
-  return 'FFD4D4D8';
-}

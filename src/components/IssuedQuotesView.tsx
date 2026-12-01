@@ -2,7 +2,6 @@ import {
   ArrowUpDown,
   Copy,
   Eye,
-  FileSpreadsheet,
   FileText,
   Plus,
   Search,
@@ -14,7 +13,7 @@ import type { IssuedQuote, IssuedQuoteDetail } from '../types';
 import { apiFetch, downloadProtectedFile } from '../utils/api';
 import { formatCAD } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
-import { ExportButtons } from './ExportButtons';
+import { ExportPdfButton } from './ExportPdfButton';
 import { TableSkeleton } from './TableSkeleton';
 
 interface IssuedQuotesViewProps {
@@ -195,7 +194,7 @@ export function IssuedQuotesView({
 
           {canExport && (
             <div className="flex flex-wrap items-center gap-2.5">
-              <ExportButtons
+              <ExportPdfButton
                 baseUrl="/api/quotes/export"
                 query={`?${qs}`}
                 fallbackBaseName="adelco-issued-quotes"
@@ -311,43 +310,25 @@ export function IssuedQuotesView({
                           className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors"
                         >
                           <Eye className="h-3 w-3 text-[#084091]" />
-                          View / Print
+                          View
                         </button>
                         {canExport && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                downloadProtectedFile(
-                                  `/api/quotes/${q.id}/export/excel`,
-                                  `${q.quote_number}.xlsx`
-                                ).catch((err) =>
-                                  onNotify('error', err instanceof Error ? err.message : 'Export failed.')
-                                )
-                              }
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors"
-                              title="Export Excel"
-                            >
-                              <FileSpreadsheet className="h-3 w-3 text-[#2a6f3b]" />
-                              XLS
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                downloadProtectedFile(
-                                  `/api/quotes/${q.id}/export/pdf`,
-                                  `${q.quote_number}.pdf`
-                                ).catch((err) =>
-                                  onNotify('error', err instanceof Error ? err.message : 'Export failed.')
-                                )
-                              }
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors"
-                              title="Export PDF"
-                            >
-                              <FileText className="h-3 w-3 text-[#084091]" />
-                              PDF
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadProtectedFile(
+                                `/api/quotes/${q.id}/export/pdf`,
+                                `${q.quote_number}.pdf`
+                              ).catch((err) =>
+                                onNotify('error', err instanceof Error ? err.message : 'Export failed.')
+                              )
+                            }
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors"
+                            title="Export PDF"
+                          >
+                            <FileText className="h-3 w-3 text-[#084091]" />
+                            PDF
+                          </button>
                         )}
                         {canManage && canCreateQuote && (
                           <button

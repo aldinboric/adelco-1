@@ -15,7 +15,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react
 import { ConfirmModal } from './components/ConfirmModal';
 import { ForcePasswordChangeView } from './components/ForcePasswordChangeView';
 import { LoginView } from './components/LoginView';
-import { QuotePrintModal } from './components/QuotePrintModal';
+import { QuoteViewModal } from './components/QuoteViewModal';
 import { SettingsBackupModal } from './components/SettingsBackupModal';
 
 // Heavy workspace views are code-split and loaded on demand.
@@ -113,7 +113,7 @@ export default function App() {
   const [confirmClearDraftOpen, setConfirmClearDraftOpen] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [activePrintDetail, setActivePrintDetail] = useState<IssuedQuoteDetail | null>(null);
+  const [activeQuoteDetail, setActiveQuoteDetail] = useState<IssuedQuoteDetail | null>(null);
   const [quotesRefreshSignal, setQuotesRefreshSignal] = useState(0);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -127,7 +127,7 @@ export default function App() {
   }, []);
 
   const resetSessionUiState = useCallback(() => {
-    setActivePrintDetail(null);
+    setActiveQuoteDetail(null);
     setSettingsOpen(false);
     setPendingTabSwitch(null);
     setConfirmClearDraftOpen(false);
@@ -302,7 +302,7 @@ export default function App() {
   const handleQuoteIssued = (detail: IssuedQuoteDetail) => {
     setDraft(createEmptyDraft());
     setQuotesRefreshSignal((n) => n + 1);
-    setActivePrintDetail(detail);
+    setActiveQuoteDetail(detail);
   };
 
   // A Size saved from inside the quote lands in the local catalog state at once, so the
@@ -362,7 +362,7 @@ export default function App() {
         items: mappedItems,
         copiedFromQuoteNumber: data.source_quote_number,
       });
-      setActivePrintDetail(null);
+      setActiveQuoteDetail(null);
       setActiveTab('quote');
       notify('success', `Copied ${data.source_quote_number} into a new draft quote.`);
     } catch (err) {
@@ -587,7 +587,7 @@ export default function App() {
 
                 {activeTab === 'issued' && canViewIssued && (
                   <IssuedQuotesView
-                    onOpenQuoteDetail={setActivePrintDetail}
+                    onOpenQuoteDetail={setActiveQuoteDetail}
                     onCopyToNewQuote={handleCopyToNewQuote}
                     onStartNewQuote={() => setActiveTab('quote')}
                     onNotify={notify}
@@ -636,9 +636,9 @@ export default function App() {
       </div>
 
       {/* Modals */}
-      <QuotePrintModal
-        detail={activePrintDetail}
-        onClose={() => setActivePrintDetail(null)}
+      <QuoteViewModal
+        detail={activeQuoteDetail}
+        onClose={() => setActiveQuoteDetail(null)}
         onCopyToNewQuote={handleCopyToNewQuote}
         onNotify={notify}
         canExport={canExport}
@@ -680,7 +680,7 @@ export default function App() {
 
       {/* Toast Stack */}
       {toasts.length > 0 && (
-        <div className="no-print fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm">
+        <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm">
           {toasts.map((t) => (
             <div
               key={t.id}

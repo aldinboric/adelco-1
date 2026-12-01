@@ -15,12 +15,7 @@ import {
   removeImageFileIfUnused,
   resolveSafeImagePath,
 } from '../db.ts';
-import {
-  buildColorsExcel,
-  buildColorsPdf,
-  buildProductsExcel,
-  buildProductsPdf,
-} from '../exports.ts';
+import { buildColorsPdf, buildProductsPdf } from '../exports.ts';
 import {
   addSizeToMaterial,
   materialTypeColumnValue,
@@ -30,7 +25,6 @@ import {
   replaceProductMaterials,
 } from '../materials.ts';
 import {
-  EXCEL_MIME,
   normalizeHex,
   paramAsString,
   parseCents,
@@ -376,17 +370,6 @@ export function createCatalogRouter(): Router {
   });
 
   router.get(
-    '/colors/export/excel',
-    requireAuth,
-    requirePermission('colors_view', 'exports'),
-    (_req: Request, res: Response) => {
-      void sendExport(res, EXCEL_MIME, 'AdelCo-Colors.xlsx', async () =>
-        buildColorsExcel(getAllColors())
-      );
-    }
-  );
-
-  router.get(
     '/colors/export/pdf',
     requireAuth,
     requirePermission('colors_view', 'exports'),
@@ -585,17 +568,6 @@ export function createCatalogRouter(): Router {
     removeImageFileIfUnused(existing.image_path);
     res.json({ deleted: true });
   });
-
-  router.get(
-    '/products/export/excel',
-    requireAuth,
-    requirePermission('products_view', 'exports'),
-    (_req: Request, res: Response) => {
-      void sendExport(res, EXCEL_MIME, 'AdelCo-Products.xlsx', async () =>
-        buildProductsExcel(attachMaterials(getDb(), getAllProducts()))
-      );
-    }
-  );
 
   router.get(
     '/products/export/pdf',

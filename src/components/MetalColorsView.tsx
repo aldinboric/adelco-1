@@ -18,7 +18,7 @@ import {
   normalizeHexPreview,
 } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
-import { ExportButtons } from './ExportButtons';
+import { ExportPdfButton } from './ExportPdfButton';
 import { TableSkeleton } from './TableSkeleton';
 
 interface MetalColorsViewProps {
@@ -188,7 +188,7 @@ export function MetalColorsView({
 
         <div className="flex flex-wrap items-center gap-2.5">
           {canExport && (
-            <ExportButtons
+            <ExportPdfButton
               baseUrl="/api/colors/export"
               fallbackBaseName="adelco-colors"
               onError={(msg) => onNotify('error', msg)}

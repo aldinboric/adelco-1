@@ -1,11 +1,10 @@
 // Integration test for the size label on issued quotes: the quote snapshots the Size's
-// Dimensions at issue time, and every later render (API detail, Excel/PDF export, print
-// preview) re-derives the one shared label from that snapshot — so editing the catalog or
-// removing the Size afterwards never changes what the issued quote prints.
+// Dimensions at issue time, and every later render (API detail, PDF export, on-screen quote
+// view) re-derives the one shared label from that snapshot — so editing the catalog or
+// removing the Size afterwards never changes what the issued quote shows.
 // Boots the real auth + catalog + quote routers on an ephemeral port against a throwaway
 // data directory, like the catalog sizes route test.
 
-import AdmZip from 'adm-zip';
 import express from 'express';
 import fs from 'fs';
 import type { Server } from 'http';
@@ -92,15 +91,6 @@ async function login(username: string, password: string): Promise<string> {
   expect(res.status).toBe(200);
   expect(res.cookie).toBeTruthy();
   return res.cookie!;
-}
-
-/** Every XML part of an .xlsx buffer, as text — for asserting on cell strings. */
-function xlsxText(buf: Buffer): string {
-  const zip = new AdmZip(buf);
-  return zip
-    .getEntries()
-    .map((e) => e.getData().toString('utf8'))
-    .join('\n');
 }
 
 /** A one-Size Product plus a Color, priced at $5.00 + $1.00 per lf. */
@@ -220,16 +210,9 @@ describe('issued quote size label', () => {
     expect(line.gauge).toBe('26');
     expect(line.width_in).toBe(5);
     expect(line.length_ft).toBe(5);
-    // ...and the one shared label renders it exactly as sold — what the PDF, the print
-    // preview, and the spreadsheets all print beside the material type.
+    // ...and the one shared label renders it exactly as sold — what the PDF and the
+    // on-screen quote view both show beside the material type.
     expect(formatMaterialSizeLine(line.material_type, line)).toBe(`Aluminum (26 ga 5" x 5')`);
-
-    // The Excel export's measures column carries the sold Size, not the edited catalog one.
-    const excel = await apiBuffer(`/quotes/${quoteId}/export/excel`, adminCookie);
-    expect(excel.status).toBe(200);
-    const cells = xlsxText(excel.buf);
-    expect(cells).toContain('26 ga 5');
-    expect(cells).not.toContain('24 ga 6');
 
     // The PDF export still builds and serves.
     const pdf = await apiBuffer(`/quotes/${quoteId}/export/pdf`, adminCookie);
@@ -480,17 +463,6 @@ describe('Down Payment on a Customer Quote', () => {
     const pdfBuf = Buffer.from(await pdf.arrayBuffer());
     expect(pdfBuf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
 
-    // The Excel draft export shares the payload builder and ignores the choice.
-    const excel = await fetch(`${baseUrl}/api/quotes/draft/export/excel`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: cookie },
-      body: JSON.stringify(draft),
-    });
-    expect(excel.status).toBe(200);
-    expect(excel.headers.get('content-type')).toBe(
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    );
-
     const refused = await api('/quotes/draft/export/pdf', {
       method: 'POST',
       cookie,
@@ -698,17 +670,6 @@ describe('Senior Discount on a Customer Quote', () => {
     expect(pdf.headers.get('content-type')).toBe('application/pdf');
     const pdfBuf = Buffer.from(await pdf.arrayBuffer());
     expect(pdfBuf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
-
-    // The Excel draft export shares the payload builder and ignores the choice.
-    const excel = await fetch(`${baseUrl}/api/quotes/draft/export/excel`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: cookie },
-      body: JSON.stringify(draft),
-    });
-    expect(excel.status).toBe(200);
-    expect(excel.headers.get('content-type')).toBe(
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    );
 
     const refused = await api('/quotes/draft/export/pdf', {
       method: 'POST',

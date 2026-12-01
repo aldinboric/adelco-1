@@ -15,14 +15,11 @@ import {
   removeImageFileIfUnused,
 } from '../db.ts';
 import {
-  buildIssuedQuotesExcel,
   buildIssuedQuotesPdf,
-  buildSingleQuoteExcel,
   buildSingleQuotePdf,
   type ExportQuotePayload,
 } from '../exports.ts';
 import {
-  EXCEL_MIME,
   parseIsoDate,
   parseOptionalCustomerName,
   parseOptionalPct,
@@ -141,21 +138,6 @@ export function createQuoteRouter(): Router {
 
   // Draft Quote Exports (before issuing)
   router.post(
-    '/quotes/draft/export/excel',
-    requireAuth,
-    requirePermission('customer_quote', 'exports'),
-    async (req: Request, res: Response) => {
-      try {
-        const payload = buildDraftPayloadForExport(req.body ?? {});
-        const buf = await buildSingleQuoteExcel(payload);
-        sendBufferDownload(res, EXCEL_MIME, 'AdelCo-Draft-Quote.xlsx', buf);
-      } catch (err) {
-        res.status(400).json({ error: errorMessageOrLog(err, 'Export failed.', 'Draft quote Excel export failed:') });
-      }
-    }
-  );
-
-  router.post(
     '/quotes/draft/export/pdf',
     requireAuth,
     requirePermission('customer_quote', 'exports'),
@@ -171,16 +153,6 @@ export function createQuoteRouter(): Router {
   );
 
   // Issued Quotes Register Exports & Listing
-  router.get(
-    '/quotes/export/excel',
-    requireAuth,
-    requirePermission('issued_quotes_view', 'exports'),
-    (req: Request, res: Response) => {
-      const quotes = queryIssuedQuotes(req.query);
-      void sendExport(res, EXCEL_MIME, 'AdelCo-Issued-Quotes.xlsx', () => buildIssuedQuotesExcel(quotes));
-    }
-  );
-
   router.get(
     '/quotes/export/pdf',
     requireAuth,
@@ -425,10 +397,11 @@ export function createQuoteRouter(): Router {
     }
   );
 
-  // Shared handler for the per-quote Excel/PDF exports.
-  const handleQuoteExport =
-    (format: 'excel' | 'pdf') =>
-    (req: Request, res: Response): void => {
+  router.get(
+    '/quotes/:id/export/pdf',
+    requireAuth,
+    requirePermission('issued_quotes_view', 'exports'),
+    (req: Request, res: Response) => {
       const id = parsePositiveInt(req.params.id);
       if (!id) {
         res.status(400).json({ error: 'Invalid quote ID.' });
@@ -450,29 +423,10 @@ export function createQuoteRouter(): Router {
         total_cents: quote.total_cents,
         items,
       };
-      if (format === 'excel') {
-        void sendExport(res, EXCEL_MIME, `AdelCo-Quote-${quote.quote_number}.xlsx`, () =>
-          buildSingleQuoteExcel(payload)
-        );
-      } else {
-        void sendExport(res, 'application/pdf', `AdelCo-Quote-${quote.quote_number}.pdf`, () =>
-          buildSingleQuotePdf(payload)
-        );
-      }
-    };
-
-  router.get(
-    '/quotes/:id/export/excel',
-    requireAuth,
-    requirePermission('issued_quotes_view', 'exports'),
-    handleQuoteExport('excel')
-  );
-
-  router.get(
-    '/quotes/:id/export/pdf',
-    requireAuth,
-    requirePermission('issued_quotes_view', 'exports'),
-    handleQuoteExport('pdf')
+      void sendExport(res, 'application/pdf', `AdelCo-Quote-${quote.quote_number}.pdf`, () =>
+        buildSingleQuotePdf(payload)
+      );
+    }
   );
 
   return router;

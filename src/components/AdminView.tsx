@@ -43,7 +43,7 @@ const PERMISSION_GROUPS: Array<{
       {
         key: 'issued_quotes_view',
         label: 'View Issued Quotes',
-        description: 'Open Issued Quotes ledger and print previews',
+        description: 'Open Issued Quotes ledger and quote previews',
       },
       {
         key: 'issued_quotes_manage',
@@ -87,8 +87,8 @@ const PERMISSION_GROUPS: Array<{
     items: [
       {
         key: 'exports',
-        label: 'Exports & Printing',
-        description: 'Export Excel/PDF reports and print quotes',
+        label: 'Exports',
+        description: 'Export PDF reports of the catalogs and issued quotes',
       },
       {
         key: 'backup_settings',

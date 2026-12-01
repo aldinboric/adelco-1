@@ -113,26 +113,3 @@ input[type='number'] {
   -moz-appearance: textfield;
   appearance: textfield;
 }
-
-@media print {
-  body * {
-    visibility: hidden !important;
-  }
-  #printable-quote-sheet,
-  #printable-quote-sheet * {
-    visibility: visible !important;
-  }
-  #printable-quote-sheet {
-    position: fixed !important;
-    inset: 0 !important;
-    width: 100% !important;
-    background: #ffffff !important;
-    padding: 24px !important;
-    margin: 0 !important;
-    box-shadow: none !important;
-    border: none !important;
-  }
-  .no-print {
-    display: none !important;
-  }
-}

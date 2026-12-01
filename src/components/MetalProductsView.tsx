@@ -25,7 +25,7 @@ import {
 import { sizesColumnLines, sizeCountLabel } from '../../shared/sizeCounts.ts';
 import { validateSize, type SizePayload } from '../../shared/sizeValidation.ts';
 import { ConfirmModal } from './ConfirmModal';
-import { ExportButtons } from './ExportButtons';
+import { ExportPdfButton } from './ExportPdfButton';
 import { ProductThumbnail } from './ProductThumbnail';
 import { TableSkeleton } from './TableSkeleton';
 
@@ -487,7 +487,7 @@ export function MetalProductsView({
 
         <div className="flex flex-wrap items-center gap-2.5">
           {canExport && (
-            <ExportButtons
+            <ExportPdfButton
               baseUrl="/api/products/export"
               fallbackBaseName="adelco-products"
               onError={(msg) => onNotify('error', msg)}

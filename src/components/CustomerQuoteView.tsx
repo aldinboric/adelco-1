@@ -7,10 +7,14 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { DOWN_PAYMENT_PCTS, formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { isPreview } from '../../shared/preview.ts';
-import { SENIOR_DISCOUNT_PCTS, formatSeniorDiscountPct } from '../../shared/seniorDiscount.ts';
+import {
+  SENIOR_DISCOUNT_PCTS,
+  formatSeniorDiscountPct,
+  seniorDiscountLines,
+} from '../../shared/seniorDiscount.ts';
 import { formatSizeLabel, noSizeResolution, resolvePricePerLfCents } from '../../shared/size.ts';
 import type {
   IssuedQuoteDetail,
@@ -24,7 +28,7 @@ import type {
   SizeFormInput,
 } from '../types';
 import { apiFetch } from '../utils/api';
-import { centsToDollarsInput, dollarsInputToCents, downloadBlobResponse, formatCAD } from '../utils/format';
+import { centsToDollarsInput, dollarsInputToCents, downloadBlobResponse, formatCAD, splitCAD } from '../utils/format';
 import { validateSize } from '../../shared/sizeValidation.ts';
 import { ProductThumbnail } from './ProductThumbnail';
 
@@ -210,6 +214,9 @@ export function CustomerQuoteView({
   }), [draft.items, productById, colorById]);
 
   const grandTotalCents = computedRows.reduce((acc, r) => acc + r.lineTotalCents, 0);
+  // The green block's lines, from the module the PDF and the print sheet also read: the
+  // Grand Total alone, or followed by the Senior Discount percentage and the reduced amount.
+  const grandTotalLines = seniorDiscountLines(grandTotalCents, draft.senior_discount_pct ?? null);
   const totalLinearFeet = computedRows.reduce((acc, r) => acc + r.validLf, 0);
   const hasAnySelectionError = computedRows.some(
     (r) => r.hasProductIssue || r.hasSizeIssue || r.hasColorIssue
@@ -1163,14 +1170,32 @@ export function CustomerQuoteView({
                     </td>
 
                     {anyRowHasColorSelected && (
-                      <>
-                        <td className="px-4 py-3.5 text-right text-xs font-bold uppercase tracking-wide text-slate-600">
-                          Grand Total
-                        </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-base font-bold tabular-nums text-[#2a6f3b]">
-                          {formatCAD(grandTotalCents)}
-                        </td>
-                      </>
+                      <td colSpan={2} className="px-4 py-3.5 text-right">
+                        {/* One row per printed line, four columns shared by both rows — the
+                            labels right-aligned, the colon, the currency symbol and the digits —
+                            so the two colons and the two amounts line up, as they do in the PDF.
+                            Both lines print at the same size, so the discount reads as part of
+                            the total rather than as a footnote under it. */}
+                        <div className="inline-grid grid-cols-[auto_auto_auto_auto] items-baseline gap-x-1.5 gap-y-1">
+                          {grandTotalLines.map((line) => {
+                            const { symbol, digits } = splitCAD(formatCAD(line.amountCents));
+                            return (
+                              <Fragment key={line.label}>
+                                <span className="text-right text-xs font-bold uppercase tracking-wide text-slate-600">
+                                  {line.label}
+                                </span>
+                                <span className="text-xs text-slate-600">:</span>
+                                <span className="font-mono text-base font-bold tabular-nums text-[#2a6f3b]">
+                                  {symbol}
+                                </span>
+                                <span className="font-mono text-base font-bold tabular-nums text-[#2a6f3b]">
+                                  {digits}
+                                </span>
+                              </Fragment>
+                            );
+                          })}
+                        </div>
+                      </td>
                     )}
                     <td />
                   </tr>

@@ -12,6 +12,7 @@ import fs from 'fs';
 import PDFDocument from 'pdfkit';
 import sharp from 'sharp';
 import { resolveSafeImagePath } from './db.ts';
+import { formatCAD, splitCAD } from '../shared/format.ts';
 import {
   contentWidth,
   documentColours,
@@ -23,6 +24,7 @@ import {
   documentRules,
   documentSizes,
   documentTable,
+  documentTotalsBar,
   documentTracking,
   fontDirectory,
   pageFooterLabel,
@@ -623,4 +625,214 @@ export function drawRowBand(
 /** Whether a row of this height still fits above the footer. */
 export function rowFitsOnPage(y: number, rowHeight: number): boolean {
   return y + rowHeight <= tableBreakGuardY;
+}
+
+// ---------------------------------------------------------------------------
+// The totals bar
+// ---------------------------------------------------------------------------
+
+/** One line of the bar's green half: a label and the amount printed beside it. */
+export interface TotalsBarLine {
+  label: string;
+  /** The amount in cents; the bar formats it through the project's single money format. */
+  amountCents: number;
+}
+
+/**
+ * What one document's totals bar says: the summary line on the neutral half — item count,
+ * linear footage — and the label/amount pairs on the green half: the Grand Total, and the
+ * Senior Discount's percentage and reduced amount beneath it when one was agreed.
+ */
+export interface DocumentTotalsBar {
+  summary: string;
+  lines: readonly TotalsBarLine[];
+}
+
+/** The bar's height: one line, or the taller bar a Senior Discount line adds. */
+function totalsBarHeight(bar: DocumentTotalsBar): number {
+  return bar.lines.length > 1 ? documentTotalsBar.seniorHeight : documentTotalsBar.height;
+}
+
+/**
+ * The green half's lines: the label right-aligned, then the currency symbol and the digits
+ * flush with the bar's right edge. With more than one line — the Senior Discount beneath the
+ * Grand Total — a colon separates each label from its amount and every line's colon, symbol
+ * and leading digit share their x positions, so the block reads as one table; with a single
+ * line it is the line the bar has always printed, without a colon. When the half is too
+ * narrow for the text, every line shrinks together rather than colliding; both amounts still
+ * print at the size the tokens give them otherwise.
+ */
+function drawTotalsLines(
+  doc: PDFKit.PDFDocument,
+  lines: readonly TotalsBarLine[],
+  box: { x: number; right: number; top: number; height: number }
+): void {
+  const { pad, gap, lineStep } = documentTotalsBar;
+  const labelFont = documentFonts.bodyBold;
+  const labelSize = documentSizes.totalLabel;
+  const amountFont = documentFonts.mono;
+  const amountSize = documentSizes.totalAmount;
+  const withColon = lines.length > 1;
+
+  // The lines sit closer to each other than an equal split of the bar would put them.
+  const rowH = (box.height / lines.length) * lineStep;
+  const groupTop = box.top + (box.height - rowH * lines.length) / 2;
+
+  // The amounts are split from the project's single money format so the currency symbol
+  // gets its own x position and the digits start at a shared one.
+  const money = lines.map((line) => splitCAD(formatCAD(line.amountCents)));
+  const symbol = money[0].symbol;
+  const digits = money.map((part) => part.digits);
+
+  const measure = (scale: number) => {
+    let labelW = 0;
+    let digitsW = 0;
+    lines.forEach((line, i) => {
+      doc.font(labelFont).fontSize(labelSize * scale);
+      labelW = Math.max(labelW, doc.widthOfString(line.label.toUpperCase()));
+      doc.font(amountFont).fontSize(amountSize * scale);
+      digitsW = Math.max(digitsW, doc.widthOfString(digits[i]));
+    });
+    doc.font(amountFont).fontSize(amountSize * scale);
+    return {
+      labelW,
+      digitsW,
+      symbolW: doc.widthOfString(symbol),
+      colonW: withColon ? doc.widthOfString(':') : 0,
+    };
+  };
+
+  const availableW = box.right - box.x - pad * 2;
+  const natural = measure(1);
+  const naturalW =
+    natural.labelW + natural.colonW + natural.symbolW + natural.digitsW + gap * (withColon ? 3 : 2);
+  const scale = naturalW > availableW ? Math.max(0.6, availableW / naturalW) : 1;
+  const { labelW, digitsW, symbolW, colonW } = measure(scale);
+
+  // Laid out from the right so the amounts stay flush with the bar's right edge.
+  const digitsX = box.right - pad - digitsW;
+  const symbolX = digitsX - gap - symbolW;
+  const colonX = withColon ? symbolX - gap - colonW : symbolX;
+  const labelRight = colonX - gap;
+
+  lines.forEach((line, i) => {
+    const rowTop = groupTop + rowH * i;
+    const rowText = { height: rowH - 2, lineBreak: false } as const;
+
+    doc.font(labelFont).fontSize(labelSize * scale).fillColor(documentColours.white);
+    drawCellText(doc, line.label.toUpperCase(), labelRight - labelW, rowTop, rowH, {
+      ...rowText,
+      width: labelW + 2,
+      align: 'right',
+    });
+
+    doc.font(amountFont).fontSize(amountSize * scale).fillColor(documentColours.white);
+    if (withColon) {
+      drawCellText(doc, ':', colonX, rowTop, rowH, { ...rowText, width: colonW + 2 });
+    }
+    drawCellText(doc, symbol, symbolX, rowTop, rowH, { ...rowText, width: symbolW + 2 });
+    drawCellText(doc, digits[i], digitsX, rowTop, rowH, { ...rowText, width: digitsW + 2 });
+  });
+}
+
+/**
+ * One totals bar, spanning the table's full width: the neutral half on the left carrying the
+ * summary line, the green half on the right carrying the label/amount pairs, a heavier
+ * brand-blue rule along the top and hairlines closing the other three edges. The bar never
+ * straddles a page break: when it does not fit, it starts a new page. Returns where the bar
+ * was drawn, top and bottom — the top because a break may have moved it.
+ */
+export function drawTotalsBar(
+  doc: PDFKit.PDFDocument,
+  bar: DocumentTotalsBar,
+  y: number,
+  splitX: number
+): { top: number; bottom: number } {
+  const height = totalsBarHeight(bar);
+  const left = documentPage.margin;
+  const right = documentPage.width - documentPage.margin;
+  let top = y;
+  if (!rowFitsOnPage(top, height)) {
+    doc.addPage();
+    top = documentPage.margin;
+  }
+
+  doc.rect(left, top, splitX - left, height).fill(documentColours.neutralFill);
+  doc.rect(splitX, top, right - splitX, height).fill(documentColours.brandGreen);
+
+  // The heavier brand rule along the top, hairlines closing the other three edges.
+  doc.save();
+  doc
+    .moveTo(left, top)
+    .lineTo(right, top)
+    .lineWidth(documentTotalsBar.topRule)
+    .strokeColor(documentColours.brandBlue)
+    .stroke();
+  doc
+    .lineWidth(documentRules.hairline)
+    .strokeColor(documentColours.hairline)
+    .moveTo(left, top)
+    .lineTo(left, top + height)
+    .moveTo(right, top)
+    .lineTo(right, top + height)
+    .moveTo(left, top + height)
+    .lineTo(right, top + height)
+    .stroke();
+  doc.restore();
+
+  const pad = documentTotalsBar.pad;
+  doc.font(documentFonts.body).fontSize(documentSizes.totalLabel).fillColor(documentColours.textMuted);
+  drawCellText(doc, bar.summary, left + pad, top, height, {
+    width: splitX - left - pad * 2,
+    height: height - pad,
+    ellipsis: true,
+  });
+
+  drawTotalsLines(doc, bar.lines, { x: splitX, right, top, height });
+
+  return { top, bottom: top + height };
+}
+
+// ---------------------------------------------------------------------------
+// Hard wrapping
+// ---------------------------------------------------------------------------
+
+/**
+ * Hard-wraps text to a fixed width: breaks on spaces, and splits a word that is on its own
+ * longer than a full line mid-word. The renderer only wraps at whitespace, so a long
+ * unbroken token would otherwise overflow its cell into the neighbouring column. The caller
+ * sets the family and size first, so the wrap is measured in exactly the face that draws it.
+ * Returns the text with `\n` inserted at the wrap points.
+ */
+export function wrapTextToWidth(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  width: number
+): string {
+  const fits = (s: string) => doc.widthOfString(s) <= width;
+  const lines: string[] = [];
+  let line = '';
+  for (const rawWord of text.split(/\s+/).filter(Boolean)) {
+    let word = rawWord;
+    // Split a word that cannot fit on a line of its own.
+    while (word.length > 1 && !fits(word)) {
+      let k = word.length;
+      while (k > 1 && !fits(word.slice(0, k))) k--;
+      if (line) {
+        lines.push(line);
+        line = '';
+      }
+      lines.push(word.slice(0, k));
+      word = word.slice(k);
+    }
+    const candidate = line ? `${line} ${word}` : word;
+    if (fits(candidate)) {
+      line = candidate;
+    } else {
+      if (line) lines.push(line);
+      line = word;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.join('\n');
 }

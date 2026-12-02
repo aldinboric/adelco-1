@@ -76,6 +76,20 @@ export const documentSizes = {
   tableBody: tableBodySize,
   money: Math.round(tableBodySize * MONO_COMPENSATION * 100) / 100,
   pageFooter: 8,
+  /** The quote metadata card: its values, and the quote number at its larger size. */
+  metadataValue: 10.5,
+  metadataIdentifier: 11,
+  /** A quote Line's Product or Color name. */
+  quoteLineName: 8.3,
+  /** The smaller lines under a name: material, size, per-lf price, colour add-on. */
+  quoteLineDetail: 7.6,
+  /** A Line's note. */
+  quoteLineNote: 7.5,
+  /** An Additional Costs description. */
+  quoteLineCostNote: 7,
+  /** The totals bar: the label (and the neutral half's summary), and the amount. */
+  totalLabel: 8.5,
+  totalAmount: 10.5,
 } as const;
 
 export const documentColours = {
@@ -94,6 +108,8 @@ export const documentColours = {
   statusUnavailable: '#DC2626',
   /** Row text of an item that is withheld from sale. */
   unavailableInk: '#64748B',
+  /** The signature block's two rules. */
+  signatureRule: '#64748B',
   /** The fill behind a cell's placeholder tile. */
   neutralFill: '#F7F7F7',
 } as const;
@@ -104,11 +120,15 @@ export const documentRules = {
   swatch: 0.5,
   /** The brand rule under the lockup. */
   brand: 1.5,
+  /** The signature block's two rules. */
+  signature: 0.7,
 } as const;
 
 /** Cell insets, in points. A table reserves twice this per column for its content. */
 export const documentInsets = {
   cell: 6,
+  /** The quote's tighter inset: its density depends on it. */
+  cellDense: 4,
   /** Vertical breathing room around text centred in a row band. */
   cellText: 4,
 } as const;
@@ -161,6 +181,31 @@ export const documentTable = {
   swatch: { width: 24, height: 16, gap: 6 },
   /** A Product's thumbnail in the Products catalog: drawn size and gap before the name. */
   thumbnail: { width: 32, height: 32, gap: 8 },
+} as const;
+
+/**
+ * The totals bar that closes a document with a total: the neutral half on the left carrying
+ * a summary line, the green half on the right carrying the total's label and amount — with
+ * the Senior Discount's percentage and reduced amount beneath the Grand Total when one was
+ * agreed. One component draws it for every document that has one.
+ */
+export const documentTotalsBar = {
+  /** The bar's height with the single Grand Total line. */
+  height: 30,
+  /** With the Senior Discount line beneath the Grand Total. */
+  seniorHeight: 46,
+  /** Inset of the bar's text from its edges. */
+  pad: 6,
+  /** Between a label, its colon, the currency symbol and the digits. */
+  gap: 3,
+  /**
+   * The two lines sit closer to each other than an equal split of the bar would put them:
+   * the pair reads as one total. The bar keeps its height, so anything below it stays put;
+   * the pair only tightens around its own centre.
+   */
+  lineStep: 0.8,
+  /** The heavier brand-blue rule along the bar's top. */
+  topRule: 1.2,
 } as const;
 
 /** `Page 2 of 5`, the only text in the page footer. */

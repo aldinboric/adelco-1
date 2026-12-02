@@ -21,6 +21,15 @@ const NEUTRAL_BG = '#F7F7F7';
 const TEXT_DARK = '#0F172A';
 const TEXT_MUTED = '#475569';
 
+/**
+ * Stroke shared by every table grid line and table frame: column dividers, row bottoms,
+ * the footer's outer edges and the metadata card above the quote table. One constant for
+ * colour and width keeps those edges the same weight, so the card never reads as a
+ * different box from the table beneath it.
+ */
+const TABLE_BORDER_HEX = '#E2E8F0';
+const TABLE_BORDER_WIDTH = 0.75;
+
 // ---------------------------------------------------------------------------
 // PDF text sanitizing: PDFKit's built-in fonts (Helvetica & co.) use
 // WinAnsiEncoding (CP1252), which has NO Croatian diacritics (ć, č, đ ...).
@@ -249,7 +258,7 @@ function drawPdfColumnDividers(
   strokeHex: string
 ): void {
   doc.save();
-  doc.lineWidth(0.5).strokeColor(strokeHex);
+  doc.lineWidth(TABLE_BORDER_WIDTH).strokeColor(strokeHex);
   doc.moveTo(40, topY).lineTo(40, topY + rowH).stroke();
   for (let i = 1; i < cols.length; i++) {
     doc.moveTo(cols[i].x, topY).lineTo(cols[i].x, topY + rowH).stroke();
@@ -296,13 +305,13 @@ function drawPdfRowBorders(
   y: number,
   rowH: number,
   cols: ReadonlyArray<{ x: number; w: number }>,
-  dividerHex = '#E2E8F0'
+  dividerHex = TABLE_BORDER_HEX
 ): void {
   drawPdfColumnDividers(doc, y, rowH, cols, dividerHex);
   doc
     .moveTo(40, y + rowH)
     .lineTo(doc.page.width - 40, y + rowH)
-    .lineWidth(0.5)
+    .lineWidth(TABLE_BORDER_WIDTH)
     .strokeColor(dividerHex)
     .stroke();
 }
@@ -920,9 +929,17 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const ellipsisBox = (col: { w: number }) =>
     hasDownPayment ? { width: col.w, height: 14, ellipsis: true } : { width: col.w, ellipsis: true };
 
-  doc.rect(40, y, doc.page.width - 80, 50).fillAndStroke(NEUTRAL_BG, '#E2E8F0');
+  // The card's frame is the table's frame: same colour, same weight (TABLE_BORDER_*), so the
+  // box above the table and the table below it read as one document.
+  doc.save();
+  doc
+    .lineWidth(TABLE_BORDER_WIDTH)
+    .strokeColor(TABLE_BORDER_HEX)
+    .rect(40, y, doc.page.width - 80, 50)
+    .fillAndStroke(NEUTRAL_BG, TABLE_BORDER_HEX);
+  doc.restore();
   doc.font('Helvetica-Bold').fontSize(9).fillColor(TEXT_MUTED);
-  doc.text('QUOTE NUMBER', meta.quoteNumber.x, y + 10);
+  doc.text('ID', meta.quoteNumber.x, y + 10);
   doc.text('DATE', meta.date.x, y + 10);
   doc.text('CUSTOMER', meta.customer.x, y + 10);
   doc.text('SELLER', meta.seller.x, y + 10);
@@ -1272,26 +1289,26 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     .strokeColor(BRAND_BLUE)
     .stroke();
 
-  // Bottom + side borders match the table rows above (drawPdfRowBorders: 0.5, #E2E8F0)
+  // Bottom + side borders match the table rows above (drawPdfRowBorders: TABLE_BORDER_*)
   doc
     .moveTo(40, y + footerH)
     .lineTo(doc.page.width - 40, y + footerH)
-    .lineWidth(0.5)
-    .strokeColor('#E2E8F0')
+    .lineWidth(TABLE_BORDER_WIDTH)
+    .strokeColor(TABLE_BORDER_HEX)
     .stroke();
 
   doc
     .moveTo(40, y)
     .lineTo(40, y + footerH)
-    .lineWidth(0.5)
-    .strokeColor('#E2E8F0')
+    .lineWidth(TABLE_BORDER_WIDTH)
+    .strokeColor(TABLE_BORDER_HEX)
     .stroke();
 
   doc
     .moveTo(doc.page.width - 40, y)
     .lineTo(doc.page.width - 40, y + footerH)
-    .lineWidth(0.5)
-    .strokeColor('#E2E8F0')
+    .lineWidth(TABLE_BORDER_WIDTH)
+    .strokeColor(TABLE_BORDER_HEX)
     .stroke();
 
   doc.font('Helvetica').fontSize(8.5).fillColor(TEXT_MUTED);

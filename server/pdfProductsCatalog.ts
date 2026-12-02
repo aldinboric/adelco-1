@@ -1,0 +1,263 @@
+/**
+ * The Products catalog: the second document drawn entirely from `shared/documentStyle.ts`,
+ * through the shared primitives in `pdfDocument.ts`.
+ *
+ * Its six columns are the ones it has always printed, with every figure unchanged. What
+ * the shared roles fix here is the old contradiction between measurement and drawing: a
+ * cell is now measured in exactly the family, size and width that draw it, so a Product
+ * with several Material Types and several Sizes wraps inside its column instead of past it.
+ */
+
+import { formatCAD, todayIsoDate } from '../shared/format.ts';
+import { sizesColumnLines } from '../shared/sizeCounts.ts';
+import {
+  type ProductStatus,
+  productStatus,
+  productStatusLabel,
+} from '../shared/preview.ts';
+import {
+  contentWidth,
+  documentColours,
+  documentFonts,
+  documentInsets,
+  documentPage,
+  documentSizes,
+  documentTable,
+} from '../shared/documentStyle.ts';
+import type { MetalProductWithMaterials } from './db.ts';
+import {
+  createDocument,
+  drawCellText,
+  drawDocumentHeader,
+  drawRowBand,
+  drawTableHead,
+  drawThumbnail,
+  fitColumns,
+  finishDocument,
+  loadImageBuffer,
+  measureCellHeight,
+  rowFitsOnPage,
+} from './pdfDocument.ts';
+
+const HEADER_TITLE = 'Products Catalog';
+
+/** The resolution the thumbnail is rasterized at; the size it prints comes from the tokens. */
+const THUMBNAIL_RASTER_PX = 72;
+
+/** A status is a word in colour; a Preview is the muted tone. */
+const STATUS_INK: Record<ProductStatus, string> = {
+  available: documentColours.statusAvailable,
+  unavailable: documentColours.statusUnavailable,
+  preview: documentColours.textMuted,
+};
+
+/** Material names for a product (falls back to the legacy comma-separated column). */
+function productMaterialNames(p: MetalProductWithMaterials): string[] {
+  if (p.materials.length > 0) return p.materials.map((m) => m.name);
+  return (p.material_type ?? '')
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean);
+}
+
+/** Per-material size-count lines, matching the Products table's Sizes column: "Aluminum · 5 sizes". */
+function sizesColumnText(p: MetalProductWithMaterials): string {
+  return sizesColumnLines(p.materials).join('\n');
+}
+
+/** Per-material price lines, e.g. "Aluminum: $5.10"; falls back to the product price. */
+function productPriceText(p: MetalProductWithMaterials): string {
+  if (p.materials.length === 0) return formatCAD(p.price_per_lf_cents);
+  return p.materials.map((m) => `${m.name}: ${formatCAD(m.price_per_lf_cents)}`).join('\n');
+}
+
+function productMaterialTypeText(p: MetalProductWithMaterials): string {
+  const names = productMaterialNames(p);
+  return names.length > 0 ? names.join(', ') : '—';
+}
+
+/** One cell's text, and the family and size that measure and draw it. */
+interface Cell {
+  text: string;
+  font: string;
+  size: number;
+}
+
+/**
+ * The one source of what each column's cell says and how it is set: the fitter and the row
+ * loop both read from here, so a cell can never be measured one way and drawn another.
+ */
+const CELL_OF: Array<(p: MetalProductWithMaterials, index: number) => Cell> = [
+  (_p, i) => ({ text: String(i + 1), font: documentFonts.mono, size: documentSizes.money }),
+  (p) => ({ text: p.name, font: documentFonts.body, size: documentSizes.tableBody }),
+  (p) => ({
+    text: productMaterialTypeText(p),
+    font: documentFonts.body,
+    size: documentSizes.tableBody,
+  }),
+  (p) => ({
+    text: sizesColumnText(p),
+    font: documentFonts.body,
+    size: documentSizes.tableBody,
+  }),
+  (p) => ({
+    text: productPriceText(p),
+    font: documentFonts.mono,
+    size: documentSizes.money,
+  }),
+];
+
+export async function buildProductsPdf(products: MetalProductWithMaterials[]): Promise<Buffer> {
+  const doc = createDocument();
+  const y = await drawDocumentHeader(doc, {
+    title: HEADER_TITLE,
+    // A catalog carries no identifier of its own, so its generated date takes that slot.
+    identifier: `Generated ${todayIsoDate()}`,
+  });
+
+  const padX = documentInsets.cell * 2;
+  // The Product column reserves its thumbnail, the gap after it, and both insets.
+  const thumbnailPad = padX + documentTable.thumbnail.width + documentTable.thumbnail.gap;
+  const headerFont = documentFonts.bodySemibold;
+  const headerSize = documentSizes.tableHeadLabel;
+
+  const columns = fitColumns(doc, contentWidth(), [
+    {
+      label: 'ID',
+      align: 'left',
+      minW: 30,
+      padX,
+      headerFont,
+      headerSize,
+      cells: products.map((p, i) => CELL_OF[0](p, i)),
+    },
+    {
+      label: 'Product',
+      align: 'left',
+      minW: 90,
+      padX: thumbnailPad,
+      headerFont,
+      headerSize,
+      cells: products.map((p, i) => CELL_OF[1](p, i)),
+    },
+    {
+      label: 'Material Type',
+      align: 'left',
+      minW: 60,
+      padX,
+      headerFont,
+      headerSize,
+      cells: products.map((p, i) => CELL_OF[2](p, i)),
+    },
+    {
+      label: 'Measures',
+      align: 'left',
+      minW: 70,
+      padX,
+      headerFont,
+      headerSize,
+      cells: products.map((p, i) => CELL_OF[3](p, i)),
+    },
+    {
+      label: 'Price / lf',
+      align: 'right',
+      minW: 70,
+      padX,
+      headerFont,
+      headerSize,
+      cells: products.map((p, i) => CELL_OF[4](p, i)),
+    },
+    {
+      label: 'Status',
+      align: 'right',
+      minW: 70,
+      padX,
+      headerFont,
+      headerSize,
+      // The widest status word, whatever the stock state, so the column fits all of them.
+      cells: (['unavailable', 'available', 'preview'] as const).map((status) => ({
+        text: productStatusLabel(status),
+        font: documentFonts.body,
+        size: documentSizes.tableBody,
+      })),
+    },
+  ]);
+
+  let rowTop = drawTableHead(doc, y, columns);
+
+  // Pre-load all thumbnails in parallel (sharp is async) before the row loop.
+  const productImageBuffers = await Promise.all(
+    products.map((p) => loadImageBuffer(p.image_path, THUMBNAIL_RASTER_PX))
+  );
+
+  // A row is never shorter than the shared row height, nor than its own thumbnail.
+  const minRowHeight = Math.max(
+    documentTable.rowHeight,
+    documentTable.thumbnail.height + documentInsets.cell
+  );
+
+  const thumbnail = documentTable.thumbnail;
+
+  for (let i = 0; i < products.length; i++) {
+    const item = products[i];
+    const status = productStatus(item.materials, item.is_available === 1);
+    // A row withheld from sale is set in the muted ink, as it is today.
+    const ink = item.is_available === 1 ? documentColours.textDark : documentColours.unavailableInk;
+
+    // The width each cell is drawn at, so measurement and drawing cannot disagree.
+    const drawnWidth = (column: number) =>
+      column === 1 ? columns[1].w - thumbnailPad : columns[column].w - padX;
+
+    let contentHeight = 0;
+    for (let c = 0; c < CELL_OF.length; c++) {
+      const cell = CELL_OF[c](item, i);
+      doc.font(cell.font).fontSize(cell.size);
+      contentHeight = Math.max(contentHeight, measureCellHeight(doc, cell.text, { width: drawnWidth(c) }));
+    }
+    const rowHeight = Math.max(minRowHeight, Math.ceil(contentHeight) + documentInsets.cell);
+
+    if (!rowFitsOnPage(rowTop, rowHeight)) {
+      doc.addPage();
+      rowTop = drawTableHead(doc, documentPage.margin, columns);
+    }
+
+    const cellHeight = rowHeight - documentInsets.cell;
+
+    drawThumbnail(
+      doc,
+      columns[1].x + documentInsets.cell,
+      rowTop + (rowHeight - thumbnail.height) / 2,
+      productImageBuffers[i]
+    );
+    // The name starts after the thumbnail, inside the width the column reserved for it.
+    const nameX = columns[1].x + documentInsets.cell + thumbnail.width + thumbnail.gap;
+
+    for (let c = 0; c < CELL_OF.length; c++) {
+      const cell = CELL_OF[c](item, i);
+      const column = columns[c];
+      doc.font(cell.font).fontSize(cell.size).fillColor(ink);
+      drawCellText(doc, cell.text, c === 1 ? nameX : column.x + documentInsets.cell, rowTop, rowHeight, {
+        width: drawnWidth(c),
+        height: cellHeight,
+        align: column.align,
+        ellipsis: true,
+      });
+    }
+
+    // A status is a word in colour: no fill, no border, no pill.
+    doc.font(documentFonts.body).fontSize(documentSizes.tableBody).fillColor(STATUS_INK[status]);
+    drawCellText(
+      doc,
+      productStatusLabel(status),
+      columns[5].x + documentInsets.cell,
+      rowTop,
+      rowHeight,
+      { width: columns[5].w - padX, align: 'right', height: cellHeight, ellipsis: true }
+    );
+
+    drawRowBand(doc, rowTop, rowHeight, columns);
+    rowTop += rowHeight;
+  }
+
+  return finishDocument(doc);
+}

@@ -29,6 +29,11 @@ describe('document text', () => {
     // What is carried is printed exactly.
     expect(textForCoverage('Dakovo', coverage)).toBe('Dakovo');
   });
+
+  it('keeps a line break a line break — a multi-line cell breaks, it does not print a mark', () => {
+    const coverage = new Set([...'Aluminum: $5.10Metal'].map((ch) => ch.codePointAt(0) ?? -1));
+    expect(textForCoverage('Aluminum: $5.10\nMetal', coverage)).toBe('Aluminum: $5.10\nMetal');
+  });
 });
 
 describe('the page', () => {

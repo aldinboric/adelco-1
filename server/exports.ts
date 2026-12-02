@@ -4,14 +4,12 @@ import { formatCAD, splitCAD } from '../shared/format.ts';
 import { formatDownPaymentPct } from '../shared/downPayment.ts';
 import { type GrandTotalLine, seniorDiscountLines } from '../shared/seniorDiscount.ts';
 import { normalizeHexDisplay } from '../shared/hex.ts';
-import { sizesColumnLines } from '../shared/sizeCounts.ts';
 import { formatMaterialSizeLine, formatSizeLabel } from '../shared/size.ts';
 import {
   type IssuedQuoteRow,
-  type MetalProductWithMaterials,
   resolveSafeImagePath,
 } from './db.ts';
-import { getCompanyLogoPng } from './pdfDocument.ts';
+import { getCompanyLogoPng, loadImageBuffer } from './pdfDocument.ts';
 
 const BRAND_BLUE = '#084091';
 const BRAND_GREEN = '#2A6F3B';
@@ -87,59 +85,6 @@ function createPdfDocument(options: PDFKit.PDFDocumentOptions): PDFKit.PDFDocume
   patched.heightOfString = (text: string, options?: PDFKit.Mixins.TextOptions) =>
     origHeightOfString(pdfSafeText(String(text)), options);
   return doc;
-}
-
-// Small LRU-ish cache so repeated exports don't re-run sharp on the same file.
-const imageBufferCache = new Map<string, Buffer | null>();
-const IMAGE_CACHE_MAX = 200;
-
-async function loadImageBuffer(relPath: string | null | undefined, size = 72): Promise<Buffer | null> {
-  const key = `${size}:${relPath ?? ''}`;
-  if (imageBufferCache.has(key)) {
-    return imageBufferCache.get(key) ?? null;
-  }
-  const full = resolveSafeImagePath(relPath);
-  let buf: Buffer | null = null;
-  if (full) {
-    try {
-      buf = await sharp(full)
-        .resize(size, size, { fit: 'contain', background: { r: 255, g: 255, b: 255, alpha: 1 } })
-        .png()
-        .toBuffer();
-    } catch {
-      buf = null;
-    }
-  }
-  if (imageBufferCache.size >= IMAGE_CACHE_MAX) {
-    imageBufferCache.clear();
-  }
-  imageBufferCache.set(key, buf);
-  return buf;
-}
-
-/** Material names for a product (falls back to the legacy comma-separated column). */
-function productMaterialNames(p: MetalProductWithMaterials): string[] {
-  if (p.materials.length > 0) return p.materials.map((m) => m.name);
-  return (p.material_type ?? '')
-    .split(',')
-    .map((m) => m.trim())
-    .filter(Boolean);
-}
-
-/** Per-material size-count lines, matching the Products table's Sizes column: "Aluminum · 5 sizes". */
-function sizesColumnText(p: MetalProductWithMaterials): string {
-  return sizesColumnLines(p.materials).join('\n');
-}
-
-/** Per-material price lines, e.g. "Aluminum: $5.10"; falls back to the product price. */
-function productPriceText(p: MetalProductWithMaterials): string {
-  if (p.materials.length === 0) return formatCAD(p.price_per_lf_cents);
-  return p.materials.map((m) => `${m.name}: ${formatCAD(m.price_per_lf_cents)}`).join('\n');
-}
-
-function productMaterialTypeText(p: MetalProductWithMaterials): string {
-  const names = productMaterialNames(p);
-  return names.length > 0 ? names.join(', ') : '—';
 }
 
 function pdfToBuffer(doc: PDFKit.PDFDocument): Promise<Buffer> {
@@ -476,23 +421,6 @@ function wrapPdfTextToWidth(
   return lines.join('\n');
 }
 
-/**
- * Like wrapPdfTextToWidth, but preserves explicit '\n' line breaks (e.g. the
- * per-material lines in Measures / Price): each existing line wraps independently.
- */
-function wrapPdfMultilineToWidth(
-  doc: PDFKit.PDFDocument,
-  text: string,
-  width: number,
-  fontSize: number,
-  bold = false
-): string {
-  return text
-    .split('\n')
-    .map((line) => wrapPdfTextToWidth(doc, line, width, fontSize, bold))
-    .join('\n');
-}
-
 function fitPdfColumns(
   doc: PDFKit.PDFDocument,
   usableW: number,
@@ -557,164 +485,10 @@ function fitPdfColumns(
 export { buildColorsPdf } from './pdfColorsCatalog.ts';
 
 // ============================================================================
-// 2. METAL PRODUCTS EXPORTS
+// 2. METAL PRODUCTS EXPORTS — drawn by pdfProductsCatalog.ts on the shared document style.
 // ============================================================================
 
-export async function buildProductsPdf(products: MetalProductWithMaterials[]): Promise<Buffer> {
-  const doc = createPdfDocument({ size: 'LETTER', margin: 40 });
-  let y = await drawPdfBrandHeader(
-    doc,
-    'Products Catalog',
-    'WorkSafeBC: 201 255 418'
-  );
-
-  const cols = fitPdfColumns(doc, doc.page.width - 80, [
-    {
-      label: 'ID',
-      align: 'left',
-      minW: 30,
-      padX: 12,
-      headerFontSize: 9.5,
-      cells: products.map((_, i) => ({ text: String(i + 1), fontSize: 9.5 })),
-    },
-    {
-      label: 'Product',
-      align: 'left',
-      minW: 90,
-      padX: 54, // thumbnail + gap
-      headerFontSize: 9.5,
-      cells: products.map((p) => ({ text: p.name, fontSize: 9.5 })),
-    },
-    {
-      label: 'Material Type',
-      align: 'left',
-      minW: 60,
-      padX: 12,
-      headerFontSize: 9.5,
-      cells: products.map((p) => ({ text: productMaterialTypeText(p), fontSize: 8.5 })),
-    },
-    {
-      label: 'Measures',
-      align: 'left',
-      minW: 70,
-      padX: 12,
-      headerFontSize: 9.5,
-      cells: products.map((p) => ({ text: sizesColumnText(p), fontSize: 8 })),
-    },
-    {
-      label: 'Price / lf',
-      align: 'right',
-      minW: 70,
-      padX: 12,
-      headerFontSize: 9.5,
-      cells: products.map((p) => ({ text: productPriceText(p), fontSize: 8.5 })),
-    },
-    {
-      label: 'Status',
-      align: 'right',
-      minW: 70,
-      padX: 12,
-      headerFontSize: 9.5,
-      cells: [
-        { text: 'Available', fontSize: 9.5 },
-        { text: 'Unavailable', fontSize: 9.5 },
-      ],
-    },
-  ]);
-
-  const drawHeader = (topY: number) => drawPdfTableHeader(doc, topY, 26, cols);
-
-  y = drawHeader(y);
-
-  // Pre-load all thumbnails in parallel (sharp is async) before the row loop.
-  const productImageBuffers = await Promise.all(products.map((p) => loadImageBuffer(p.image_path, 72)));
-
-  for (let i = 0; i < products.length; i++) {
-    const item = products[i];
-
-    // Dynamic row height: wrap every text cell to its column width and grow the
-    // row so the tallest cell fits in full — no more "..." truncation. Existing
-    // '\n' lines (Measures / Price per material) are preserved while wrapping.
-    const wrapCells = [
-      { text: item.name, width: cols[1].w - 54 },
-      { text: productMaterialTypeText(item), width: cols[2].w - 12 },
-      { text: sizesColumnText(item), width: cols[3].w - 12 },
-      { text: productPriceText(item), width: cols[4].w - 12 },
-    ];
-    let contentH = 0;
-    const wrappedCells = wrapCells.map((c) => {
-      const wrapped = wrapPdfMultilineToWidth(doc, c.text, c.width, 9.5);
-      doc.font('Helvetica').fontSize(9.5);
-      const h = wrapped ? measurePdfVisualTextHeight(doc, wrapped, { width: c.width }) : 0;
-      contentH = Math.max(contentH, h);
-      return wrapped;
-    });
-    const rowH = Math.max(40, Math.ceil(contentH) + 10);
-
-    if (y + rowH > doc.page.height - 40) {
-      doc.addPage();
-      y = drawHeader(40);
-    }
-
-    if (i % 2 === 1) {
-      doc.rect(40, y, doc.page.width - 80, rowH).fill(NEUTRAL_BG);
-    }
-
-    const imgX = cols[1].x + 8;
-    const imgY = y + (rowH - 32) / 2;
-    const imgBuf = productImageBuffers[i];
-    if (imgBuf) {
-      doc.image(imgBuf, imgX, imgY, { width: 32, height: 32 });
-    } else {
-      doc.rect(imgX, imgY, 32, 32).fill(NEUTRAL_BG);
-    }
-    // Thin border around the thumbnail — matches web tables
-    doc.save();
-    doc.lineWidth(0.5).strokeColor('#CBD5E1');
-    doc.rect(imgX, imgY, 32, 32).stroke();
-    doc.restore();
-
-    const textColor = item.is_available ? TEXT_DARK : '#64748B';
-    doc.font('Helvetica').fontSize(9.5).fillColor(textColor);
-    drawPdfCenteredText(doc, String(i + 1), cols[0].x + 6, y, rowH, {
-      width: cols[0].w - 12,
-      height: rowH - 8,
-      ellipsis: true,
-    });
-    drawPdfCenteredText(doc, wrappedCells[0], cols[1].x + 48, y, rowH, {
-      width: cols[1].w - 54,
-      height: rowH - 8,
-    });
-    drawPdfCenteredText(doc, wrappedCells[1], cols[2].x + 6, y, rowH, {
-      width: cols[2].w - 12,
-      height: rowH - 8,
-    });
-    drawPdfCenteredText(doc, wrappedCells[2], cols[3].x + 6, y, rowH, {
-      width: cols[3].w - 12,
-      height: rowH - 8,
-    });
-    drawPdfCenteredText(doc, wrappedCells[3], cols[4].x + 6, y, rowH, {
-      width: cols[4].w - 12,
-      align: 'right',
-      height: rowH - 8,
-    });
-    doc.fillColor(item.is_available ? BRAND_GREEN : '#DC2626');
-    drawPdfCenteredText(
-      doc,
-      item.is_available ? 'Available' : 'Unavailable',
-      cols[5].x + 6,
-      y,
-      rowH,
-      { width: cols[5].w - 12, height: rowH - 8, align: 'right', ellipsis: true }
-    );
-
-    drawPdfRowBorders(doc, y, rowH, cols);
-
-    y += rowH;
-  }
-
-  return pdfToBuffer(doc);
-}
+export { buildProductsPdf } from './pdfProductsCatalog.ts';
 
 // ============================================================================
 // 3. SINGLE QUOTE (DRAFT OR ISSUED) EXPORTS

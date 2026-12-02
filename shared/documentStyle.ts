@@ -94,6 +94,8 @@ export const documentColours = {
   statusUnavailable: '#DC2626',
   /** Row text of an item that is withheld from sale. */
   unavailableInk: '#64748B',
+  /** The fill behind a cell's placeholder tile. */
+  neutralFill: '#F7F7F7',
 } as const;
 
 /** Stroke widths, in points. Nothing on a document is rounded. */
@@ -157,6 +159,8 @@ export const documentTable = {
   headHeight: 28,
   rowHeight: 28,
   swatch: { width: 24, height: 16, gap: 6 },
+  /** A Product's thumbnail in the Products catalog: drawn size and gap before the name. */
+  thumbnail: { width: 32, height: 32, gap: 8 },
 } as const;
 
 /** `Page 2 of 5`, the only text in the page footer. */

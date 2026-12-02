@@ -11,6 +11,7 @@
 import fs from 'fs';
 import PDFDocument from 'pdfkit';
 import sharp from 'sharp';
+import { resolveSafeImagePath } from './db.ts';
 import {
   contentWidth,
   documentColours,
@@ -121,11 +122,17 @@ function unionCoverage(): ReadonlySet<number> {
 /**
  * A character none of the shipped cuts carries is the only thing the text path may still
  * substitute: it is reduced to its base letter when that letter is carried, and to `?`
- * otherwise. Everything else — `ć`, `đ`, `š` included — prints as typed.
+ * otherwise. Everything else — `ć`, `đ`, `š` included — prints as typed. A line break is
+ * not a character a face draws but an instruction the renderer obeys, so it always passes:
+ * a multi-line cell breaks its lines, it does not print a mark for the break.
  */
 export function textForCoverage(text: string, coverage: ReadonlySet<number>): string {
   let out = '';
   for (const ch of text) {
+    if (ch === '\n' || ch === '\r') {
+      out += ch;
+      continue;
+    }
     const cp = ch.codePointAt(0) ?? 0;
     if (coverage.has(cp)) {
       out += ch;
@@ -357,6 +364,80 @@ export function drawCellText(
   const effectiveHeight = Math.min(visualHeight, maxHeight);
   const textY = rowTop + Math.max(documentInsets.cellText / 2, (rowHeight - effectiveHeight) / 2);
   doc.text(text, x, textY, options);
+}
+
+/**
+ * The height a cell's text occupies once wrapped to its width. The caller sets the family
+ * and size first, so a row is measured in exactly the face and size that will draw it.
+ */
+export function measureCellHeight(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  options: PDFKit.Mixins.TextOptions
+): number {
+  return visualTextHeight(doc, text, options);
+}
+
+// ---------------------------------------------------------------------------
+// Cell images
+// ---------------------------------------------------------------------------
+
+// Small LRU-ish cache so repeated exports don't re-run sharp on the same file.
+const imageBufferCache = new Map<string, Buffer | null>();
+const IMAGE_CACHE_MAX = 200;
+
+/**
+ * A cell's image, rasterized to a square PNG of the given pixel size and cached per size
+ * and path. `size` is the raster's resolution, not the size it prints at: the caller draws
+ * it through the shared geometry.
+ */
+export async function loadImageBuffer(
+  relPath: string | null | undefined,
+  size = 72
+): Promise<Buffer | null> {
+  const key = `${size}:${relPath ?? ''}`;
+  if (imageBufferCache.has(key)) {
+    return imageBufferCache.get(key) ?? null;
+  }
+  const full = resolveSafeImagePath(relPath);
+  let buf: Buffer | null = null;
+  if (full) {
+    try {
+      buf = await sharp(full)
+        .resize(size, size, { fit: 'contain', background: { r: 255, g: 255, b: 255, alpha: 1 } })
+        .png()
+        .toBuffer();
+    } catch {
+      buf = null;
+    }
+  }
+  if (imageBufferCache.size >= IMAGE_CACHE_MAX) {
+    imageBufferCache.clear();
+  }
+  imageBufferCache.set(key, buf);
+  return buf;
+}
+
+/**
+ * A Product's thumbnail: the image drawn inside the shared tile when there is one, and
+ * the neutral placeholder tile when there is not. Both carry the same thin edge.
+ */
+export function drawThumbnail(
+  doc: PDFKit.PDFDocument,
+  x: number,
+  y: number,
+  image: Buffer | null
+): void {
+  const thumbnail = documentTable.thumbnail;
+  if (image) {
+    doc.image(image, x, y, { width: thumbnail.width, height: thumbnail.height });
+  } else {
+    doc.rect(x, y, thumbnail.width, thumbnail.height).fill(documentColours.neutralFill);
+  }
+  doc.save();
+  doc.lineWidth(documentRules.swatch).strokeColor(documentColours.swatchEdge);
+  doc.rect(x, y, thumbnail.width, thumbnail.height).stroke();
+  doc.restore();
 }
 
 // ---------------------------------------------------------------------------

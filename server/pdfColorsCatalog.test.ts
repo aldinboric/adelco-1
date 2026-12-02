@@ -7,6 +7,7 @@ import zlib from 'zlib';
 import { describe, expect, it } from 'vitest';
 import type { MetalColorRow } from './db.ts';
 import { buildColorsPdf } from './pdfColorsCatalog.ts';
+import { pageCount } from './testPdfText.ts';
 
 function color(index: number, name: string, over: Partial<MetalColorRow> = {}): MetalColorRow {
   return {
@@ -19,11 +20,6 @@ function color(index: number, name: string, over: Partial<MetalColorRow> = {}): 
     created_at: '2026-11-01',
     ...over,
   };
-}
-
-/** Page count read from the produced document, not from how it was drawn. */
-function pageCount(pdf: Buffer): number {
-  return (pdf.toString('latin1').match(/\/Type \/Page[^s]/g) ?? []).length;
 }
 
 /**

@@ -1,0 +1,170 @@
+// Reading a produced document back — test support, not a document module.
+//
+// A builder test asserts on the document it returns, not on how it was drawn, so it has to
+// recover the words that reached the page. PDFKit draws embedded text as subset glyph ids
+// inside `TJ` arrays, with a `ToUnicode` CMap per font mapping each id back to what it
+// says. Walking pages, fonts and content streams therefore reads the printed text from the
+// bytes alone, which is why a restyle cannot make these assertions pass or fail.
+
+import zlib from 'zlib';
+
+/** Page count read from the produced document, not from how it was drawn. */
+export function pageCount(pdf: Buffer): number {
+  return (pdf.toString('latin1').match(/\/Type \/Page[^s]/g) ?? []).length;
+}
+
+function objectBody(pdf: Buffer, id: number): string {
+  const match = pdf
+    .toString('latin1')
+    .match(new RegExp(`\\b${id} 0 obj([\\s\\S]*?)endobj`));
+  return match?.[1] ?? '';
+}
+
+function inflatedStream(pdf: Buffer, id: number): string | null {
+  const raw = pdf.toString('latin1');
+  const header = raw.match(new RegExp(`\\b${id} 0 obj`));
+  const streamAt = raw.indexOf('stream', header?.index ?? -1);
+  if (!header || streamAt < 0) return null;
+  const start = streamAt + 'stream'.length + (raw[streamAt + 6] === '\r' ? 2 : 1);
+  const end = raw.indexOf('endstream', start);
+  try {
+    return zlib.inflateSync(pdf.subarray(start, end)).toString('latin1');
+  } catch {
+    return null;
+  }
+}
+
+/** A font's `ToUnicode` CMap: glyph id → the text it prints. */
+function toUnicode(pdf: Buffer, fontObjectId: number): Map<number, string> {
+  const body = objectBody(pdf, fontObjectId);
+  const toUnicodeRef = body.match(/\/ToUnicode (\d+) 0 R/);
+  const map = new Map<number, string>();
+  if (!toUnicodeRef) return map;
+  const cmap = inflatedStream(pdf, Number(toUnicodeRef[1]));
+  if (!cmap) return map;
+
+  const glyph = (hex: string): string => {
+    // UTF-16BE code units, possibly a surrogate pair.
+    const units: number[] = [];
+    for (let i = 0; i + 3 < hex.length + 1 && hex.length >= 4; i += 4) {
+      units.push(parseInt(hex.slice(i, i + 4), 16));
+    }
+    return String.fromCharCode(...units);
+  };
+
+  for (const block of cmap.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
+    for (const pair of block[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g)) {
+      map.set(parseInt(pair[1], 16), glyph(pair[2]));
+    }
+  }
+  for (const block of cmap.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
+    for (const range of block[1].matchAll(
+      /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(?:<([0-9a-fA-F]+)>|\[([^\]]*)\])/g
+    )) {
+      const lo = parseInt(range[1], 16);
+      const hi = parseInt(range[2], 16);
+      if (range[4] !== undefined) {
+        const codes = [...range[4].matchAll(/<([0-9a-fA-F]+)>/g)];
+        for (let g = lo; g <= hi && g - lo < codes.length; g++) {
+          map.set(g, glyph(codes[g - lo][1]));
+        }
+      } else if (range[3] !== undefined) {
+        const base = parseInt(range[3], 16);
+        for (let g = lo; g <= hi; g++) map.set(g, String.fromCharCode(base + (g - lo)));
+      }
+    }
+  }
+  return map;
+}
+
+/** An embedded font: the family it declares, and what each of its glyph ids prints. */
+interface EmbeddedFont {
+  /** `Inter-Regular`, `JetBrainsMono-Medium`, … — the subset tag stripped off. */
+  family: string;
+  glyphs: Map<number, string>;
+}
+
+function embeddedFont(pdf: Buffer, fontObjectId: number): EmbeddedFont {
+  const base = objectBody(pdf, fontObjectId).match(/\/BaseFont \/([^\s/>]+)/)?.[1] ?? '';
+  return { family: base.replace(/^[A-Z]{6}\+/, ''), glyphs: toUnicode(pdf, fontObjectId) };
+}
+
+/** A page's drawing instructions and its resource dictionary, in page order. */
+function pageContents(pdf: Buffer): Array<{ content: string; resources: string }> {
+  const raw = pdf.toString('latin1');
+  const pages: Array<{ content: string; resources: string }> = [];
+
+  for (const page of raw.matchAll(/\d+ 0 obj\s*<<[^]*?\/Type \/Page\b[^]*?>>/g)) {
+    const body = page[0];
+    const contentsRef = body.match(/\/Contents (\d+) 0 R/);
+    const content = contentsRef ? inflatedStream(pdf, Number(contentsRef[1])) : null;
+    if (!content) continue;
+    const resourcesRef = body.match(/\/Resources (\d+) 0 R/);
+    pages.push({
+      content,
+      resources: resourcesRef ? objectBody(pdf, Number(resourcesRef[1])) : body,
+    });
+  }
+  return pages;
+}
+
+/** One run of printed text: what it says, the family and size that drew it, where it sits. */
+export interface TextRun {
+  text: string;
+  family: string;
+  size: number;
+  /** The run's left edge, in points from the page's left edge. */
+  x: number;
+  /**
+   * The stream's own vertical position for the run, in points from the page's **bottom**
+   * edge: text is drawn through a flip matrix, so a larger value is nearer the top.
+   */
+  y: number;
+}
+
+/** Every run of text the document drew, page by page, read back through its own CMaps. */
+export function textRuns(pdf: Buffer): TextRun[][] {
+  const pages: TextRun[][] = [];
+
+  for (const { content, resources } of pageContents(pdf)) {
+    // The page's fonts by name, each resolved to the family and glyph map it carries.
+    const fontDict = resources.match(/\/Font <<([\s\S]*?)>>/)?.[1] ?? '';
+    const fonts = new Map<string, EmbeddedFont>();
+    for (const font of fontDict.matchAll(/\/(F\d+) (\d+) 0 R/g)) {
+      fonts.set(font[1], embeddedFont(pdf, Number(font[2])));
+    }
+
+    const runs: TextRun[] = [];
+    let font: EmbeddedFont | undefined;
+    let size = 0;
+    let x = 0;
+    let y = 0;
+    for (const op of content.matchAll(
+      /1 0 0 1 ([\d.-]+) ([\d.-]+) Tm|\/(F\d+) ([\d.]+) Tf|\[([\s\S]*?)\]\s*TJ/g
+    )) {
+      if (op[1] !== undefined) {
+        x = Number(op[1]);
+        y = Number(op[2]);
+      } else if (op[3] !== undefined) {
+        font = fonts.get(op[3]);
+        size = Number(op[4]);
+      } else if (op[5] !== undefined && font) {
+        let text = '';
+        for (const hex of op[5].matchAll(/<([0-9a-fA-F\s]+)>/g)) {
+          const ids = hex[1].replace(/\s/g, '');
+          for (let i = 0; i + 4 <= ids.length; i += 4) {
+            text += font.glyphs.get(parseInt(ids.slice(i, i + 4), 16)) ?? '';
+          }
+        }
+        if (text) runs.push({ text, family: font.family, size, x, y });
+      }
+    }
+    pages.push(runs);
+  }
+  return pages;
+}
+
+/** Every word the document drew, page by page, in the order it was drawn. */
+export function printedText(pdf: Buffer): string[] {
+  return textRuns(pdf).map((runs) => runs.map((run) => run.text).join(''));
+}

@@ -5,19 +5,28 @@
 import { describe, expect, it } from 'vitest';
 import {
   documentFontFaces,
+  documentFonts,
+  documentInsets,
   documentPage,
+  documentSizes,
   documentTotalsBar,
+  documentTracking,
   pageFooterLabel,
   tableBreakGuardY,
 } from '../shared/documentStyle.ts';
 import {
   createDocument,
   documentText,
+  drawTableHead,
   drawTotalsBar,
+  finishDocument,
+  fitColumns,
   rowFitsOnPage,
   textForCoverage,
+  type DocumentColumnSpec,
   type DocumentTotalsBar,
 } from './pdfDocument.ts';
+import { textRuns } from './testPdfText.ts';
 
 /** The bar the quote and the register both close on, with the one line they both print. */
 const bar = (label: string): DocumentTotalsBar => ({
@@ -89,5 +98,40 @@ describe('the totals bar', () => {
     const placed = drawTotalsBar(doc, twoLines, 300, documentPage.margin + 200);
     expect(placed.top).toBe(300);
     expect(placed.bottom - placed.top).toBe(documentTotalsBar.seniorHeight);
+  });
+});
+
+describe('the table head', () => {
+  /** One column whose floor is its own label: nothing else decides how wide it gets. */
+  const spec = (label: string): DocumentColumnSpec => ({
+    label,
+    align: 'right',
+    minW: 10,
+    padX: documentInsets.cell * 2,
+    headerFont: documentFonts.bodySemibold,
+    headerSize: documentSizes.tableHeadLabel,
+    cells: [],
+  });
+
+  it('fits a column to its label as the head prints it, tracking included', async () => {
+    const doc = createDocument();
+    const label = 'Additional\nCosts';
+    // The head prints the label upper-cased and tracked; the fit has to reserve exactly that.
+    doc.font(documentFonts.bodySemibold).fontSize(documentSizes.tableHeadLabel);
+    const printed = label.toUpperCase().split('\n')[0];
+    const needed = doc.widthOfString(printed) + documentTracking.tableHeadLabel * printed.length;
+
+    // The tightest page there is: the column is forced down to its own label's floor.
+    const [column] = fitColumns(doc, 1, [spec(label)]);
+    // The room the fit reserves, against the room the label needs — the same sum, measured
+    // in a different order, so a sub-point tolerance rather than an exact equality.
+    expect(column.w - documentInsets.cell * 2).toBeGreaterThanOrEqual(needed - 0.01);
+
+    drawTableHead(doc, documentPage.margin, [column], documentInsets.cell);
+    const words = textRuns(await finishDocument(doc))
+      .flat()
+      .map((run) => run.text);
+    expect(words).toEqual(expect.arrayContaining(['ADDITIONAL', 'COSTS']));
+    expect(words).not.toContain('ADDITION');
   });
 });

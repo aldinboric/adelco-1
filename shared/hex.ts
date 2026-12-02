@@ -23,3 +23,16 @@ export function normalizeHexDisplay(hex: string, fallback = '#D4D4D8'): string {
   const clean = hex.replace('#', '').trim().toUpperCase();
   return HEX6_REGEX.test(clean) ? `#${clean}` : fallback;
 }
+
+/**
+ * A `#RRGGBB` value as the channel triple an image rasterizer takes, so a token colour can
+ * be the one that fills behind a transparent thumbnail rather than a second copy of white.
+ */
+export function hexToRgb(hex: string): { r: number; g: number; b: number } {
+  const clean = normalizeHexDisplay(hex).slice(1);
+  return {
+    r: parseInt(clean.slice(0, 2), 16),
+    g: parseInt(clean.slice(2, 4), 16),
+    b: parseInt(clean.slice(4, 6), 16),
+  };
+}

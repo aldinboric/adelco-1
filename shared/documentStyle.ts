@@ -114,6 +114,17 @@ export const documentColours = {
   neutralFill: '#F7F7F7',
 } as const;
 
+/**
+ * A status is a word in colour — no pill, no fill, no border, no icon — in every document
+ * that prints one. A Preview carries the muted tone; the two stock states carry the colours
+ * the table's figures do.
+ */
+export const documentStatusInk = {
+  available: documentColours.statusAvailable,
+  unavailable: documentColours.statusUnavailable,
+  preview: documentColours.textMuted,
+} as const;
+
 /** Stroke widths, in points. Nothing on a document is rounded. */
 export const documentRules = {
   hairline: 0.75,
@@ -179,9 +190,28 @@ export const documentTable = {
   headHeight: 28,
   rowHeight: 28,
   swatch: { width: 24, height: 16, gap: 6 },
-  /** A Product's thumbnail in the Products catalog: drawn size and gap before the name. */
-  thumbnail: { width: 32, height: 32, gap: 8 },
+  /**
+   * A Product's thumbnail in the Products catalog and in a quote Line: one drawn size, one
+   * gap before the name, and one raster resolution, so the two documents cannot print the
+   * same thumbnail at two qualities.
+   */
+  thumbnail: { width: 32, height: 32, gap: 8, rasterPx: 72 },
 } as const;
+
+/**
+ * The tallest a row can be on a fresh page: from the top margin to the page-break guard,
+ * less the table head that a continuation page repeats above it. A row that would grow past
+ * this cannot fit on any page, so its content is capped to it rather than drawn off the
+ * bottom of the page.
+ */
+export function maxRowHeight(): number {
+  return tableBreakGuardY - documentPage.margin - documentTable.headHeight;
+}
+
+/** A row's height from what it holds: never below `minHeight`, never taller than a page. */
+export function rowHeightFor(contentHeight: number, minHeight: number): number {
+  return Math.min(maxRowHeight(), Math.max(minHeight, contentHeight));
+}
 
 /**
  * The totals bar that closes a document with a total: the neutral half on the left carrying

@@ -14,7 +14,6 @@
 import { formatCAD } from '../shared/format.ts';
 import { formatDownPaymentPct } from '../shared/downPayment.ts';
 import { type GrandTotalLine, seniorDiscountLines } from '../shared/seniorDiscount.ts';
-import { normalizeHexDisplay } from '../shared/hex.ts';
 import { formatMaterialSizeLine } from '../shared/size.ts';
 import {
   contentWidth,
@@ -25,13 +24,19 @@ import {
   documentRules,
   documentSizes,
   documentTable,
-  documentTracking,
+  rowHeightFor,
 } from '../shared/documentStyle.ts';
 import {
+  type DocumentCell,
+  type DocumentColumn,
+  type DocumentColumnSpec,
+  type DocumentTotalsBar,
   createDocument,
   drawCellText,
   drawDocumentHeader,
+  drawEyebrow,
   drawRowBand,
+  drawSwatch,
   drawTableHead,
   drawThumbnail,
   drawTotalsBar,
@@ -40,16 +45,11 @@ import {
   loadImageBuffer,
   measureCellHeight,
   rowFitsOnPage,
+  totalsBarHeight,
   wrapTextToWidth,
-  type DocumentColumn,
-  type DocumentColumnSpec,
-  type DocumentTotalsBar,
 } from './pdfDocument.ts';
 
 const HEADER_TITLE = 'Customer Quote / Invoice';
-
-/** The resolution the thumbnail is rasterized at; the size it prints comes from the tokens. */
-const THUMBNAIL_RASTER_PX = 64;
 
 /** The quote's tighter cell inset, reserved on both sides of every column. */
 const PAD_X = documentInsets.cellDense * 2;
@@ -104,13 +104,6 @@ export interface ExportQuotePayload {
   }>;
 }
 
-/** One cell's text, and the family and size that measure and draw it. */
-interface Cell {
-  text: string;
-  font: string;
-  size: number;
-}
-
 /**
  * The quote's metadata card, in the geometry it has always had: four columns, or five with a
  * Down Payment right of SELLER, which then shifts left to make room. A value is ellipsised
@@ -160,15 +153,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     .fillAndStroke(documentColours.neutralFill, documentColours.hairline);
   doc.restore();
 
-  const eyebrow = (text: string, x: number) => {
-    doc
-      .font(documentFonts.bodySemibold)
-      .fontSize(documentSizes.eyebrow)
-      .fillColor(documentColours.textMuted)
-      .text(text.toUpperCase(), x, y + METADATA_LABEL_OFFSET, {
-        characterSpacing: documentTracking.eyebrow,
-      });
-  };
+  const eyebrow = (text: string, x: number) => drawEyebrow(doc, text, x, y + METADATA_LABEL_OFFSET);
 
   eyebrow('ID', meta.quoteNumber.x);
   eyebrow('DATE', meta.date.x);
@@ -224,7 +209,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const headerFont = documentFonts.bodySemibold;
   const headerSize = documentSizes.tableHeadLabel;
 
-  const money = (): Cell => ({ text: '', font: documentFonts.mono, size: documentSizes.money });
+  const money: Omit<DocumentCell, 'text'> = { font: documentFonts.mono, size: documentSizes.money };
 
   const specs: DocumentColumnSpec[] = [
     {
@@ -234,7 +219,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       padX: PAD_X,
       headerFont,
       headerSize,
-      cells: quote.items.map((_, i) => ({ ...money(), text: String(i + 1) })),
+      cells: quote.items.map((_, i) => ({ ...money, text: String(i + 1) })),
     },
     {
       label: 'Product',
@@ -282,7 +267,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       padX: PAD_X,
       headerFont,
       headerSize,
-      cells: quote.items.map((it) => ({ ...money(), text: String(it.linear_feet) })),
+      cells: quote.items.map((it) => ({ ...money, text: String(it.linear_feet) })),
     },
     {
       label: 'Additional\nCosts',
@@ -299,7 +284,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
           ...(desc
             ? [{ text: desc.slice(0, 24), font: documentFonts.body, size: documentSizes.quoteLineCostNote }]
             : []),
-          { ...money(), text: formatCAD(it.additional_costs_cents ?? 0) },
+          { ...money, text: formatCAD(it.additional_costs_cents ?? 0) },
         ];
       }),
     },
@@ -326,20 +311,20 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       padX: PAD_X,
       headerFont,
       headerSize,
-      cells: quote.items.map((it) => ({ ...money(), text: formatCAD(it.line_total_cents) })),
+      cells: quote.items.map((it) => ({ ...money, text: formatCAD(it.line_total_cents) })),
     },
   ];
 
   const cols: DocumentColumn[] = fitColumns(doc, contentWidth(), specs);
 
-  const drawHead = (topY: number) => drawTableHead(doc, topY, cols);
+  const drawHead = (topY: number) => drawTableHead(doc, topY, cols, documentInsets.cellDense);
   y = drawHead(y);
 
   let totalLinearFeet = 0;
 
   // Pre-load all Line thumbnails in parallel (sharp is async).
   const imageBuffers = await Promise.all(
-    quote.items.map((it) => loadImageBuffer(it.product_image_path, THUMBNAIL_RASTER_PX))
+    quote.items.map((it) => loadImageBuffer(it.product_image_path))
   );
 
   const thumbnail = documentTable.thumbnail;
@@ -356,7 +341,9 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineNote);
     const wrappedNote = noteText ? wrapTextToWidth(doc, noteText, noteW) : '';
     const noteH = wrappedNote ? measureCellHeight(doc, wrappedNote, { width: noteW }) : 0;
-    const rowH = Math.max(MIN_ROW_H, Math.ceil(noteH) + NOTE_ROW_PADDING);
+    // A row never grows taller than a page can hold: a note longer than that is ellipsised
+    // inside the band rather than drawn off the bottom of the page.
+    const rowH = rowHeightFor(Math.ceil(noteH) + NOTE_ROW_PADDING, MIN_ROW_H);
 
     if (!rowFitsOnPage(y, rowH)) {
       doc.addPage();
@@ -415,17 +402,12 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     doc.text(prodPriceText, prodTextX, prodCursorY, { width: prodTextW });
 
     // Col 2: Color — the swatch, then the name with its add-on price beneath it.
-    doc.save();
-    doc.lineWidth(documentRules.swatch).strokeColor(documentColours.swatchEdge);
-    doc
-      .rect(
-        cols[2].x + documentInsets.cellDense,
-        y + (rowH - swatch.height) / 2,
-        swatch.width,
-        swatch.height
-      )
-      .fillAndStroke(normalizeHexDisplay(item.color_hex), documentColours.swatchEdge);
-    doc.restore();
+    drawSwatch(
+      doc,
+      cols[2].x + documentInsets.cellDense,
+      y + (rowH - swatch.height) / 2,
+      item.color_hex
+    );
 
     const colorTextX = cols[2].x + SWATCH_PAD;
     const colorTextW = cols[2].w - SWATCH_PAD;
@@ -497,6 +479,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
         width: noteW,
         height: rowH - 8,
         align: 'justify',
+        ellipsis: true,
       });
     }
 
@@ -526,17 +509,24 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     })} lf total`,
     lines: grandTotalLines,
   };
+  // The bar and the signature block belong together: room for both is reserved first, so a
+  // bar that would land near the foot of a page starts the next one instead of leaving the
+  // signatures alone on a page of their own.
+  const barFitsWithSignature = rowFitsOnPage(
+    y,
+    totalsBarHeight(bar) + SIGNATURE_GAP + SIGNATURE_H
+  );
+  if (!barFitsWithSignature) {
+    doc.addPage();
+    y = documentPage.margin;
+  }
   const totals = drawTotalsBar(doc, bar, y, cols[5].x);
 
   // ------------------------------------------------------------------
   // The signature block: directly below the bar, its two rules and its two columns exactly
   // where they have always been; only its labels take the eyebrow treatment.
   // ------------------------------------------------------------------
-  let sigY = totals.bottom + SIGNATURE_GAP;
-  if (!rowFitsOnPage(sigY, SIGNATURE_H)) {
-    doc.addPage();
-    sigY = documentPage.margin;
-  }
+  const sigY = totals.bottom + SIGNATURE_GAP;
   const halfW = (contentWidth() / 2 - 16) / 2;
   const sigCols = [
     { x: documentPage.margin, label: 'Customer Signature' },
@@ -548,15 +538,8 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     doc.moveTo(c.x, sigY).lineTo(c.x + halfW, sigY).stroke();
   }
   doc.restore();
-  doc
-    .font(documentFonts.bodySemibold)
-    .fontSize(documentSizes.eyebrow)
-    .fillColor(documentColours.textMuted);
   for (const c of sigCols) {
-    doc.text(c.label.toUpperCase(), c.x, sigY + 5, {
-      width: halfW,
-      characterSpacing: documentTracking.eyebrow,
-    });
+    drawEyebrow(doc, c.label, c.x, sigY + 5, { width: halfW });
   }
 
   return finishDocument(doc);

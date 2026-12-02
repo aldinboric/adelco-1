@@ -168,3 +168,15 @@ export function textRuns(pdf: Buffer): TextRun[][] {
 export function printedText(pdf: Buffer): string[] {
   return textRuns(pdf).map((runs) => runs.map((run) => run.text).join(''));
 }
+
+/**
+ * Every run of printed text whose glyphs reach below `y` points above the page's bottom edge
+ * — the page footer aside, which is deliberately set inside the bottom margin. `run.y` is the
+ * baseline, so the descent below it is allowed at a generous fifth of the size. A table that
+ * runs past the margin, or a note that overflows its band, shows up here.
+ */
+export function runsBelow(pdf: Buffer, y: number): TextRun[] {
+  return textRuns(pdf)
+    .flat()
+    .filter((run) => run.y - run.size * 0.2 < y && !/^Page \d+ of \d+$/.test(run.text));
+}

@@ -5,9 +5,10 @@
 
 import zlib from 'zlib';
 import { describe, expect, it } from 'vitest';
+import { pageFooterLabel } from '../shared/documentStyle.ts';
 import type { MetalColorRow } from './db.ts';
 import { buildColorsPdf } from './pdfColorsCatalog.ts';
-import { pageCount } from './testPdfText.ts';
+import { pageCount, printedText } from './testPdfText.ts';
 
 function color(index: number, name: string, over: Partial<MetalColorRow> = {}): MetalColorRow {
   return {
@@ -58,10 +59,16 @@ describe('the Colors catalog', () => {
     expect(pageCount(pdf)).toBe(1);
   });
 
-  it('spans more than one page for a long list', async () => {
+  it('spans more than one page for a long list, counting its pages', async () => {
     const colors = Array.from({ length: 80 }, (_, i) => color(i, `Color ${i + 1}`));
     const pdf = await buildColorsPdf(colors);
-    expect(pageCount(pdf)).toBeGreaterThan(1);
+    const pages = printedText(pdf);
+    expect(pageCount(pdf)).toBe(pages.length);
+    expect(pages.length).toBeGreaterThan(1);
+    // Every page carries the one footer, reporting the page count the document actually has.
+    pages.forEach((page, i) => {
+      expect(page).toContain(pageFooterLabel(i + 1, pages.length));
+    });
   });
 
   it('still renders an empty list', async () => {

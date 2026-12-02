@@ -3,10 +3,11 @@
 // `shared/documentStyle.ts` by role, so the next builder — or the next contributor — cannot
 // quietly invent a fifth style.
 //
-// The scope is every document-layer module (`server/pdf*.ts`) and, so it widens by itself as
-// the remaining documents migrate, every server or shared module that imports the token
-// module. The three builders still drawing in a built-in face are outside it until their own
-// tickets move them onto the tokens.
+// The scope is every document-layer module (`server/pdf*.ts`) and every server or shared
+// module that imports the token module — all four builders now, so nothing that draws a
+// document sits outside it. The last check keeps them on the shared chrome: a builder that
+// hand-rolls a table head, a row rule or a footer would stop importing the primitive that
+// draws it.
 
 import fs from 'fs';
 import { describe, expect, it } from 'vitest';
@@ -18,7 +19,15 @@ const roots = ['server', 'shared'];
 const HEX_LITERAL = /#[0-9a-fA-F]{3,8}\b/g;
 
 /** The shipped families, plus the built-in faces a document must never fall back to. */
-const FORBIDDEN_FAMILIES = [...Object.values(documentFamilies), 'Helvetica', 'Arial', 'Times'];
+const FORBIDDEN_FAMILIES = [
+  ...Object.values(documentFamilies),
+  'Helvetica',
+  'Arial',
+  'Times',
+  'Courier',
+  'Symbol',
+  'ZapfDingbats',
+];
 const FAMILY_LITERAL = new RegExp(`["'\`](?:${FORBIDDEN_FAMILIES.join('|')})["'\`]`, 'g');
 
 interface Source {
@@ -41,6 +50,10 @@ const all = roots.flatMap((root) => tsFiles(`${root}/`));
 const documents = all.filter(
   (source) =>
     /(^|\/)pdf[^/]*\.ts$/.test(source.path) || source.text.includes('documentStyle.ts')
+);
+/** The four document builders, as opposed to the drawing layer they share. */
+const builders = all.filter(
+  (source) => /^server\/pdf(?!Document)[^/]*\.ts$/.test(source.path)
 );
 
 function literals(files: Source[], pattern: RegExp): string[] {
@@ -73,6 +86,34 @@ describe('the document layer', () => {
     expect('doc.fillColor("#FF0000")'.match(HEX_LITERAL)).not.toBeNull();
     expect('doc.font("Inter")'.match(FAMILY_LITERAL)).not.toBeNull();
     expect('doc.font("Helvetica")'.match(FAMILY_LITERAL)).not.toBeNull();
+    expect('doc.font("Courier")'.match(FAMILY_LITERAL)).not.toBeNull();
     expect('doc.font(documentFonts.body)'.match(FAMILY_LITERAL)).toBeNull();
+  });
+
+  it('draws every table, row rule and footer with the shared primitives', () => {
+    // Every document is drawn from `pdfDocument.ts`: the head, the row rule and the footer
+    // are primitives, not something a builder assembles. A fifth builder lands in this list
+    // by itself and has to call them too.
+    expect(builders.map((file) => file.path).sort()).toEqual([
+      'server/pdfColorsCatalog.ts',
+      'server/pdfIssuedQuotes.ts',
+      'server/pdfProductsCatalog.ts',
+      'server/pdfQuote.ts',
+    ]);
+    for (const builder of builders) {
+      for (const primitive of ['drawTableHead', 'drawRowBand', 'finishDocument']) {
+        expect(builder.text, `${builder.path} should call ${primitive}`).toMatch(
+          new RegExp(`\\b${primitive}\\(`)
+        );
+      }
+    }
+  });
+
+  it('closes each document that has a total on the one bar', () => {
+    for (const path of ['server/pdfQuote.ts', 'server/pdfIssuedQuotes.ts']) {
+      const source = all.find((file) => file.path === path);
+      expect(source, path).toBeDefined();
+      expect(source!.text, `${path} should call drawTotalsBar`).toMatch(/\bdrawTotalsBar\(/);
+    }
   });
 });

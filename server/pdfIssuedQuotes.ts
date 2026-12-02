@@ -121,7 +121,7 @@ export async function buildIssuedQuotesPdf(quotes: IssuedQuoteRow[]): Promise<Bu
     }))
   );
 
-  const drawHead = (topY: number) => drawTableHead(doc, topY, columns);
+  const drawHead = (topY: number) => drawTableHead(doc, topY, columns, documentInsets.cell);
 
   let rowTop = drawHead(y);
   const rowHeight = documentTable.rowHeight;

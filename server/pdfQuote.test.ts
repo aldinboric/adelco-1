@@ -4,8 +4,9 @@
 // the quote carries (a Down Payment, a Senior Discount, a customer's name) reaches the page.
 
 import { describe, expect, it } from 'vitest';
+import { documentPage } from '../shared/documentStyle.ts';
 import { buildSingleQuotePdf, type ExportQuotePayload } from './pdfQuote.ts';
-import { pageCount, printedText } from './testPdfText.ts';
+import { pageCount, printedText, runsBelow, textRuns } from './testPdfText.ts';
 
 function item(index: number, over: Partial<ExportQuotePayload['items'][number]> = {}): ExportQuotePayload['items'][number] {
   return {
@@ -149,5 +150,50 @@ describe('the Customer Quote / Invoice', () => {
     const page = printedText(pdf).join('\n');
     expect(page).toContain('GRAND TOTAL:$60.00');
     expect(page).toContain('(-20%):$48.00');
+  });
+
+  it('prints its table-head labels whole, on the lines they declare', async () => {
+    // The head band is one height for every document, so a label that is re-wrapped inside
+    // it spills out of the band: each declared line has to survive as its own word.
+    const pdf = await buildSingleQuotePdf(quote());
+    const words = textRuns(pdf)[0].map((run) => run.text);
+    expect(words).toContain('LINEAR');
+    expect(words).toContain('FEET');
+    expect(words).toContain('ADDITIONAL');
+    expect(words).toContain('COSTS');
+    // A fragment would mean the fit was measured without the tracking the head prints in.
+    expect(words).not.toContain('LINEA');
+    expect(words).not.toContain('ADDITION');
+  });
+
+  it('keeps the totals bar and the signature block on the same page', async () => {
+    // Whatever the page count, the bar and the signatures below it are one block: neither a
+    // bar cut by a break nor two signatures alone on a page of their own.
+    for (const lines of [1, 3, 6, 9, 12, 15, 18]) {
+      const pdf = await buildSingleQuotePdf(
+        quote({ items: Array.from({ length: lines }, (_, i) => item(i)) })
+      );
+      const pages = printedText(pdf);
+      const bar = pages.findIndex((page) => page.includes('GRAND TOTAL'));
+      expect(bar, `${lines} Lines`).toBeGreaterThanOrEqual(0);
+      expect(pages[bar], `${lines} Lines`).toContain('CUSTOMER SIGNATURE');
+      expect(pages[bar], `${lines} Lines`).toContain('SELLER SIGNATURE');
+    }
+  });
+
+  it('keeps a note longer than the page inside the bottom margin', async () => {
+    const pdf = await buildSingleQuotePdf(
+      quote({
+        items: [
+          item(0, {
+            note: 'Install below the existing soffit, overlapping the old flashing by two inches. '.repeat(
+              120
+            ),
+          }),
+        ],
+      })
+    );
+    // Nothing but the page number may be set at or below the bottom margin.
+    expect(runsBelow(pdf, documentPage.margin)).toEqual([]);
   });
 });

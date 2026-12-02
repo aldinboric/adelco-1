@@ -10,11 +10,7 @@
 
 import { formatCAD, todayIsoDate } from '../shared/format.ts';
 import { sizesColumnLines } from '../shared/sizeCounts.ts';
-import {
-  type ProductStatus,
-  productStatus,
-  productStatusLabel,
-} from '../shared/preview.ts';
+import { type ProductStatus, productStatus, productStatusLabel } from '../shared/preview.ts';
 import {
   contentWidth,
   documentColours,
@@ -22,10 +18,13 @@ import {
   documentInsets,
   documentPage,
   documentSizes,
+  documentStatusInk,
   documentTable,
+  rowHeightFor,
 } from '../shared/documentStyle.ts';
 import type { MetalProductWithMaterials } from './db.ts';
 import {
+  type DocumentCell,
   createDocument,
   drawCellText,
   drawDocumentHeader,
@@ -41,15 +40,8 @@ import {
 
 const HEADER_TITLE = 'Products Catalog';
 
-/** The resolution the thumbnail is rasterized at; the size it prints comes from the tokens. */
-const THUMBNAIL_RASTER_PX = 72;
-
-/** A status is a word in colour; a Preview is the muted tone. */
-const STATUS_INK: Record<ProductStatus, string> = {
-  available: documentColours.statusAvailable,
-  unavailable: documentColours.statusUnavailable,
-  preview: documentColours.textMuted,
-};
+/** The status inks, anchored to the states a Product can show. */
+const STATUS_INK: Record<ProductStatus, string> = documentStatusInk;
 
 /** Material names for a product (falls back to the legacy comma-separated column). */
 function productMaterialNames(p: MetalProductWithMaterials): string[] {
@@ -76,18 +68,11 @@ function productMaterialTypeText(p: MetalProductWithMaterials): string {
   return names.length > 0 ? names.join(', ') : '—';
 }
 
-/** One cell's text, and the family and size that measure and draw it. */
-interface Cell {
-  text: string;
-  font: string;
-  size: number;
-}
-
 /**
  * The one source of what each column's cell says and how it is set: the fitter and the row
  * loop both read from here, so a cell can never be measured one way and drawn another.
  */
-const CELL_OF: Array<(p: MetalProductWithMaterials, index: number) => Cell> = [
+const CELL_OF: Array<(p: MetalProductWithMaterials, index: number) => DocumentCell> = [
   (_p, i) => ({ text: String(i + 1), font: documentFonts.mono, size: documentSizes.money }),
   (p) => ({ text: p.name, font: documentFonts.body, size: documentSizes.tableBody }),
   (p) => ({
@@ -183,11 +168,11 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
     },
   ]);
 
-  let rowTop = drawTableHead(doc, y, columns);
+  let rowTop = drawTableHead(doc, y, columns, documentInsets.cell);
 
   // Pre-load all thumbnails in parallel (sharp is async) before the row loop.
   const productImageBuffers = await Promise.all(
-    products.map((p) => loadImageBuffer(p.image_path, THUMBNAIL_RASTER_PX))
+    products.map((p) => loadImageBuffer(p.image_path))
   );
 
   // A row is never shorter than the shared row height, nor than its own thumbnail.
@@ -214,11 +199,16 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
       doc.font(cell.font).fontSize(cell.size);
       contentHeight = Math.max(contentHeight, measureCellHeight(doc, cell.text, { width: drawnWidth(c) }));
     }
-    const rowHeight = Math.max(minRowHeight, Math.ceil(contentHeight) + documentInsets.cell);
+    // A row never grows taller than a page can hold: a Product with more Material Types than
+    // fit is ellipsised inside the band rather than drawn off the bottom of the page.
+    const rowHeight = rowHeightFor(
+      Math.ceil(contentHeight) + documentInsets.cell,
+      minRowHeight
+    );
 
     if (!rowFitsOnPage(rowTop, rowHeight)) {
       doc.addPage();
-      rowTop = drawTableHead(doc, documentPage.margin, columns);
+      rowTop = drawTableHead(doc, documentPage.margin, columns, documentInsets.cell);
     }
 
     const cellHeight = rowHeight - documentInsets.cell;

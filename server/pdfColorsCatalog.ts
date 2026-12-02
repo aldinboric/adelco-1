@@ -8,15 +8,14 @@
  */
 
 import { formatCAD, todayIsoDate } from '../shared/format.ts';
-import { normalizeHexDisplay } from '../shared/hex.ts';
 import {
   contentWidth,
   documentColours,
   documentFonts,
   documentInsets,
   documentPage,
-  documentRules,
   documentSizes,
+  documentStatusInk,
   documentTable,
 } from '../shared/documentStyle.ts';
 import type { MetalColorRow } from './db.ts';
@@ -25,6 +24,7 @@ import {
   drawCellText,
   drawDocumentHeader,
   drawRowBand,
+  drawSwatch,
   drawTableHead,
   fitColumns,
   finishDocument,
@@ -114,7 +114,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
     },
   ]);
 
-  let rowTop = drawTableHead(doc, y, columns);
+  let rowTop = drawTableHead(doc, y, columns, documentInsets.cell);
 
   const rowHeight = documentTable.rowHeight;
   const cellHeight = rowHeight - documentInsets.cell;
@@ -122,22 +122,16 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
   colors.forEach((color, index) => {
     if (!rowFitsOnPage(rowTop, rowHeight)) {
       doc.addPage();
-      rowTop = drawTableHead(doc, documentPage.margin, columns);
+      rowTop = drawTableHead(doc, documentPage.margin, columns, documentInsets.cell);
     }
 
     const swatch = documentTable.swatch;
-    doc.save();
-    doc
-      .lineWidth(documentRules.swatch)
-      .strokeColor(documentColours.swatchEdge)
-      .rect(
-        columns[1].x + documentInsets.cell,
-        rowTop + (rowHeight - swatch.height) / 2,
-        swatch.width,
-        swatch.height
-      )
-      .fillAndStroke(normalizeHexDisplay(color.hex_code), documentColours.swatchEdge);
-    doc.restore();
+    drawSwatch(
+      doc,
+      columns[1].x + documentInsets.cell,
+      rowTop + (rowHeight - swatch.height) / 2,
+      color.hex_code
+    );
 
     const ink = color.is_available ? documentColours.textDark : documentColours.unavailableInk;
     const nameX = columns[1].x + documentInsets.cell + swatch.width + swatch.gap;
@@ -175,9 +169,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
     doc
       .font(documentFonts.body)
       .fontSize(documentSizes.tableBody)
-      .fillColor(
-        color.is_available ? documentColours.statusAvailable : documentColours.statusUnavailable
-      );
+      .fillColor(color.is_available ? documentStatusInk.available : documentStatusInk.unavailable);
     drawCellText(
       doc,
       color.is_available ? 'Available' : 'Unavailable',

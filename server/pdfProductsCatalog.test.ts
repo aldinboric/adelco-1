@@ -3,13 +3,14 @@
 // one spans several, and a Preview product's status reaches the page as the word Preview.
 
 import { describe, expect, it } from 'vitest';
+import { documentPage, pageFooterLabel } from '../shared/documentStyle.ts';
 import type {
   MetalProductWithMaterials,
   MaterialTypeWithSizes,
   ProductMaterialSizeRow,
 } from './db.ts';
 import { buildProductsPdf } from './pdfProductsCatalog.ts';
-import { pageCount, printedText } from './testPdfText.ts';
+import { pageCount, printedText, runsBelow } from './testPdfText.ts';
 
 const size: ProductMaterialSizeRow = {
   id: 1,
@@ -96,9 +97,11 @@ describe('the Products catalog', () => {
     const pages = printedText(pdf);
     expect(pageCount(pdf)).toBe(pages.length);
     expect(pages.length).toBeGreaterThan(1);
-    // Continuation pages carry the repeated table head and the page footer.
+    // Continuation pages carry the repeated table head and the page footer, counting every page.
     expect(pages[1]).toContain('MATERIAL TYPE');
-    expect(pages[1]).toMatch(/Page 2 of \d+/);
+    pages.forEach((page, i) => {
+      expect(page).toContain(pageFooterLabel(i + 1, pages.length));
+    });
   });
 
   it("prints a Preview product's status as the word Preview", async () => {
@@ -110,6 +113,18 @@ describe('the Products catalog', () => {
     expect(text).toContain('No material types');
     expect(text).not.toContain('Available');
     expect(text).not.toContain('Unavailable');
+  });
+
+  it('keeps a Product with more Material Types than a page holds inside the bottom margin', async () => {
+    // The row grows to fit its cells but never past the page: the cell text is cut to the
+    // band and ellipsised instead of running under the footer.
+    const manyMaterials = Array.from({ length: 40 }, (_, i) =>
+      materialType(i + 1, `Material ${i + 1}`, 6)
+    );
+    const pdf = await buildProductsPdf([
+      product(0, { name: 'Everything', materials: manyMaterials }),
+    ]);
+    expect(runsBelow(pdf, documentPage.margin)).toEqual([]);
   });
 });
 

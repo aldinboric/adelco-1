@@ -13,6 +13,7 @@ import PDFDocument from 'pdfkit';
 import sharp from 'sharp';
 import { resolveSafeImagePath } from './db.ts';
 import { formatCAD, splitCAD } from '../shared/format.ts';
+import { hexToRgb, normalizeHexDisplay } from '../shared/hex.ts';
 import {
   contentWidth,
   documentColours,
@@ -252,17 +253,23 @@ function stampPageFooters(doc: PDFKit.PDFDocument): void {
 // Measuring and fitting, in the family that actually draws the text
 // ---------------------------------------------------------------------------
 
-export function measureTextWidth(
+function measureTextWidth(
   doc: PDFKit.PDFDocument,
   text: string,
   font: string,
-  size: number
+  size: number,
+  tracking: number
 ): number {
   doc.font(font).fontSize(size);
   // A multi-line label (e.g. "Total / lf\n(with Color)") is as wide as its widest line.
+  // Tracking widens the drawn label, so the fitted column reserves it too: a column is
+  // never narrower than the label it has to print.
   return text
     .split('\n')
-    .reduce((widest, line) => Math.max(widest, doc.widthOfString(line)), 0);
+    .reduce(
+      (widest, line) => Math.max(widest, doc.widthOfString(line) + tracking * line.length),
+      0
+    );
 }
 
 export interface DocumentColumn {
@@ -270,6 +277,13 @@ export interface DocumentColumn {
   x: number;
   w: number;
   align: 'left' | 'right' | 'center';
+}
+
+/** One cell's text, and the family and size that measure and draw it. */
+export interface DocumentCell {
+  text: string;
+  font: string;
+  size: number;
 }
 
 export interface DocumentColumnSpec {
@@ -281,28 +295,38 @@ export interface DocumentColumnSpec {
   padX: number;
   headerFont: string;
   headerSize: number;
-  cells: Array<{ text: string; font: string; size: number }>;
+  cells: DocumentCell[];
 }
 
 /**
  * Fits columns to the page: every column is at least as wide as its widest single-line
- * content and as wide as its own header, so text never squishes; when that overflows, the
- * widest columns shrink proportionally down to that floor. The table always ends exactly on
- * the right margin.
+ * content and as wide as its own header — measured with the tracking the head prints it in,
+ * so a label cannot wrap inside a column that was fitted without it. When that overflows,
+ * the widest columns shrink proportionally down to that floor. The table always ends exactly
+ * on the right margin.
  */
 export function fitColumns(
   doc: PDFKit.PDFDocument,
   usableWidth: number,
   specs: DocumentColumnSpec[]
 ): DocumentColumn[] {
-  const headerWidths = specs.map((spec) =>
-    measureTextWidth(doc, spec.label, spec.headerFont, spec.headerSize) + spec.padX
+  const headerWidths = specs.map(
+    (spec) =>
+      // The head prints its label upper-cased, which is wider than the mixed-case label it
+      // was written as, so the fit measures the words that actually land in the band.
+      measureTextWidth(
+        doc,
+        spec.label.toUpperCase(),
+        spec.headerFont,
+        spec.headerSize,
+        documentTracking.tableHeadLabel
+      ) + spec.padX
   );
   const minWidths = specs.map((spec, i) => Math.max(spec.minW, headerWidths[i]));
   const widths = specs.map((spec, i) => {
     const widestCell = spec.cells.reduce(
       (widest, cell) =>
-        Math.max(widest, measureTextWidth(doc, cell.text, cell.font, cell.size) + spec.padX),
+        Math.max(widest, measureTextWidth(doc, cell.text, cell.font, cell.size, 0) + spec.padX),
       0
     );
     return Math.max(minWidths[i], widestCell);
@@ -352,6 +376,11 @@ function visualTextHeight(
   return Math.max(doc.currentLineHeight(false), measured - trailingGap);
 }
 
+/** Where a block of text starts so it is centred in a band, never tighter than a cell's breath. */
+function bandTextTop(bandTop: number, bandHeight: number, textHeight: number): number {
+  return bandTop + Math.max(documentInsets.cellText / 2, (bandHeight - textHeight) / 2);
+}
+
 /** Text vertically centred in a row band, which is how every table cell is set. */
 export function drawCellText(
   doc: PDFKit.PDFDocument,
@@ -364,8 +393,7 @@ export function drawCellText(
   const visualHeight = visualTextHeight(doc, text, options);
   const maxHeight = options.height ?? rowHeight - documentInsets.cellText;
   const effectiveHeight = Math.min(visualHeight, maxHeight);
-  const textY = rowTop + Math.max(documentInsets.cellText / 2, (rowHeight - effectiveHeight) / 2);
-  doc.text(text, x, textY, options);
+  doc.text(text, x, bandTextTop(rowTop, rowHeight, effectiveHeight), options);
 }
 
 /**
@@ -389,15 +417,12 @@ const imageBufferCache = new Map<string, Buffer | null>();
 const IMAGE_CACHE_MAX = 200;
 
 /**
- * A cell's image, rasterized to a square PNG of the given pixel size and cached per size
- * and path. `size` is the raster's resolution, not the size it prints at: the caller draws
- * it through the shared geometry.
+ * A cell's image, rasterized to a square PNG and cached per path, at the one resolution the
+ * tokens declare. The caller draws it through the shared geometry, so what prints is the
+ * shared tile whatever the raster holds.
  */
-export async function loadImageBuffer(
-  relPath: string | null | undefined,
-  size = 72
-): Promise<Buffer | null> {
-  const key = `${size}:${relPath ?? ''}`;
+export async function loadImageBuffer(relPath: string | null | undefined): Promise<Buffer | null> {
+  const key = relPath ?? '';
   if (imageBufferCache.has(key)) {
     return imageBufferCache.get(key) ?? null;
   }
@@ -405,8 +430,12 @@ export async function loadImageBuffer(
   let buf: Buffer | null = null;
   if (full) {
     try {
+      const raster = documentTable.thumbnail.rasterPx;
       buf = await sharp(full)
-        .resize(size, size, { fit: 'contain', background: { r: 255, g: 255, b: 255, alpha: 1 } })
+        .resize(raster, raster, {
+          fit: 'contain',
+          background: { ...hexToRgb(documentColours.white), alpha: 1 },
+        })
         .png()
         .toBuffer();
     } catch {
@@ -442,6 +471,20 @@ export function drawThumbnail(
   doc.restore();
 }
 
+/**
+ * A Color's swatch: the colour it names, inside the shared tile, edged in the shared rule.
+ * The Colors catalog and the quote both print one, so both draw it here.
+ */
+export function drawSwatch(doc: PDFKit.PDFDocument, x: number, y: number, colourHex: string): void {
+  const swatch = documentTable.swatch;
+  doc.save();
+  doc.lineWidth(documentRules.swatch).strokeColor(documentColours.swatchEdge);
+  doc
+    .rect(x, y, swatch.width, swatch.height)
+    .fillAndStroke(normalizeHexDisplay(colourHex), documentColours.swatchEdge);
+  doc.restore();
+}
+
 // ---------------------------------------------------------------------------
 // Chrome: lockup, table, footer
 // ---------------------------------------------------------------------------
@@ -449,12 +492,15 @@ export function drawThumbnail(
 let cachedLogoPng: Buffer | null = null;
 
 /** The company mark, rasterized once and reused by every document. */
-export async function getCompanyLogoPng(): Promise<Buffer | null> {
+async function getCompanyLogoPng(): Promise<Buffer | null> {
   if (cachedLogoPng) return cachedLogoPng;
   try {
     const svgPath = new URL('public/assets/logo/Company_logo_1.0__Clean__no_black_shadow__bfc97f74.svg', projectRoot);
     cachedLogoPng = await sharp(fs.readFileSync(svgPath))
-      .resize(216, 200, { fit: 'contain', background: { r: 255, g: 255, b: 255, alpha: 0 } })
+      .resize(216, 200, {
+        fit: 'contain',
+        background: { ...hexToRgb(documentColours.white), alpha: 0 },
+      })
       .png()
       .toBuffer();
     return cachedLogoPng;
@@ -468,6 +514,28 @@ export interface DocumentHeader {
   title: string;
   /** The header's one authoritative value: the quote number, or the generated date. */
   identifier: string;
+}
+
+/**
+ * The eyebrow role: uppercase, tracked, semibold, in the muted tone. The certification, the
+ * document title, a metadata card's labels and the signature block's labels are all one
+ * treatment, so it is drawn in one place.
+ */
+export function drawEyebrow(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  x: number,
+  y: number,
+  options: PDFKit.Mixins.TextOptions = {}
+): void {
+  doc
+    .font(documentFonts.bodySemibold)
+    .fontSize(documentSizes.eyebrow)
+    .fillColor(documentColours.textMuted)
+    .text(text.toUpperCase(), x, y, {
+      characterSpacing: documentTracking.eyebrow,
+      ...options,
+    });
 }
 
 /**
@@ -499,14 +567,7 @@ export async function drawDocumentHeader(
     .fillColor(documentColours.brandBlue)
     .text('AdelCo Inc.', textX, lockup.top);
 
-  // The eyebrow role is uppercase wherever it is used: the certification, the title.
-  doc
-    .font(documentFonts.bodySemibold)
-    .fontSize(documentSizes.eyebrow)
-    .fillColor(documentColours.textMuted)
-    .text('WorkSafeBC: 201 255 418'.toUpperCase(), textX, lockup.top + lockup.subtitleOffset, {
-      characterSpacing: documentTracking.eyebrow,
-    });
+  drawEyebrow(doc, 'WorkSafeBC: 201 255 418', textX, lockup.top + lockup.subtitleOffset);
 
   doc
     .font(documentFonts.body)
@@ -519,15 +580,10 @@ export async function drawDocumentHeader(
       characterSpacing: 0,
     });
 
-  doc
-    .font(documentFonts.bodySemibold)
-    .fontSize(documentSizes.eyebrow)
-    .fillColor(documentColours.textMuted)
-    .text(header.title.toUpperCase(), left, lockup.top + lockup.titleOffset, {
-      align: 'right',
-      width: right - left,
-      characterSpacing: documentTracking.eyebrow,
-    });
+  drawEyebrow(doc, header.title, left, lockup.top + lockup.titleOffset, {
+    align: 'right',
+    width: right - left,
+  });
 
   doc
     .font(documentFonts.mono)
@@ -571,12 +627,17 @@ function drawColumnDividers(
 
 /**
  * The filled brand-blue head band: white uppercase labels at the shared size, with tracking
- * wider than body text and dividers in the darker blue. Returns the y of the first row.
+ * wider than body text and dividers in the darker blue. A label is drawn on the lines it
+ * declares ("Linear" / "Feet"), set at the table's own cell inset — `documentInsets.cell`,
+ * or the quote's denser one — so a label starts where the cells under it start. The columns
+ * were fitted to these very words, so no label is ever re-wrapped inside the band.
+ * Returns the y of the first row.
  */
 export function drawTableHead(
   doc: PDFKit.PDFDocument,
   topY: number,
-  columns: DocumentColumn[]
+  columns: DocumentColumn[],
+  inset: number
 ): number {
   doc
     .rect(documentPage.margin, topY, contentWidth(), documentTable.headHeight)
@@ -587,19 +648,31 @@ export function drawTableHead(
     .font(documentFonts.bodySemibold)
     .fontSize(documentSizes.tableHeadLabel)
     .fillColor(documentColours.white);
+
+  const tracking = documentTracking.tableHeadLabel;
+  const lineHeight = doc.currentLineHeight(true);
   for (const column of columns) {
-    drawCellText(
-      doc,
-      column.label.toUpperCase(),
-      column.x + documentInsets.cell,
-      topY,
-      documentTable.headHeight,
-      {
-        width: column.w - documentInsets.cell * 2,
-        align: column.align,
-        characterSpacing: documentTracking.tableHeadLabel,
-      }
-    );
+    const lines = column.label.toUpperCase().split('\n');
+    const blockHeight = lines.length * lineHeight;
+    const blockTop = bandTextTop(topY, documentTable.headHeight, blockHeight);
+    const innerWidth = column.w - inset * 2;
+
+    lines.forEach((line, i) => {
+      const lineWidth = measureTextWidth(
+        doc,
+        line,
+        documentFonts.bodySemibold,
+        documentSizes.tableHeadLabel,
+        tracking
+      );
+      const x =
+        column.align === 'right'
+          ? column.x + column.w - inset - lineWidth
+          : column.align === 'center'
+            ? column.x + inset + (innerWidth - lineWidth) / 2
+            : column.x + inset;
+      doc.text(line, x, blockTop + i * lineHeight, { lineBreak: false, characterSpacing: tracking });
+    });
   }
   return topY + documentTable.headHeight;
 }
@@ -649,7 +722,7 @@ export interface DocumentTotalsBar {
 }
 
 /** The bar's height: one line, or the taller bar a Senior Discount line adds. */
-function totalsBarHeight(bar: DocumentTotalsBar): number {
+export function totalsBarHeight(bar: DocumentTotalsBar): number {
   return bar.lines.length > 1 ? documentTotalsBar.seniorHeight : documentTotalsBar.height;
 }
 

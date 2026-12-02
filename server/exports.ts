@@ -1,5 +1,3 @@
-import fs from 'fs';
-import path from 'path';
 import PDFDocument from 'pdfkit';
 import sharp from 'sharp';
 import { formatCAD, splitCAD } from '../shared/format.ts';
@@ -10,10 +8,10 @@ import { sizesColumnLines } from '../shared/sizeCounts.ts';
 import { formatMaterialSizeLine, formatSizeLabel } from '../shared/size.ts';
 import {
   type IssuedQuoteRow,
-  type MetalColorRow,
   type MetalProductWithMaterials,
   resolveSafeImagePath,
 } from './db.ts';
+import { getCompanyLogoPng } from './pdfDocument.ts';
 
 const BRAND_BLUE = '#084091';
 const BRAND_GREEN = '#2A6F3B';
@@ -89,26 +87,6 @@ function createPdfDocument(options: PDFKit.PDFDocumentOptions): PDFKit.PDFDocume
   patched.heightOfString = (text: string, options?: PDFKit.Mixins.TextOptions) =>
     origHeightOfString(pdfSafeText(String(text)), options);
   return doc;
-}
-
-let cachedLogoPng: Buffer | null = null;
-
-async function getCompanyLogoPng(): Promise<Buffer | null> {
-  if (cachedLogoPng) return cachedLogoPng;
-  try {
-    const svgPath = path.resolve(
-      process.cwd(),
-      'public/assets/logo/Company_logo_1.0__Clean__no_black_shadow__bfc97f74.svg'
-    );
-    if (!fs.existsSync(svgPath)) return null;
-    cachedLogoPng = await sharp(fs.readFileSync(svgPath))
-      .resize(216, 200, { fit: 'contain', background: { r: 255, g: 255, b: 255, alpha: 0 } })
-      .png()
-      .toBuffer();
-    return cachedLogoPng;
-  } catch {
-    return null;
-  }
 }
 
 // Small LRU-ish cache so repeated exports don't re-run sharp on the same file.
@@ -573,127 +551,10 @@ function fitPdfColumns(
 }
 
 // ============================================================================
-// 1. METAL COLORS EXPORTS
+// 1. METAL COLORS EXPORTS — drawn by pdfColorsCatalog.ts on the shared document style.
 // ============================================================================
 
-export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
-  const doc = createPdfDocument({ size: 'LETTER', margin: 40 });
-  let y = await drawPdfBrandHeader(
-    doc,
-    'Colors Catalog',
-    'WorkSafeBC: 201 255 418'
-  );
-
-  const cols = fitPdfColumns(doc, doc.page.width - 80, [
-    {
-      label: 'ID',
-      align: 'left',
-      minW: 30,
-      padX: 12,
-      headerFontSize: 9.5,
-      cells: colors.map((_, i) => ({ text: String(i + 1), fontSize: 9.5 })),
-    },
-    {
-      label: 'Color',
-      align: 'left',
-      minW: 90,
-      padX: 42, // swatch box + gap
-      headerFontSize: 9.5,
-      cells: colors.map((c) => ({ text: c.name, fontSize: 9.5 })),
-    },
-    {
-      label: 'HEX',
-      align: 'left',
-      minW: 55,
-      padX: 12,
-      headerFontSize: 9.5,
-      cells: colors.map((c) => ({ text: c.hex_code.toUpperCase(), fontSize: 9.5 })),
-    },
-    {
-      label: 'Price / lf',
-      align: 'right',
-      minW: 70,
-      padX: 12,
-      headerFontSize: 9.5,
-      cells: colors.map((c) => ({ text: formatCAD(c.price_per_lf_cents), fontSize: 9.5 })),
-    },
-    {
-      label: 'Status',
-      align: 'right',
-      minW: 70,
-      padX: 12,
-      headerFontSize: 9.5,
-      cells: [
-        { text: 'Available', fontSize: 9.5 },
-        { text: 'Unavailable', fontSize: 9.5 },
-      ],
-    },
-  ]);
-
-  const drawHeader = (topY: number) => drawPdfTableHeader(doc, topY, 26, cols);
-
-  y = drawHeader(y);
-
-  for (let i = 0; i < colors.length; i++) {
-    if (y > doc.page.height - 70) {
-      doc.addPage();
-      y = drawHeader(40);
-    }
-
-    const item = colors[i];
-    const rowH = 28;
-    if (i % 2 === 1) {
-      doc.rect(40, y, doc.page.width - 80, rowH).fill(NEUTRAL_BG);
-    }
-
-    // Swatch box + color name inside merged Color column (thin border — matches web tables)
-    doc.save();
-    doc.lineWidth(0.5).strokeColor('#CBD5E1');
-    doc
-      .rect(cols[1].x + 6, y + (rowH - 16) / 2, 24, 16)
-      .fillAndStroke(normalizeHexDisplay(item.hex_code), '#CBD5E1');
-    doc.restore();
-
-    const textColor = item.is_available ? TEXT_DARK : '#64748B';
-    doc.font('Helvetica').fontSize(9.5).fillColor(textColor);
-    drawPdfCenteredText(doc, String(i + 1), cols[0].x + 6, y, rowH, {
-      width: cols[0].w - 12,
-      height: rowH - 6,
-      ellipsis: true,
-    });
-    drawPdfCenteredText(doc, item.name, cols[1].x + 36, y, rowH, {
-      width: cols[1].w - 42,
-      height: rowH - 6,
-      ellipsis: true,
-    });
-    drawPdfCenteredText(doc, item.hex_code.toUpperCase(), cols[2].x + 6, y, rowH, {
-      width: cols[2].w - 12,
-      height: rowH - 6,
-      ellipsis: true,
-    });
-    drawPdfCenteredText(doc, formatCAD(item.price_per_lf_cents), cols[3].x + 6, y, rowH, {
-      width: cols[3].w - 12,
-      align: 'right',
-      height: rowH - 6,
-      ellipsis: true,
-    });
-    doc.fillColor(item.is_available ? BRAND_GREEN : '#DC2626');
-    drawPdfCenteredText(
-      doc,
-      item.is_available ? 'Available' : 'Unavailable',
-      cols[4].x + 6,
-      y,
-      rowH,
-      { width: cols[4].w - 12, height: rowH - 6, align: 'right', ellipsis: true }
-    );
-
-    drawPdfRowBorders(doc, y, rowH, cols);
-
-    y += rowH;
-  }
-
-  return pdfToBuffer(doc);
-}
+export { buildColorsPdf } from './pdfColorsCatalog.ts';
 
 // ============================================================================
 // 2. METAL PRODUCTS EXPORTS

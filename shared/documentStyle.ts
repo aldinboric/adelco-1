@@ -97,11 +97,6 @@ export const documentSizes = {
   quoteLineCostNote: 7,
   /** The totals bar's summary line: the item count and the footage added up. */
   totalSummary: 8.5,
-  /**
-   * The totals bar's label, colon and amount: half a point above a TOTAL column's money. The
-   * amount is set in the monospaced family that column prints, so the two match face to face.
-   */
-  total: Math.round((moneySize + 0.5) * 100) / 100,
 } as const;
 
 export const documentColours = {
@@ -222,6 +217,15 @@ export const documentTable = {
    * same thumbnail at two qualities.
    */
   thumbnail: { width: 32, height: 32, gap: 8, rasterPx: 72 },
+} as const;
+
+/**
+ * How much air a currency symbol keeps off the digits it marks, wherever an amount is set. One
+ * value, so a column of figures and the totals beneath it share one grid: the symbol and then
+ * the digits start on the same two x positions on every line of the column.
+ */
+export const documentMoney = {
+  symbolGap: 2,
 } as const;
 
 /**

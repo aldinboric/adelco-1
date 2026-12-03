@@ -11,7 +11,7 @@
  * the same place. What it wears comes from the tokens.
  */
 
-import { formatCAD, todayIsoDate } from '../shared/format.ts';
+import { formatCAD, splitCAD, todayIsoDate } from '../shared/format.ts';
 import { formatDownPaymentPct } from '../shared/downPayment.ts';
 import { type GrandTotalLine, seniorDiscountLines } from '../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../shared/size.ts';
@@ -20,6 +20,7 @@ import {
   documentColours,
   documentFonts,
   documentInsets,
+  documentMoney,
   documentPage,
   documentRules,
   documentSizes,
@@ -33,7 +34,7 @@ import {
   type DocumentNote,
   type DocumentTotalsBar,
   createDocument,
-  centredTileCell,
+  centredTileColumn,
   drawCellText,
   drawDocumentHeader,
   drawEyebrow,
@@ -83,6 +84,8 @@ const PAD_X = documentInsets.cellDense * 2;
 const THUMBNAIL_PAD = documentInsets.cellDense + documentTable.thumbnail.width + documentTable.thumbnail.gap;
 /** The Color column reserves its swatch, the gap after it, and both insets. */
 const SWATCH_PAD = documentInsets.cellDense + documentTable.swatch.width + documentTable.swatch.gap;
+/** The air a Total Price cell leaves between its currency symbol and its digits. */
+const MONEY_SYMBOL_GAP = documentMoney.symbolGap;
 
 /** The metadata card's height and the gap between the card and the table. */
 const METADATA_H = 50;
@@ -254,6 +257,47 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
 
   const money: Omit<DocumentCell, 'text'> = { font: documentFonts.mono, size: documentSizes.money };
 
+  // The Senior Discount's lines close the table in the bar, and their amounts land in the Total
+  // Price column: the column is fitted to them and every figure below aligns to them.
+  const seniorDiscountPct =
+    typeof quote.senior_discount_pct === 'number' ? quote.senior_discount_pct : null;
+  const grandTotalLines: GrandTotalLine[] = seniorDiscountLines(quote.total_cents, seniorDiscountPct);
+  // Every figure that prints in the Total Price column — a Line's own total and the bar's
+  // totals beneath the table — so the column is fitted to the widest of them and they align.
+  const totalPriceFigures = [
+    ...quote.items.map((it) => it.line_total_cents),
+    ...grandTotalLines.map((line) => line.amountCents),
+  ];
+
+  /**
+   * The lines a Line's Product cell sets beside its thumbnail, and a Color cell beside its
+   * swatch. The same lines fit the column, measure the cell's block and reach the page, so the
+   * three cannot disagree about how wide a cell's text is.
+   */
+  const productLines = (it: ExportQuotePayload['items'][number]): DocumentCell[] => {
+    // The Size prints beside the Material Type in the same line, not on its own.
+    const detailLine = formatMaterialSizeLine(it.material_type, it);
+    return [
+      { text: it.product_name, font: documentFonts.bodyBold, size: documentSizes.quoteLineName },
+      ...(detailLine
+        ? [{ text: detailLine, font: documentFonts.body, size: documentSizes.quoteLineDetail }]
+        : []),
+      {
+        text: `(${formatCAD(it.product_price_per_lf_cents)}/lf)`,
+        font: documentFonts.body,
+        size: documentSizes.quoteLineDetail,
+      },
+    ];
+  };
+  const colorLines = (it: ExportQuotePayload['items'][number]): DocumentCell[] => [
+    { text: it.color_name, font: documentFonts.body, size: documentSizes.quoteLineName },
+    {
+      text: `(+${formatCAD(it.color_price_per_lf_cents)})`,
+      font: documentFonts.body,
+      size: documentSizes.quoteLineDetail,
+    },
+  ];
+
   const specs: DocumentColumnSpec[] = [
     {
       label: '#',
@@ -271,21 +315,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       padX: THUMBNAIL_PAD,
       headerFont,
       headerSize,
-      cells: quote.items.flatMap((it) => {
-        // The Size prints beside the Material Type in the same line, not on its own.
-        const detailLine = formatMaterialSizeLine(it.material_type, it);
-        return [
-          { text: it.product_name, font: documentFonts.bodyBold, size: documentSizes.quoteLineName },
-          ...(detailLine
-            ? [{ text: detailLine, font: documentFonts.body, size: documentSizes.quoteLineDetail }]
-            : []),
-          {
-            text: `(${formatCAD(it.product_price_per_lf_cents)}/lf)`,
-            font: documentFonts.body,
-            size: documentSizes.quoteLineDetail,
-          },
-        ];
-      }),
+      cells: quote.items.flatMap(productLines),
     },
     {
       label: 'Color',
@@ -294,14 +324,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       padX: SWATCH_PAD,
       headerFont,
       headerSize,
-      cells: quote.items.flatMap((it) => [
-        { text: it.color_name, font: documentFonts.body, size: documentSizes.quoteLineName },
-        {
-          text: `(+${formatCAD(it.color_price_per_lf_cents)})`,
-          font: documentFonts.body,
-          size: documentSizes.quoteLineDetail,
-        },
-      ]),
+      cells: quote.items.flatMap(colorLines),
     },
     {
       label: 'Linear\nFeet',
@@ -351,14 +374,30 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       align: 'center',
       // Floor fits the grand-total amount in the bar, so amounts never wrap to a second line.
       minW: 61,
-      padX: PAD_X,
+      // The column reserves the air a cell leaves between its symbol and its digits.
+      padX: PAD_X + MONEY_SYMBOL_GAP,
       headerFont,
       headerSize,
-      cells: quote.items.map((it) => ({ ...money, text: formatCAD(it.line_total_cents) })),
+      // The bar's totals land in this column too, so they are fitted with it: the widest figure
+      // that prints here sets the column, and every figure below starts on its left edge.
+      cells: totalPriceFigures.map((cents) => ({ ...money, text: formatCAD(cents) })),
     },
   ];
 
   const cols: DocumentColumn[] = fitColumns(doc, contentWidth(), specs);
+
+  /**
+   * The one left edge every figure in the Total Price column starts on: the widest of them —
+   * a Line's own total or the bar's — centred in the column, and the rest aligned to it. Centred
+   * one by one, each amount is its own island and the digits step in from the column's edge.
+   */
+  doc.font(documentFonts.mono).fontSize(documentSizes.money);
+  const widestFigure = totalPriceFigures.reduce((widest, cents) => {
+    const { symbol, digits } = splitCAD(formatCAD(cents));
+    return Math.max(widest, doc.widthOfString(symbol) + MONEY_SYMBOL_GAP + doc.widthOfString(digits));
+  }, 0);
+  const totalFigureX =
+    cols[6].x + documentInsets.cellDense + (cols[6].w - PAD_X - widestFigure) / 2;
 
   const drawHead = (topY: number) => drawTableHead(doc, topY, cols, documentInsets.cellDense);
   y = drawHead(y);
@@ -373,12 +412,27 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const thumbnail = documentTable.thumbnail;
   const swatch = documentTable.swatch;
 
+  // One geometry per tile column, measured from every Line: the thumbnails and the swatches
+  // line up on one left edge down the table instead of each centreing in a block as wide as
+  // its own name. The text beside them keeps its centring in that one block.
+  const prodCell = centredTileColumn(
+    doc,
+    cols[1],
+    documentInsets.cellDense,
+    thumbnail,
+    quote.items.map(productLines)
+  );
+  const colorCell = centredTileColumn(
+    doc,
+    cols[2],
+    documentInsets.cellDense,
+    swatch,
+    quote.items.map(colorLines)
+  );
+
   // The bar closes the table, so its height is reserved together with the last Line: a break
   // never separates the two. Its summary needs the footage the loop adds up, but its height
   // depends only on the lines it prints, so it can be reserved before the rows are drawn.
-  const seniorDiscountPct =
-    typeof quote.senior_discount_pct === 'number' ? quote.senior_discount_pct : null;
-  const grandTotalLines: GrandTotalLine[] = seniorDiscountLines(quote.total_cents, seniorDiscountPct);
   const barHeight = totalsBarHeight({ summary: '', lines: grandTotalLines });
 
   for (let i = 0; i < quote.items.length; i++) {
@@ -414,17 +468,10 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     });
 
     // Col 1: Product — the thumbnail, then the name with the Size beside the Material Type
-    // and the per-lf price beneath it. The tile and its three lines are one block: centred in
-    // the column, and centred in the row band.
+    // and the per-lf price beneath it. The tile and its three lines are one block: on the
+    // column's shared left edge, and centred in the row band.
     const detailLine = formatMaterialSizeLine(item.material_type, item);
     const prodPriceText = `(${formatCAD(item.product_price_per_lf_cents)}/lf)`;
-    const prodCell = centredTileCell(doc, cols[1], documentInsets.cellDense, thumbnail, [
-      { text: item.product_name, font: documentFonts.bodyBold, size: documentSizes.quoteLineName },
-      ...(detailLine
-        ? [{ text: detailLine, font: documentFonts.body, size: documentSizes.quoteLineDetail }]
-        : []),
-      { text: prodPriceText, font: documentFonts.body, size: documentSizes.quoteLineDetail },
-    ]);
     drawThumbnail(doc, prodCell.tileX, y + (rowH - thumbnail.height) / 2, imageBuffers[i]);
 
     const prodTextX = prodCell.textX;
@@ -461,13 +508,9 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail).fillColor(documentColours.textMuted);
     doc.text(prodPriceText, prodTextX, prodCursorY, { width: prodTextW, align: 'center' });
 
-    // Col 2: Color — the swatch and the name with its add-on price beneath it, one block
-    // centred in the column and centred in the row band, as the Product cell is.
+    // Col 2: Color — the swatch and the name with its add-on price beneath it, one block on
+    // the column's shared left edge and centred in the row band, as the Product cell is.
     const colorPriceText = `(+${formatCAD(item.color_price_per_lf_cents)})`;
-    const colorCell = centredTileCell(doc, cols[2], documentInsets.cellDense, swatch, [
-      { text: item.color_name, font: documentFonts.body, size: documentSizes.quoteLineName },
-      { text: colorPriceText, font: documentFonts.body, size: documentSizes.quoteLineDetail },
-    ]);
     drawSwatch(doc, colorCell.tileX, y + (rowH - swatch.height) / 2, item.color_hex);
 
     const colorTextX = colorCell.textX;
@@ -547,13 +590,19 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       });
     }
 
-    // Col 6: the Line total.
+    // Col 6: the Line total — every figure in the column starts on the column's one left edge,
+    // the currency symbol a hair off its digits.
     doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.brandGreen);
-    drawCellText(doc, formatCAD(item.line_total_cents), cols[6].x + documentInsets.cellDense, y, rowH, {
-      width: cols[6].w - PAD_X,
-      align: 'center',
+    const { symbol, digits } = splitCAD(formatCAD(item.line_total_cents));
+    drawCellText(doc, symbol, totalFigureX, y, rowH, {
+      width: doc.widthOfString(symbol) + 0.6,
+      align: 'left',
       height: rowH - 6,
-      ellipsis: true,
+    });
+    drawCellText(doc, digits, totalFigureX + doc.widthOfString(symbol) + MONEY_SYMBOL_GAP, y, rowH, {
+      width: doc.widthOfString(digits) + 0.6,
+      align: 'left',
+      height: rowH - 6,
     });
 
     drawRowBand(doc, y, rowH, cols);
@@ -571,7 +620,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     })} lf total`,
     lines: grandTotalLines,
   };
-  const totals = drawTotalsBar(doc, bar, y, contentBottom);
+  const totals = drawTotalsBar(doc, bar, y, contentBottom, { amountX: totalFigureX });
 
   // ------------------------------------------------------------------
   // The closing block, on the page the table ends on: the payment note the same gap under the

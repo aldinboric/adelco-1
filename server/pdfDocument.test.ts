@@ -35,7 +35,7 @@ import {
   type DocumentNote,
   type DocumentTotalsBar,
 } from './pdfDocument.ts';
-import { strokePaths, textRuns } from './testPdfText.ts';
+import { strokePaths, textRuns, type TextRun } from './testPdfText.ts';
 
 /** The bar the quote and the register both close on, with the one line they both print. */
 const bar = (label: string): DocumentTotalsBar => ({
@@ -295,6 +295,12 @@ describe('the page footer', () => {
     link: { text: 'adelcohomeservices.ca', url: 'https://adelcohomeservices.ca' },
   };
 
+  /**
+   * The runs a note is drawn as. A note wraps greedily and stretches a full line to the margins,
+   * so it is set word by word: its words arrive as one run each, which is what these tests read.
+   */
+  const noteRuns = (runs: TextRun[]) => runs.filter((run) => run.size === documentSizes.footerNote);
+
   it('closes the document with the note on its last page, its address linked and green', async () => {
     const doc = createDocument();
     doc.addPage();
@@ -304,17 +310,21 @@ describe('the page footer', () => {
     expect(pages).toHaveLength(2);
 
     // The first page carries the footer and no note; the last one carries both.
-    expect(pages[0].some((run) => run.text === note.text)).toBe(false);
+    expect(noteRuns(pages[0])).toHaveLength(0);
     const page = pages[1];
-    const lead = page.find((run) => run.text === note.text);
-    const address = page.find((run) => run.text === note.link.text);
-    expect(lead, note.text).toBeDefined();
-    expect(address, note.link.text).toBeDefined();
-    // The sentence begins on the margin and the address follows it, in the brand green.
-    expect(lead!.x).toBeCloseTo(documentPage.margin, 2);
-    expect(address!.ink).toBe(documentColours.brandGreen.toUpperCase());
-    // Both sit above the rule. `run.y` is the baseline, measured from the page's bottom edge.
-    for (const run of [lead!, address!]) {
+    const printed = noteRuns(page);
+    // The sentence, word for word, with the address as its last word.
+    expect(printed.map((run) => run.text)).toEqual([
+      ...note.text.trim().split(' '),
+      note.link.text,
+    ]);
+    // The sentence begins on the margin and the address closes it, in the brand green.
+    const lead = printed[0];
+    const address = printed[printed.length - 1];
+    expect(lead.x).toBeCloseTo(documentPage.margin, 2);
+    expect(address.ink).toBe(documentColours.brandGreen.toUpperCase());
+    // Every word sits above the rule. `run.y` is the baseline, from the page's bottom edge.
+    for (const run of printed) {
       expect(run.size).toBe(documentSizes.footerNote);
       expect(documentPage.height - run.y).toBeLessThan(documentPage.footer.ruleY);
     }
@@ -363,9 +373,9 @@ describe('the page footer', () => {
     expect(rowFitsOnPage(layout.contentBottom - 1, 1, layout.contentBottom)).toBe(true);
     expect(rowFitsOnPage(layout.contentBottom, 1, layout.contentBottom)).toBe(false);
 
-    // Every line reaches the page — the address as the green tail it is drawn as.
-    const words = textRuns(await finishDocument(doc, long)).flat().map((run) => run.text);
-    for (const line of layout.lines.slice(0, -1)) expect(words).toContain(line);
-    expect(words).toContain(note.link.text);
+    // Every line reaches the page, word for word — the address as the green tail it is drawn as.
+    const printed = noteRuns(textRuns(await finishDocument(doc, long))[0]);
+    expect(printed.map((run) => run.text).join(' ')).toBe(`${long.text}${long.link.text}`.trim());
+    expect(printed[printed.length - 1].ink).toBe(documentColours.brandGreen.toUpperCase());
   });
 });

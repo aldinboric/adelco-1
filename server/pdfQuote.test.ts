@@ -10,10 +10,18 @@ import {
   documentFonts,
   documentPage,
   documentSizes,
+  documentTable,
 } from '../shared/documentStyle.ts';
 import { createDocument, footerNoteLayout } from './pdfDocument.ts';
 import { buildSingleQuotePdf, type ExportQuotePayload } from './pdfQuote.ts';
-import { pageCount, printedText, rectFills, runsBelow, textRuns } from './testPdfText.ts';
+import {
+  paintedRects,
+  pageCount,
+  printedText,
+  rectFills,
+  runsBelow,
+  textRuns,
+} from './testPdfText.ts';
 
 /** The warranty note the quote sets above the footer rule, as the customer reads it. */
 const WARRANTY_NOTE = {
@@ -133,7 +141,12 @@ describe('the Customer Quote / Invoice', () => {
     for (const page of pages.slice(0, -1)) {
       expect(page).not.toContain(WARRANTY_NOTE.link.text);
     }
-    expect(pages[pages.length - 1]).toContain('Did you know that Adelco Inc.');
+    // The warranty note closes the last page, word for word: a note is set word by word, so
+    // its words are the runs to read it back from.
+    const closing = textRuns(pdf)[pages.length - 1];
+    expect(closing.map((run) => run.text).join(' ')).toContain(
+      `${WARRANTY_NOTE.text}${WARRANTY_NOTE.link.text}`.trim()
+    );
     expect(pages[pages.length - 1]).toContain(WARRANTY_NOTE.link.text);
   });
 
@@ -148,33 +161,35 @@ describe('the Customer Quote / Invoice', () => {
     expect(layout.lines[layout.lines.length - 1].endsWith(link.text)).toBe(true);
     expect(layout.lines.join(' ')).toBe(`${WARRANTY_NOTE.text}${link.text}`.replace(/\s+/g, ' ').trim());
 
-    // Every line is on the page, in the body face and the muted ink, from the left margin —
-    // except the address, which closes the last line in the brand green.
+    // Every word is on the page, in the body face and the muted ink, from the left margin —
+    // except the address, which closes the last line in the brand green. The note is set word
+    // by word, so its words are the runs, one per word.
     const page = textRuns(pdf)[0];
-    const last = layout.lines.length - 1;
-    const mutedLines = layout.lines.map((line, i) =>
-      i === last ? line.slice(0, -link.text.length) : line
+    const sentence = `${WARRANTY_NOTE.text}${link.text}`.trim().split(' ');
+    const start = page.findIndex((_, from) =>
+      sentence.every((word, i) => page[from + i]?.text === word)
     );
-    const findRun = (text: string) => {
-      const run = page.find((candidate) => candidate.text === text);
-      expect(run, text).toBeDefined();
-      return run!;
-    };
-    const runs = mutedLines.filter(Boolean).map((text) => {
-      const run = findRun(text);
+    expect(start, 'the note, word for word').toBeGreaterThanOrEqual(0);
+    const printed = page.slice(start, start + sentence.length);
+    for (const run of printed.slice(0, -1)) {
       expect(run.size).toBe(documentSizes.footerNote);
       expect(run.ink).toBe(documentColours.textMuted.toUpperCase());
-      expect(run.x).toBeCloseTo(documentPage.margin, 2);
       // Above the rule, so the page number stays the only thing beneath it.
       expect(documentPage.height - run.y).toBeLessThan(documentPage.footer.ruleY);
-      return run;
-    });
+    }
 
-    const address = findRun(link.text);
+    const address = printed[printed.length - 1];
+    expect(address.text).toBe(link.text);
     expect(address.ink).toBe(documentColours.brandGreen.toUpperCase());
-    expect(page.indexOf(runs[runs.length - 1])).toBeLessThan(page.indexOf(address));
+    // Each line starts on the left margin, the address closing the last one.
+    let word = 0;
+    for (const line of layout.lines) {
+      expect(printed[word].x).toBeCloseTo(documentPage.margin, 2);
+      word += line.split(' ').filter(Boolean).length;
+    }
+    expect(word).toBe(sentence.length);
     expect(page.findIndex((run) => /^Page 1 of 1$/.test(run.text))).toBeGreaterThan(
-      page.indexOf(address)
+      start + sentence.length - 1
     );
 
     // No line runs past the right margin, and the block keeps its distance from the rule.
@@ -228,30 +243,83 @@ describe('the Customer Quote / Invoice', () => {
     expect(await barSizes({ senior_discount_pct: 20, down_payment_pct: 40 })).toEqual(plain);
   });
 
-  it('states the Grand Total in the brand green, its amount in its TOTAL column\'s cut', async () => {
-    const pdf = await buildSingleQuotePdf(quote());
+  it('sets the bar at its column’s size: labels in the semibold cut, the figures in the mono it prints', async () => {
+    const pdf = await buildSingleQuotePdf(quote({ senior_discount_pct: 20 }));
     const runs = textRuns(pdf).flat();
 
-    // The Line's own Total Price cell: the size every figure above the bar is set in.
-    const cell = runs.find((run) => run.text === '$75.00');
+    // The Line's own Total Price cell — the first amount on the page, above the bar — whose
+    // digits carry the size and the face every figure in the block is set in.
+    const cell = runs.find((run) => run.text === '75.00');
     const label = runs.findIndex((run) => run.text === 'GRAND TOTAL');
-    const bar = runs.slice(label, label + 4).filter((run) => run.ink === documentColours.brandGreen);
     expect(cell).toBeDefined();
-    expect(label).toBeGreaterThan(-1);
-    // The label, the colon, the symbol and the digits: one ink, one size, half a point up.
-    expect(bar.map((run) => run.text)).toEqual(['GRAND TOTAL', ':', '$', '75.00']);
-    for (const run of bar) {
-      expect(run.size).toBe(Number((cell!.size + 0.5).toFixed(2)));
-    }
-
-    // The label reads a step above the table, the amount in the same family the TOTAL column
-    // prints: a reader's eye carries from the column's figure to the total it adds up to.
-    expect(bar.slice(0, 2).map((run) => run.family)).toEqual(['Inter-Medium', 'Inter-Medium']);
-    expect(bar.slice(2).map((run) => run.family)).toEqual([documentFonts.mono, documentFonts.mono]);
     expect(cell!.family).toBe(documentFonts.mono);
+    expect(label).toBeGreaterThan(-1);
+
+    // The bar's two lines, each read as label, colon, symbol and digits.
+    const bar = runs.slice(label, label + 8);
+    expect(bar.map((run) => run.text)).toEqual([
+      'GRAND TOTAL',
+      ':',
+      '$',
+      '75.00',
+      '(-20%)',
+      ':',
+      '$',
+      '60.00',
+    ]);
+
+    // One ink and one size throughout — the size the column's own figure prints at — with the
+    // labels in the semibold cut and the amounts in the monospaced cut that column is set in.
+    for (const run of bar) {
+      expect(run.ink).toBe(documentColours.brandGreen.toUpperCase());
+      expect(run.size).toBe(cell!.size);
+    }
+    expect(bar.map((run) => run.family)).toEqual([
+      documentFonts.bodySemibold,
+      documentFonts.bodySemibold,
+      documentFonts.mono,
+      documentFonts.mono,
+      documentFonts.bodySemibold,
+      documentFonts.bodySemibold,
+      documentFonts.mono,
+      documentFonts.mono,
+    ]);
 
     // The bar is a neutral field: nothing on the page is painted with the green the ink uses.
     expect(rectFills(pdf).flat()).not.toContain(documentColours.brandGreen);
+  });
+
+  it('ends the Grand Total and the reduced amount on the same edge, digit for digit', async () => {
+    // Two amounts of equal length whose proportional digits would print at different widths —
+    // `20,119.98` above `16,095.98`. Set in the column's monospaced cut, every digit takes the
+    // same width, so the pair lines up on both edges as the column's figures do.
+    const pdf = await buildSingleQuotePdf(
+      quote({
+        total_cents: 2_011_998,
+        senior_discount_pct: 20,
+        items: [item(0, { line_total_cents: 2_011_998 })],
+      })
+    );
+    const runs = textRuns(pdf).flat();
+    const label = runs.findIndex((run) => run.text === 'GRAND TOTAL');
+    const total = runs.slice(label, label + 4);
+    const reduced = runs.slice(label + 4, label + 8);
+    expect(total.map((run) => run.text)).toEqual(['GRAND TOTAL', ':', '$', '20,119.98']);
+    expect(reduced.map((run) => run.text)).toEqual(['(-20%)', ':', '$', '16,095.98']);
+
+    // Measured in the face each run is drawn in, as a reader sees it on the page.
+    const probe = createDocument();
+    const box = (run: (typeof runs)[number]) => {
+      probe.font(run.family).fontSize(run.size);
+      return { left: run.x, right: run.x + probe.widthOfString(run.text) };
+    };
+    for (const pair of [
+      [total[3], reduced[3]],
+      [total[2], reduced[2]],
+    ]) {
+      expect(box(pair[1]).left).toBeCloseTo(box(pair[0]).left, 2);
+      expect(box(pair[1]).right).toBeCloseTo(box(pair[0]).right, 2);
+    }
   });
 
   it('prints the Senior Discount beneath the Grand Total, both amounts intact', async () => {
@@ -283,6 +351,49 @@ describe('the Customer Quote / Invoice', () => {
     expect(words).not.toContain('ADDITION');
   });
 
+  it('lines the thumbnails and the swatches up down the table, the text still centred', async () => {
+    // Two Lines whose names are different lengths. Each cell is one block of a tile and the
+    // text beside it, and a block centred row by row would be as wide as that row's own name —
+    // so the shorter row would set its tile further right and the column would step.
+    const pdf = await buildSingleQuotePdf(
+      quote({
+        items: [
+          item(0, { product_name: 'Soffit (Solid) Aluminium' }),
+          item(1, { product_name: 'Downpipes Aluminium', color_name: 'Sierra Grey' }),
+        ],
+      })
+    );
+    const rects = paintedRects(pdf).flat();
+    const tilesOf = (tile: { width: number; height: number }) =>
+      rects.filter(
+        (rect) =>
+          rect.stroked &&
+          Math.abs(rect.w - tile.width) < 0.01 &&
+          Math.abs(rect.h - tile.height) < 0.01
+      );
+
+    // One tile per Line, and both tiles on the same left edge — the thumbnail's and the swatch's.
+    const thumbnails = tilesOf(documentTable.thumbnail);
+    const swatches = tilesOf(documentTable.swatch);
+    expect(thumbnails).toHaveLength(2);
+    expect(swatches).toHaveLength(2);
+    expect(thumbnails[1].x).toBeCloseTo(thumbnails[0].x, 2);
+    expect(swatches[1].x).toBeCloseTo(swatches[0].x, 2);
+
+    // The text beside them keeps its centring: both Product names read off one centre line,
+    // and both Color names off theirs, whatever their own widths.
+    const runs = textRuns(pdf).flat();
+    const probe = createDocument();
+    const centreOf = (text: string) => {
+      const run = runs.find((printed) => printed.text === text);
+      expect(run, text).toBeDefined();
+      probe.font(run!.family).fontSize(run!.size);
+      return run!.x + probe.widthOfString(text) / 2;
+    };
+    expect(centreOf('Downpipes Aluminium')).toBeCloseTo(centreOf('Soffit (Solid) Aluminium'), 2);
+    expect(centreOf('Sierra Grey')).toBeCloseTo(centreOf('Charcoal'), 2);
+  });
+
   it('keeps the totals bar with the table, the signatures a block of their own', async () => {
     // The bar closes the table: whatever the page count, it is drawn on the page the last Line
     // ends on, never carried to a page of its own. The signatures follow it — on its page while
@@ -310,23 +421,44 @@ describe('the Customer Quote / Invoice', () => {
     const pdf = await buildSingleQuotePdf(quote());
     const runs = textRuns(pdf).flat();
     const at = (text: string) => runs.find((run) => run.text === text);
+    // The deposit note in the footer note's own face and inks, word by word: the sentence
+    // muted, the address green and linked, what follows it muted.
+    const deposit = {
+      text: 'To pay your invoice, please use the following email address for direct deposit:',
+      link: 'adel@adelcohomeservices.com',
+      tail: '. Thank you for your business!',
+    };
+    const sentence = deposit.text.split(' ');
+    const start = runs.findIndex((_, from) =>
+      sentence.every((word, i) => runs[from + i]?.text === word)
+    );
+    expect(start, 'the deposit note, word for word').toBeGreaterThanOrEqual(0);
+    for (const run of runs.slice(start, start + sentence.length)) {
+      expect(run.size).toBe(documentSizes.footerNote);
+      expect(run.ink).toBe(documentColours.textMuted.toUpperCase());
+    }
 
-    // The deposit note in the footer note's own face and inks: the sentence muted, the
-    // address green and linked.
-    const lead = at('To pay your invoice, please use the following email address for direct deposit:');
-    const email = at('adel@adelcohomeservices.com');
-    expect(lead).toBeDefined();
-    expect(email).toBeDefined();
-    expect(lead!.ink).toBe(documentColours.textMuted.toUpperCase());
-    expect(email!.ink).toBe(documentColours.brandGreen.toUpperCase());
-    expect(email!.size).toBe(documentSizes.footerNote);
-    expect(pdf.toString('latin1')).toContain('mailto:adel@adelcohomeservices.com');
+    const email = runs[start + sentence.length];
+    expect(email.text).toBe(deposit.link);
+    expect(email.ink).toBe(documentColours.brandGreen.toUpperCase());
+    expect(email.size).toBe(documentSizes.footerNote);
+    expect(pdf.toString('latin1')).toContain(`mailto:${deposit.link}`);
 
-    // What follows the address keeps the muted ink, on the address's own line.
-    const tail = at('. Thank you for your business!');
-    expect(tail, '. Thank you for your business!').toBeDefined();
-    expect(tail!.ink).toBe(documentColours.textMuted.toUpperCase());
-    expect(tail!.y).toBeCloseTo(email!.y, 2);
+    // What follows the address keeps the muted ink: it opens on the address's own line, right
+    // after it, and flows under it when the line is full.
+    const tail = deposit.tail.split(' ');
+    const printedTail = runs.slice(
+      start + sentence.length + 1,
+      start + sentence.length + 1 + tail.length
+    );
+    expect(printedTail.map((run) => run.text)).toEqual(tail);
+    expect(printedTail[0].x).toBeGreaterThan(email.x);
+    expect(printedTail[0].y).toBeCloseTo(email.y, 2);
+    for (const run of printedTail) {
+      expect(run.ink).toBe(documentColours.textMuted.toUpperCase());
+      expect(run.y).toBeLessThanOrEqual(email.y);
+      expect(run.x).toBeGreaterThanOrEqual(documentPage.margin);
+    }
 
     // Then the heading, and under the two rules one label each. `run.y` is measured from the
     // page's bottom edge, so a larger value sits higher on the page.

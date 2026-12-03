@@ -262,6 +262,51 @@ export function strokePaths(pdf: Buffer): Array<Array<Array<[number, number]>>> 
 }
 
 /**
+ * One rectangle a page painted: its bounds, in the same points-from-the-top-left corner the
+ * paths above are read in, and whether it was stroked as well as filled.
+ */
+export interface PaintedRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** True for a path painted with `S`, `B` and their variants: the rect carries an outline. */
+  stroked: boolean;
+}
+
+/**
+ * Every rectangle a page painted — filled, stroked or both — in the order it painted them. A
+ * tile is often one `re` painted twice (its field, then its edge), and a swatch is one `re`
+ * filled and stroked in a single operation; both are read here, so a test can follow a
+ * column of them down the page.
+ */
+export function paintedRects(pdf: Buffer): PaintedRect[][] {
+  const pages: PaintedRect[][] = [];
+
+  for (const { content } of pageContents(pdf)) {
+    const rects: PaintedRect[] = [];
+    let last: Omit<PaintedRect, 'stroked'> | null = null;
+    for (const line of content.split('\n')) {
+      if (/TJ|Tf|Tm|BT|ET/.test(line)) continue;
+      const parts = line.trim().split(/\s+/);
+      const op = parts[parts.length - 1];
+      const nums = parts.slice(0, -1).map(Number);
+      if (op === 're' && nums.length === 4) {
+        last = { x: nums[0], y: nums[1], w: nums[2], h: nums[3] };
+      } else if (/^(f|F|f\*|B|B\*|b|b\*|S|s)$/.test(op)) {
+        if (last) rects.push({ ...last, stroked: /^(B|B\*|b|b\*|S|s)$/.test(op) });
+        last = null;
+      } else if (op === 'm' || op === 'l' || op === 'n') {
+        // Another shape took over the path: the rect that preceded it was never painted.
+        last = null;
+      }
+    }
+    pages.push(rects);
+  }
+  return pages;
+}
+
+/**
  * Every run of printed text whose glyphs reach below `y` points above the page's bottom edge
  * — the page footer aside, which is deliberately set inside the bottom margin. `run.y` is the
  * baseline, so the descent below it is allowed at a generous fifth of the size. A table that

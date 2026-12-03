@@ -90,7 +90,7 @@ describe('the Issued Quotes register', () => {
     expect(page).toContain(formatCAD(7_89));
   });
 
-  it('keeps the Total (CAD) column monospaced and flush with the table edge', async () => {
+  it('keeps the Total (CAD) column monospaced and centred in its column', async () => {
     const pdf = await buildIssuedQuotesPdf([
       row(0, { total_cents: 9_00 }),
       row(1, { total_cents: 123_456_78 }),
@@ -101,14 +101,20 @@ describe('the Issued Quotes register', () => {
     for (const amount of amounts) {
       expect(amount.family).toBe(documentFonts.mono);
     }
-    // Right-aligned in the last column: each amount ends at the margin less the cell inset.
+    // Centred in the last column: two amounts of different widths share one centre, and that
+    // centre is inside the column rather than the amount hanging off the table's edge.
     const probe = createDocument();
-    for (const amount of amounts) {
+    const centres = amounts.map((amount) => {
       const width = probe
         .font(documentFonts.mono)
         .fontSize(documentSizes.money)
         .widthOfString(amount.text);
-      expect(amount.x + width).toBeCloseTo(right - documentInsets.cell, 1);
+      expect(amount.x).toBeGreaterThan(documentPage.margin + documentInsets.cell);
+      expect(amount.x + width).toBeLessThan(right - documentInsets.cell);
+      return amount.x + width / 2;
+    });
+    for (const centre of centres) {
+      expect(centre).toBeCloseTo(centres[0], 1);
     }
     expect(printedText(pdf).join('\n')).toContain('TOTAL (CAD)');
   });

@@ -26,6 +26,7 @@ import type { MetalProductWithMaterials } from './db.ts';
 import {
   type DocumentCell,
   createDocument,
+  centredTileCell,
   drawCellText,
   drawDocumentHeader,
   drawRowBand,
@@ -109,7 +110,7 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
   const columns = fitColumns(doc, contentWidth(), [
     {
       label: 'ID',
-      align: 'left',
+      align: 'center',
       minW: 30,
       padX,
       headerFont,
@@ -118,7 +119,7 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
     },
     {
       label: 'Product',
-      align: 'left',
+      align: 'center',
       minW: 90,
       padX: thumbnailPad,
       headerFont,
@@ -127,7 +128,7 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
     },
     {
       label: 'Material Type',
-      align: 'left',
+      align: 'center',
       minW: 60,
       padX,
       headerFont,
@@ -136,7 +137,7 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
     },
     {
       label: 'Measures',
-      align: 'left',
+      align: 'center',
       minW: 70,
       padX,
       headerFont,
@@ -145,7 +146,7 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
     },
     {
       label: 'Price / lf',
-      align: 'right',
+      align: 'center',
       minW: 70,
       padX,
       headerFont,
@@ -154,7 +155,7 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
     },
     {
       label: 'Status',
-      align: 'right',
+      align: 'center',
       minW: 70,
       padX,
       headerFont,
@@ -213,25 +214,34 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
 
     const cellHeight = rowHeight - documentInsets.cell;
 
+    // The Product cell is the thumbnail and the name, one block centred in its column.
+    const nameCell = centredTileCell(doc, columns[1], documentInsets.cell, thumbnail, [
+      CELL_OF[1](item, i),
+    ]);
     drawThumbnail(
       doc,
-      columns[1].x + documentInsets.cell,
+      nameCell.tileX,
       rowTop + (rowHeight - thumbnail.height) / 2,
       productImageBuffers[i]
     );
-    // The name starts after the thumbnail, inside the width the column reserved for it.
-    const nameX = columns[1].x + documentInsets.cell + thumbnail.width + thumbnail.gap;
 
     for (let c = 0; c < CELL_OF.length; c++) {
       const cell = CELL_OF[c](item, i);
       const column = columns[c];
       doc.font(cell.font).fontSize(cell.size).fillColor(ink);
-      drawCellText(doc, cell.text, c === 1 ? nameX : column.x + documentInsets.cell, rowTop, rowHeight, {
-        width: drawnWidth(c),
-        height: cellHeight,
-        align: column.align,
-        ellipsis: true,
-      });
+      drawCellText(
+        doc,
+        cell.text,
+        c === 1 ? nameCell.textX : column.x + documentInsets.cell,
+        rowTop,
+        rowHeight,
+        {
+          width: c === 1 ? nameCell.textW : drawnWidth(c),
+          height: cellHeight,
+          align: column.align,
+          ellipsis: true,
+        }
+      );
     }
 
     // A status is a word in colour: no fill, no border, no pill.
@@ -242,7 +252,7 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
       columns[5].x + documentInsets.cell,
       rowTop,
       rowHeight,
-      { width: columns[5].w - padX, align: 'right', height: cellHeight, ellipsis: true }
+      { width: columns[5].w - padX, align: columns[5].align, height: cellHeight, ellipsis: true }
     );
 
     drawRowBand(doc, rowTop, rowHeight, columns);

@@ -4,9 +4,22 @@
 // the quote carries (a Down Payment, a Senior Discount, a customer's name) reaches the page.
 
 import { describe, expect, it } from 'vitest';
-import { documentColours, documentFonts, documentPage } from '../shared/documentStyle.ts';
+import {
+  contentWidth,
+  documentColours,
+  documentFonts,
+  documentPage,
+  documentSizes,
+} from '../shared/documentStyle.ts';
+import { createDocument, footerNoteLayout } from './pdfDocument.ts';
 import { buildSingleQuotePdf, type ExportQuotePayload } from './pdfQuote.ts';
 import { pageCount, printedText, rectFills, runsBelow, textRuns } from './testPdfText.ts';
+
+/** The warranty note the quote sets above the footer rule, as the customer reads it. */
+const WARRANTY_NOTE = {
+  text: 'Did you know that Adelco Inc. offers a 25-year warranty on most of its installations and work? Find out more by visiting us at ',
+  link: { text: 'adelcohomeservices.ca', url: 'https://adelcohomeservices.ca' },
+};
 
 function item(index: number, over: Partial<ExportQuotePayload['items'][number]> = {}): ExportQuotePayload['items'][number] {
   return {
@@ -113,10 +126,71 @@ describe('the Customer Quote / Invoice', () => {
     // Continuation pages repeat the table's head and carry the footer.
     expect(pages[1]).toContain('LINEAR');
     expect(pages[1]).toMatch(/Page 2 of \d+/);
-    // Every page carries the footer.
+    // Every page carries the page number; the warranty note closes the last page only.
     for (const page of pages) {
       expect(page).toMatch(new RegExp(`Page \\d+ of ${pages.length}`));
     }
+    for (const page of pages.slice(0, -1)) {
+      expect(page).not.toContain(WARRANTY_NOTE.link.text);
+    }
+    expect(pages[pages.length - 1]).toContain('Did you know that Adelco Inc.');
+    expect(pages[pages.length - 1]).toContain(WARRANTY_NOTE.link.text);
+  });
+
+  it('closes the quote with the warranty note on its last page, the address linked and green', async () => {
+    const pdf = await buildSingleQuotePdf(quote());
+    const { link } = WARRANTY_NOTE;
+    const layout = footerNoteLayout(createDocument(), WARRANTY_NOTE);
+
+    // The sentence is set across the content width, so it takes as many lines as it needs,
+    // and the address, its last word, closes the last one.
+    expect(layout.lines.length).toBeGreaterThan(1);
+    expect(layout.lines[layout.lines.length - 1].endsWith(link.text)).toBe(true);
+    expect(layout.lines.join(' ')).toBe(`${WARRANTY_NOTE.text}${link.text}`.replace(/\s+/g, ' ').trim());
+
+    // Every line is on the page, in the body face and the muted ink, from the left margin —
+    // except the address, which closes the last line in the brand green.
+    const page = textRuns(pdf)[0];
+    const last = layout.lines.length - 1;
+    const mutedLines = layout.lines.map((line, i) =>
+      i === last ? line.slice(0, -link.text.length) : line
+    );
+    const findRun = (text: string) => {
+      const run = page.find((candidate) => candidate.text === text);
+      expect(run, text).toBeDefined();
+      return run!;
+    };
+    const runs = mutedLines.filter(Boolean).map((text) => {
+      const run = findRun(text);
+      expect(run.size).toBe(documentSizes.footerNote);
+      expect(run.ink).toBe(documentColours.textMuted.toUpperCase());
+      expect(run.x).toBeCloseTo(documentPage.margin, 2);
+      // Above the rule, so the page number stays the only thing beneath it.
+      expect(documentPage.height - run.y).toBeLessThan(documentPage.footer.ruleY);
+      return run;
+    });
+
+    const address = findRun(link.text);
+    expect(address.ink).toBe(documentColours.brandGreen.toUpperCase());
+    expect(page.indexOf(runs[runs.length - 1])).toBeLessThan(page.indexOf(address));
+    expect(page.findIndex((run) => /^Page 1 of 1$/.test(run.text))).toBeGreaterThan(
+      page.indexOf(address)
+    );
+
+    // No line runs past the right margin, and the block keeps its distance from the rule.
+    const probe = createDocument();
+    probe.font(documentFonts.body).fontSize(documentSizes.footerNote);
+    for (const line of layout.lines) {
+      expect(probe.widthOfString(line)).toBeLessThanOrEqual(contentWidth());
+    }
+    const blockBottom = layout.top + layout.lines.length * layout.lineStep;
+    expect(blockBottom).toBeCloseTo(documentPage.footer.ruleY - documentPage.footer.noteGap, 2);
+
+    // And the address a reader clicks: one annotation, on the page the note closes.
+    const links = pdf
+      .toString('latin1')
+      .match(new RegExp(`/URI \\(${WARRANTY_NOTE.link.url}\\)`, 'g'));
+    expect(links).toHaveLength(1);
   });
 
   it('prints the Down Payment as a fifth metadata column', async () => {
@@ -209,9 +283,10 @@ describe('the Customer Quote / Invoice', () => {
     expect(words).not.toContain('ADDITION');
   });
 
-  it('keeps the totals bar and the signature block on the same page', async () => {
-    // Whatever the page count, the bar and the signatures below it are one block: neither a
-    // bar cut by a break nor two signatures alone on a page of their own.
+  it('keeps the totals bar with the table, the signatures a block of their own', async () => {
+    // The bar closes the table: whatever the page count, it is drawn on the page the last Line
+    // ends on, never carried to a page of its own. The signatures follow it — on its page while
+    // there is room beneath it, and alone on the next one when there is not.
     for (const lines of [1, 3, 6, 9, 12, 15, 18]) {
       const pdf = await buildSingleQuotePdf(
         quote({ items: Array.from({ length: lines }, (_, i) => item(i)) })
@@ -219,12 +294,56 @@ describe('the Customer Quote / Invoice', () => {
       const pages = printedText(pdf);
       const bar = pages.findIndex((page) => page.includes('GRAND TOTAL'));
       expect(bar, `${lines} Lines`).toBeGreaterThanOrEqual(0);
-      expect(pages[bar], `${lines} Lines`).toContain('CUSTOMER SIGNATURE');
-      expect(pages[bar], `${lines} Lines`).toContain('SELLER SIGNATURE');
+      // The bar is not alone: the quote's last Line shares its page.
+      expect(pages[bar], `${lines} Lines`).toContain(`Product ${lines}`);
+      // The signatures are on the bar's page or the one after it, never further.
+      const signed = pages.findIndex((page) => page.includes('SIGNATURES:'));
+      expect(signed, `${lines} Lines`).toBeGreaterThanOrEqual(bar);
+      expect(signed, `${lines} Lines`).toBeLessThanOrEqual(bar + 1);
+      // Both of them together, whichever page they land on.
+      expect(pages[signed], `${lines} Lines`).toContain('CUSTOMER');
+      expect(pages[signed], `${lines} Lines`).toContain('SELLER');
     }
   });
 
-  it('keeps a note longer than the page inside the bottom margin', async () => {
+  it('opens the closing block with the deposit note, then Signatures and its two columns', async () => {
+    const pdf = await buildSingleQuotePdf(quote());
+    const runs = textRuns(pdf).flat();
+    const at = (text: string) => runs.find((run) => run.text === text);
+
+    // The deposit note in the footer note's own face and inks: the sentence muted, the
+    // address green and linked.
+    const lead = at('To pay your invoice, please use the following email address for direct deposit:');
+    const email = at('adel@adelcohomeservices.com');
+    expect(lead).toBeDefined();
+    expect(email).toBeDefined();
+    expect(lead!.ink).toBe(documentColours.textMuted.toUpperCase());
+    expect(email!.ink).toBe(documentColours.brandGreen.toUpperCase());
+    expect(email!.size).toBe(documentSizes.footerNote);
+    expect(pdf.toString('latin1')).toContain('mailto:adel@adelcohomeservices.com');
+
+    // What follows the address keeps the muted ink, on the address's own line.
+    const tail = at('. Thank you for your business!');
+    expect(tail, '. Thank you for your business!').toBeDefined();
+    expect(tail!.ink).toBe(documentColours.textMuted.toUpperCase());
+    expect(tail!.y).toBeCloseTo(email!.y, 2);
+
+    // Then the heading, and under the two rules one label each. `run.y` is measured from the
+    // page's bottom edge, so a larger value sits higher on the page.
+    const heading = at('SIGNATURES:');
+    expect(heading).toBeDefined();
+    // The metadata card carries the same two words higher up the page; the signature block's
+    // are the pair under the heading.
+    const labels = runs.filter(
+      (run) => (run.text === 'CUSTOMER' || run.text === 'SELLER') && run.y < heading!.y
+    );
+    expect(labels.map((run) => run.text)).toEqual(['CUSTOMER', 'SELLER']);
+    expect(at('GRAND TOTAL')!.y).toBeGreaterThan(email!.y);
+    expect(email!.y).toBeGreaterThan(heading!.y);
+    for (const label of labels) expect(heading!.y).toBeGreaterThan(label.y);
+  });
+
+  it('keeps a Line note longer than a page out of the footer note’s block', async () => {
     const pdf = await buildSingleQuotePdf(
       quote({
         items: [
@@ -236,7 +355,20 @@ describe('the Customer Quote / Invoice', () => {
         ],
       })
     );
-    // Nothing but the page number may be set at or below the bottom margin.
-    expect(runsBelow(pdf, documentPage.margin)).toEqual([]);
+    // The quote reserves the footer note's block on every page, so nothing of its own — not
+    // even a Line note taller than the room left — reaches into that block or below it. The
+    // note itself is the only text down there, and it is set at its own size.
+    const { contentBottom } = footerNoteLayout(createDocument(), WARRANTY_NOTE);
+    const reserved = documentPage.height - contentBottom;
+    expect(runsBelow(pdf, reserved).filter((run) => run.size !== documentSizes.footerNote)).toEqual(
+      []
+    );
+    // And the block is inside the page: the note's last line is above the rule, and the page
+    // number is the only thing under it.
+    expect(
+      runsBelow(pdf, documentPage.height - documentPage.footer.ruleY).filter(
+        (run) => run.size !== documentSizes.footerNote
+      )
+    ).toEqual([]);
   });
 });

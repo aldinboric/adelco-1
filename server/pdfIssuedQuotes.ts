@@ -29,6 +29,7 @@ import {
   finishDocument,
   fitColumns,
   rowFitsOnPage,
+  totalsBarHeight,
   type DocumentColumn,
   type DocumentTotalsBar,
 } from './pdfDocument.ts';
@@ -60,7 +61,7 @@ interface RegisterColumn {
 const COLUMNS: RegisterColumn[] = [
   {
     label: 'Quote Number',
-    align: 'left',
+    align: 'center',
     minW: 90,
     font: documentFonts.mono,
     size: documentSizes.money,
@@ -69,7 +70,7 @@ const COLUMNS: RegisterColumn[] = [
   },
   {
     label: 'Date',
-    align: 'left',
+    align: 'center',
     minW: 70,
     font: documentFonts.mono,
     size: documentSizes.money,
@@ -77,7 +78,7 @@ const COLUMNS: RegisterColumn[] = [
   },
   {
     label: 'Customer',
-    align: 'left',
+    align: 'center',
     minW: 90,
     font: documentFonts.body,
     size: documentSizes.tableBody,
@@ -86,7 +87,7 @@ const COLUMNS: RegisterColumn[] = [
   },
   {
     label: 'Total (CAD)',
-    align: 'right',
+    align: 'center',
     minW: 80,
     font: documentFonts.mono,
     size: documentSizes.money,
@@ -126,8 +127,20 @@ export async function buildIssuedQuotesPdf(quotes: IssuedQuoteRow[]): Promise<Bu
   let rowTop = drawHead(y);
   const rowHeight = documentTable.rowHeight;
 
-  for (const quote of quotes) {
-    if (!rowFitsOnPage(rowTop, rowHeight)) {
+  // The register's total, drawn by the one bar that draws every document's total: the summary
+  // on its left carries how many quotes were added up, the green ink on its right the total.
+  // The bar closes the table, so its height is reserved together with the last row: a break
+  // never separates the two.
+  const sumCents = quotes.reduce((sum, quote) => sum + quote.total_cents, 0);
+  const bar: DocumentTotalsBar = {
+    summary: `${quotes.length} issued quote(s)`,
+    lines: [{ label: 'Register Total (CAD)', amountCents: sumCents }],
+  };
+  const barHeight = totalsBarHeight(bar);
+
+  quotes.forEach((quote, i) => {
+    const isLastRow = i === quotes.length - 1;
+    if (!rowFitsOnPage(rowTop, rowHeight + (isLastRow ? barHeight : 0))) {
       doc.addPage();
       rowTop = drawHead(documentPage.margin);
     }
@@ -146,15 +159,8 @@ export async function buildIssuedQuotesPdf(quotes: IssuedQuoteRow[]): Promise<Bu
 
     drawRowBand(doc, rowTop, rowHeight, columns);
     rowTop += rowHeight;
-  }
+  });
 
-  // The register's total, drawn by the one bar that draws every document's total: the summary
-  // on its left carries how many quotes were added up, the green ink on its right the total.
-  const sumCents = quotes.reduce((sum, quote) => sum + quote.total_cents, 0);
-  const bar: DocumentTotalsBar = {
-    summary: `${quotes.length} issued quote(s)`,
-    lines: [{ label: 'Register Total (CAD)', amountCents: sumCents }],
-  };
   // The bar splits where the second-to-last column starts, as the quote's does.
   drawTotalsBar(doc, bar, rowTop);
 

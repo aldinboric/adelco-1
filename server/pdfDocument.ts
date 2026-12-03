@@ -201,9 +201,30 @@ export function createDocument(): PDFKit.PDFDocument {
   return doc;
 }
 
-/** Stamps `Page X of Y` on every page, then hands back the finished bytes. */
-export function finishDocument(doc: PDFKit.PDFDocument): Promise<Buffer> {
-  stampPageFooters(doc);
+/**
+ * One sentence a document sets above the footer rule, or that closes the quote's table: the
+ * muted ink, with `link` printed in the brand green and clickable. The footer note closes the
+ * document, so it prints on the last page only; the quote's payment note opens its closing
+ * block. Absent from a document that carries none.
+ */
+export interface DocumentNote {
+  /** The sentence printed before the link, up to and including the space before it. */
+  text: string;
+  /** The words printed in the brand green and linked. */
+  link: { text: string; url: string };
+  /** What follows the link on its line — a closing period, a thank-you. */
+  tail?: string;
+}
+
+/**
+ * Stamps the footer on every page — the hairline and `Page X of Y`, with the note above the
+ * rule on the document's last page when there is one — then hands back the finished bytes.
+ */
+export function finishDocument(
+  doc: PDFKit.PDFDocument,
+  footerNote?: DocumentNote
+): Promise<Buffer> {
+  stampPageFooters(doc, footerNote);
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     doc.on('data', (c: Buffer) => chunks.push(c));
@@ -215,16 +236,21 @@ export function finishDocument(doc: PDFKit.PDFDocument): Promise<Buffer> {
 
 /**
  * The footer is the last thing drawn: a hairline and the page number inside the bottom
- * margin, on the first page and on every continuation page. The bottom margin is released
- * while it is drawn so the label cannot push a new page into existence.
+ * margin, on the first page and on every continuation page, and the note above the rule that
+ * closes the document — on its last page only. The bottom margin is released while it is
+ * drawn so nothing it prints can push a new page into existence.
  */
-function stampPageFooters(doc: PDFKit.PDFDocument): void {
+function stampPageFooters(doc: PDFKit.PDFDocument, note?: DocumentNote): void {
   const range = doc.bufferedPageRange();
   for (let i = 0; i < range.count; i++) {
     doc.switchToPage(range.start + i);
 
     const bottom = doc.page.margins.bottom;
     doc.page.margins.bottom = 0;
+
+    if (note && i === range.count - 1) {
+      drawNote(doc, note, footerNoteLayout(doc, note));
+    }
 
     doc.save();
     doc
@@ -247,6 +273,158 @@ function stampPageFooters(doc: PDFKit.PDFDocument): void {
 
     doc.page.margins.bottom = bottom;
   }
+}
+
+/** A note's own measurements, before it is placed: what it says and how wide it sets. */
+interface NoteMetrics {
+  /** The sentence's lines, in the order they print, wrapped to the content width. */
+  lines: string[];
+  /** One line's advance, box to box. */
+  lineStep: number;
+  /** How wide the link prints, so the annotation over it covers exactly those glyphs. */
+  linkWidth: number;
+  /** The block's height: its lines, box to box. */
+  height: number;
+}
+
+/** The note as it lands on the page: its measurements and where the block sits. */
+export interface NoteLayout extends NoteMetrics {
+  /** The top of the first line's box, from the page's top edge. */
+  top: number;
+  /** The bottom of the last line's box: where the next thing under the note starts. */
+  bottom: number;
+}
+
+/** The footer note's layout, with the room above it that the document's content has to leave. */
+export interface FooterNoteLayout extends NoteLayout {
+  contentBottom: number;
+}
+
+/** A note measured at the size and face every note is set in, wrapped to the content width. */
+function noteMetrics(doc: PDFKit.PDFDocument, note: DocumentNote): NoteMetrics {
+  doc.font(documentFonts.body).fontSize(documentSizes.footerNote);
+
+  const lines = wrapTextToWidth(
+    doc,
+    `${note.text}${note.link.text}${note.tail ?? ''}`,
+    contentWidth()
+  ).split('\n');
+  const lineStep = doc.heightOfString('M', { lineBreak: false });
+
+  return {
+    lines,
+    lineStep,
+    linkWidth: doc.widthOfString(note.link.text),
+    height: lines.length * lineStep,
+  };
+}
+
+/**
+ * A note placed at `top`: the same block the footer stamps, and the one the quote opens its
+ * closing block with — one face, one size, one pair of inks, wherever it is set.
+ */
+export function noteLayout(doc: PDFKit.PDFDocument, note: DocumentNote, top: number): NoteLayout {
+  const metrics = noteMetrics(doc, note);
+  return { ...metrics, top, bottom: top + metrics.height };
+}
+
+/**
+ * The footer note anchored to the rule from below: its last line keeps `noteGap` above the
+ * hairline whatever its length, and the content above it has to stop `noteContentGap` before
+ * its first line.
+ *
+ * A builder that must keep its content clear of the note asks for `contentBottom` before it
+ * draws; the footer stamp asks for the whole layout when it draws.
+ */
+export function footerNoteLayout(
+  doc: PDFKit.PDFDocument,
+  note: DocumentNote
+): FooterNoteLayout {
+  const { height } = noteMetrics(doc, note);
+  const top = documentPage.footer.ruleY - documentPage.footer.noteGap - height;
+  return {
+    ...noteLayout(doc, note, top),
+    contentBottom: top - documentPage.footer.noteContentGap,
+  };
+}
+
+/**
+ * How full a line has to be before it is stretched to the margins. A note wraps greedily, so
+ * a line that is not nearly full is the short one a break leaves behind — two or three words
+ * at the end of a paragraph, or a line a long address forced early. Spreading those would open
+ * gaps the sentence never had, so they keep their natural width and only their left edge lines
+ * up with the rest.
+ */
+const JUSTIFY_MIN_FILL = 0.8;
+
+/**
+ * Draws one line of a note from the left margin, word by word with `gap` between them — the
+ * line's natural space when it is set ragged, the stretched space when it is set flush with
+ * both margins. Where the line carries the link, the word holding it is drawn in three parts,
+ * in place, so a justified line keeps its justified positions; the link's own left edge is
+ * returned for the annotation, or -1 when the line holds no link.
+ */
+function drawNoteLine(
+  doc: PDFKit.PDFDocument,
+  note: DocumentNote,
+  line: string,
+  y: number,
+  gap: number,
+  linkWidth: number
+): number {
+  const words = line.split(' ').filter(Boolean);
+  let x = documentPage.margin;
+  let linkX = -1;
+
+  for (const word of words) {
+    const at = word.indexOf(note.link.text);
+    if (at < 0) {
+      doc.fillColor(documentColours.textMuted).text(word, x, y, { lineBreak: false });
+    } else {
+      // The link's own word, with whatever hugs it on either side.
+      const before = word.slice(0, at);
+      const after = word.slice(at + note.link.text.length);
+      if (before) {
+        doc.fillColor(documentColours.textMuted).text(before, x, y, { lineBreak: false });
+      }
+      linkX = x + doc.widthOfString(before);
+      doc.fillColor(documentColours.brandGreen).text(note.link.text, linkX, y, {
+        lineBreak: false,
+      });
+      if (after) {
+        doc
+          .fillColor(documentColours.textMuted)
+          .text(after, linkX + linkWidth, y, { lineBreak: false });
+      }
+    }
+    x += doc.widthOfString(word) + gap;
+  }
+  return linkX;
+}
+
+/**
+ * Draws a note: its full lines flush with both margins in the muted ink, its short ones from
+ * the left margin — and, on whichever line it falls, the link in the brand green with a link
+ * annotation over exactly the glyphs that spell it.
+ */
+export function drawNote(doc: PDFKit.PDFDocument, note: DocumentNote, layout: NoteLayout): void {
+  doc.font(documentFonts.body).fontSize(documentSizes.footerNote);
+  const naturalGap = doc.widthOfString(' ');
+
+  layout.lines.forEach((line, i) => {
+    const y = layout.top + i * layout.lineStep;
+    const words = line.split(' ').filter(Boolean);
+    const inkWidth = words.reduce((sum, word) => sum + doc.widthOfString(word), 0);
+
+    // The last line of a paragraph is never stretched, nor is a line that has little on it:
+    // two or three words spread to the margins would gape.
+    const isLast = i === layout.lines.length - 1;
+    const full = words.length > 1 && inkWidth >= contentWidth() * JUSTIFY_MIN_FILL;
+    const gap = full && !isLast ? (contentWidth() - inkWidth) / (words.length - 1) : naturalGap;
+
+    const linkX = drawNoteLine(doc, note, line, y, gap, layout.linkWidth);
+    if (linkX >= 0) doc.link(linkX, y, layout.linkWidth, layout.lineStep, note.link.url);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -415,6 +593,43 @@ export function measureCellHeight(
 // Small LRU-ish cache so repeated exports don't re-run sharp on the same file.
 const imageBufferCache = new Map<string, Buffer | null>();
 const IMAGE_CACHE_MAX = 200;
+
+/** Where a tile and the text beside it sit once the pair is centred in its column. */
+export interface CentredTileCell {
+  /** Left edge of the tile. */
+  tileX: number;
+  /** Left edge of the text block. */
+  textX: number;
+  /** Width the text wraps in. */
+  textW: number;
+}
+
+/**
+ * A cell whose content is a tile and a text block — a Product's thumbnail, a Color's swatch —
+ * centred in its column as one block. The tile and its text move together: a tile pinned to
+ * the column's inset while its text floated in the middle would read as two cells. The text
+ * is capped at the room the column leaves beside the tile, so a long name still wraps where
+ * it always did. The caller reads the family and size of each line from the cells it passes,
+ * so what is measured here is exactly what it then draws.
+ */
+export function centredTileCell(
+  doc: PDFKit.PDFDocument,
+  column: DocumentColumn,
+  inset: number,
+  tile: { width: number; gap: number },
+  lines: ReadonlyArray<DocumentCell>
+): CentredTileCell {
+  const available = column.w - (inset * 2 + tile.width + tile.gap);
+  let widest = 0;
+  for (const line of lines) {
+    doc.font(line.font).fontSize(line.size);
+    widest = Math.max(widest, doc.widthOfString(line.text));
+  }
+  // Half a point of slack: a line measured to its exact width must not break on the boundary.
+  const textW = Math.min(available, widest + 0.5);
+  const tileX = column.x + Math.max(inset, (column.w - (tile.width + tile.gap + textW)) / 2);
+  return { tileX, textX: tileX + tile.width + tile.gap, textW };
+}
 
 /**
  * A cell's image, rasterized to a square PNG and cached per path, at the one resolution the
@@ -745,9 +960,9 @@ function drawColumnDividers(
 /**
  * The filled brand-blue head band: white uppercase labels at the shared size, with tracking
  * wider than body text and dividers in the darker blue. A label is drawn on the lines it
- * declares ("Linear" / "Feet"), set at the table's own cell inset — `documentInsets.cell`,
- * or the quote's denser one — so a label starts where the cells under it start. The columns
- * were fitted to these very words, so no label is ever re-wrapped inside the band.
+ * declares ("Linear" / "Feet") within the table's own cell inset — `documentInsets.cell`, or
+ * the quote's denser one — and settles where its column's cells do: centred over them. The
+ * columns were fitted to these very words, so no label is ever re-wrapped inside the band.
  * Returns the y of the first row.
  */
 export function drawTableHead(
@@ -825,9 +1040,17 @@ export function drawRowBand(
   doc.restore();
 }
 
-/** Whether a row of this height still fits above the footer. */
-export function rowFitsOnPage(y: number, rowHeight: number): boolean {
-  return y + rowHeight <= tableBreakGuardY;
+/**
+ * Whether a row of this height still fits above the footer. `bottom` is where the content has
+ * to stop: the break guard, unless the document reserves a block above the footer rule — the
+ * quote's note — and hands its own bottom down.
+ */
+export function rowFitsOnPage(
+  y: number,
+  rowHeight: number,
+  bottom: number = tableBreakGuardY
+): boolean {
+  return y + rowHeight <= bottom;
 }
 
 // ---------------------------------------------------------------------------
@@ -989,13 +1212,14 @@ function drawTotalsLines(
 export function drawTotalsBar(
   doc: PDFKit.PDFDocument,
   bar: DocumentTotalsBar,
-  y: number
+  y: number,
+  bottom: number = tableBreakGuardY
 ): { top: number; bottom: number } {
   const height = totalsBarHeight(bar);
   const left = documentPage.margin;
   const right = documentPage.width - documentPage.margin;
   let top = y;
-  if (!rowFitsOnPage(top, height)) {
+  if (!rowFitsOnPage(top, height, bottom)) {
     doc.addPage();
     top = documentPage.margin;
   }

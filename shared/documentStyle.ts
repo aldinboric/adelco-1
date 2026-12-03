@@ -77,6 +77,13 @@ export const documentSizes = {
   tableBody: tableBodySize,
   money: moneySize,
   pageFooter: 8,
+  /**
+   * The notes above the footer rule and under the table. This sentence measures about 640pt
+   * at that size, so across the 532pt between the margins it sets as two lines — which is why
+   * the footer note takes a block of its own above the rule rather than the single-line strip
+   * the page number uses. Set a point above the eyebrow size the signature labels print in.
+   */
+  footerNote: 9.1,
   /** The quote metadata card: its values, and the quote number at its larger size. */
   metadataValue: 10.5,
   metadataIdentifier: 11,
@@ -161,10 +168,20 @@ export const documentPage = {
   height: 792,
   margin: 40,
   footer: {
-    /** The hairline above the page number, clear of where a table row can end. */
+    /**
+     * The hairline above the page number. Everything above it belongs to the content; the
+     * page number sits beneath it, in the bottom margin.
+     */
     ruleY: 762,
     /** Where `Page X of Y` sits. */
     labelY: 767,
+    /** Air between the note's last line and the rule it closes on. */
+    noteGap: 6,
+    /**
+     * Air between the note's first line and the last thing the document draws above it, so
+     * the note reads as the footer's own and never as part of the table.
+     */
+    noteContentGap: 8,
   },
 } as const;
 
@@ -212,14 +229,21 @@ export const documentTable = {
  * less the table head that a continuation page repeats above it. A row that would grow past
  * this cannot fit on any page, so its content is capped to it rather than drawn off the
  * bottom of the page.
+ *
+ * `bottom` is where the page's content has to stop: the break guard, unless the document
+ * keeps a block of its own above the footer rule — the quote's note — and hands it down.
  */
-export function maxRowHeight(): number {
-  return tableBreakGuardY - documentPage.margin - documentTable.headHeight;
+export function maxRowHeight(bottom: number = tableBreakGuardY): number {
+  return bottom - documentPage.margin - documentTable.headHeight;
 }
 
 /** A row's height from what it holds: never below `minHeight`, never taller than a page. */
-export function rowHeightFor(contentHeight: number, minHeight: number): number {
-  return Math.min(maxRowHeight(), Math.max(minHeight, contentHeight));
+export function rowHeightFor(
+  contentHeight: number,
+  minHeight: number,
+  bottom: number = tableBreakGuardY
+): number {
+  return Math.min(maxRowHeight(bottom), Math.max(minHeight, contentHeight));
 }
 
 /**

@@ -21,6 +21,7 @@ import {
 import type { MetalColorRow } from './db.ts';
 import {
   createDocument,
+  centredTileCell,
   drawCellText,
   drawDocumentHeader,
   drawRowBand,
@@ -50,7 +51,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
   const columns = fitColumns(doc, contentWidth(), [
     {
       label: 'ID',
-      align: 'left',
+      align: 'center',
       minW: 30,
       padX,
       headerFont,
@@ -63,7 +64,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
     },
     {
       label: 'Color',
-      align: 'left',
+      align: 'center',
       minW: 90,
       padX: swatchPad,
       headerFont,
@@ -76,7 +77,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
     },
     {
       label: 'HEX',
-      align: 'left',
+      align: 'center',
       minW: 55,
       padX,
       headerFont,
@@ -89,7 +90,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
     },
     {
       label: 'Price / lf',
-      align: 'right',
+      align: 'center',
       minW: 70,
       padX,
       headerFont,
@@ -102,7 +103,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
     },
     {
       label: 'Status',
-      align: 'right',
+      align: 'center',
       minW: 70,
       padX,
       headerFont,
@@ -125,27 +126,27 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
       rowTop = drawTableHead(doc, documentPage.margin, columns, documentInsets.cell);
     }
 
+    // The Color cell is the swatch and the name, one block centred in its column.
     const swatch = documentTable.swatch;
-    drawSwatch(
-      doc,
-      columns[1].x + documentInsets.cell,
-      rowTop + (rowHeight - swatch.height) / 2,
-      color.hex_code
-    );
+    const colorCell = centredTileCell(doc, columns[1], documentInsets.cell, swatch, [
+      { text: color.name, font: documentFonts.body, size: documentSizes.tableBody },
+    ]);
+    drawSwatch(doc, colorCell.tileX, rowTop + (rowHeight - swatch.height) / 2, color.hex_code);
 
     const ink = color.is_available ? documentColours.textDark : documentColours.unavailableInk;
-    const nameX = columns[1].x + documentInsets.cell + swatch.width + swatch.gap;
 
     doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(ink);
     drawCellText(doc, String(index + 1), columns[0].x + documentInsets.cell, rowTop, rowHeight, {
       width: columns[0].w - padX,
+      align: columns[0].align,
       height: cellHeight,
       ellipsis: true,
     });
 
     doc.font(documentFonts.body).fontSize(documentSizes.tableBody).fillColor(ink);
-    drawCellText(doc, color.name, nameX, rowTop, rowHeight, {
-      width: columns[1].x + columns[1].w - padX - nameX,
+    drawCellText(doc, color.name, colorCell.textX, rowTop, rowHeight, {
+      width: colorCell.textW,
+      align: columns[1].align,
       height: cellHeight,
       ellipsis: true,
     });
@@ -153,6 +154,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
     doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(ink);
     drawCellText(doc, color.hex_code.toUpperCase(), columns[2].x + documentInsets.cell, rowTop, rowHeight, {
       width: columns[2].w - padX,
+      align: columns[2].align,
       height: cellHeight,
       ellipsis: true,
     });
@@ -162,7 +164,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
       columns[3].x + documentInsets.cell,
       rowTop,
       rowHeight,
-      { width: columns[3].w - padX, align: 'right', height: cellHeight, ellipsis: true }
+      { width: columns[3].w - padX, align: columns[3].align, height: cellHeight, ellipsis: true }
     );
 
     // A status is a word in colour: no fill, no border, no pill.
@@ -176,7 +178,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
       columns[4].x + documentInsets.cell,
       rowTop,
       rowHeight,
-      { width: columns[4].w - padX, align: 'right', height: cellHeight, ellipsis: true }
+      { width: columns[4].w - padX, align: columns[4].align, height: cellHeight, ellipsis: true }
     );
 
     drawRowBand(doc, rowTop, rowHeight, columns);

@@ -30,26 +30,52 @@ import {
   type DocumentCell,
   type DocumentColumn,
   type DocumentColumnSpec,
+  type DocumentNote,
   type DocumentTotalsBar,
   createDocument,
+  centredTileCell,
   drawCellText,
   drawDocumentHeader,
   drawEyebrow,
+  drawNote,
   drawRowBand,
   drawSwatch,
   drawTableHead,
   drawThumbnail,
   drawTotalsBar,
   finishDocument,
+  footerNoteLayout,
   fitColumns,
   loadImageBuffer,
   measureCellHeight,
+  noteLayout,
   rowFitsOnPage,
   totalsBarHeight,
   wrapTextToWidth,
 } from './pdfDocument.ts';
 
 const HEADER_TITLE = 'Customer Quote / Invoice';
+
+/**
+ * The one thing the quote adds to the shared footer: the warranty note above the rule, its
+ * address printed in the brand green and linked. It closes the document, so it prints on the
+ * last page only.
+ */
+const FOOTER_NOTE: DocumentNote = {
+  text: 'Did you know that Adelco Inc. offers a 25-year warranty on most of its installations and work? Find out more by visiting us at ',
+  link: { text: 'adelcohomeservices.ca', url: 'https://adelcohomeservices.ca' },
+  tail: '.',
+};
+
+/**
+ * The note that opens the closing block under the table, set exactly as the footer note is —
+ * same face, same size, same two inks — with the deposit address linked.
+ */
+const PAYMENT_NOTE: DocumentNote = {
+  text: 'To pay your invoice, please use the following email address for direct deposit: ',
+  link: { text: 'adel@adelcohomeservices.com', url: 'mailto:adel@adelcohomeservices.com' },
+  tail: '. Thank you for your business!',
+};
 
 /** The quote's tighter cell inset, reserved on both sides of every column. */
 const PAD_X = documentInsets.cellDense * 2;
@@ -69,10 +95,22 @@ const METADATA_VALUE_OFFSET = 25;
 const MIN_ROW_H = 56;
 const NOTE_ROW_PADDING = 10;
 
-/** The gap between the totals bar and the signature block beneath it. */
-const SIGNATURE_GAP = 51;
-/** The signature block's height above its labels. */
-const SIGNATURE_H = 50;
+/**
+ * The gap the payment note takes under the totals bar: the very gap the footer note keeps
+ * above the rule.
+ */
+const PAYMENT_NOTE_GAP = documentPage.footer.noteGap;
+/** Between the payment note and the Signatures heading. */
+const SIGNATURES_GAP = 30;
+/** The heading's own line box, in the eyebrow size it is set in. */
+const SIGNATURES_HEADING_H = 10;
+/** Between the heading and the two rules: a step wider than the gaps above it. */
+const SIGNATURE_RULE_GAP = 48;
+/** From the rules down past their two labels. */
+const SIGNATURE_LABELS_H = 18;
+/** The block under the bar, from the payment note's first line to the labels' last one. */
+const closingHeight = (noteHeight: number): number =>
+  noteHeight + SIGNATURES_GAP + SIGNATURES_HEADING_H + SIGNATURE_RULE_GAP + SIGNATURE_LABELS_H;
 
 export interface ExportQuotePayload {
   quote_number: string;
@@ -129,6 +167,11 @@ function metadataColumns(hasDownPayment: boolean) {
 
 export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Buffer> {
   const doc = createDocument();
+  // The footer note closes the document, so it is drawn on the last page only — and which
+  // page that is is known only once every Line is placed. Every page therefore keeps the
+  // note's block free: no row, totalling bar or signature block is fitted past
+  // `contentBottom`.
+  const contentBottom = footerNoteLayout(doc, FOOTER_NOTE).contentBottom;
   let y = await drawDocumentHeader(doc, {
     title: HEADER_TITLE,
     // The identifier slot carries the generated date, in the form the catalogs and the
@@ -214,7 +257,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const specs: DocumentColumnSpec[] = [
     {
       label: '#',
-      align: 'left',
+      align: 'center',
       minW: 24,
       padX: PAD_X,
       headerFont,
@@ -223,7 +266,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     },
     {
       label: 'Product',
-      align: 'left',
+      align: 'center',
       minW: 130,
       padX: THUMBNAIL_PAD,
       headerFont,
@@ -246,7 +289,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     },
     {
       label: 'Color',
-      align: 'left',
+      align: 'center',
       minW: 60,
       padX: SWATCH_PAD,
       headerFont,
@@ -262,7 +305,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     },
     {
       label: 'Linear\nFeet',
-      align: 'right',
+      align: 'center',
       minW: 40,
       padX: PAD_X,
       headerFont,
@@ -271,7 +314,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     },
     {
       label: 'Additional\nCosts',
-      align: 'right',
+      align: 'center',
       minW: 50,
       padX: PAD_X,
       headerFont,
@@ -290,7 +333,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     },
     {
       label: 'Notes',
-      align: 'right',
+      align: 'center',
       minW: 40,
       padX: PAD_X,
       headerFont,
@@ -305,7 +348,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     },
     {
       label: 'Total\nPrice',
-      align: 'right',
+      align: 'center',
       // Floor fits the grand-total amount in the bar, so amounts never wrap to a second line.
       minW: 61,
       padX: PAD_X,
@@ -330,6 +373,14 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const thumbnail = documentTable.thumbnail;
   const swatch = documentTable.swatch;
 
+  // The bar closes the table, so its height is reserved together with the last Line: a break
+  // never separates the two. Its summary needs the footage the loop adds up, but its height
+  // depends only on the lines it prints, so it can be reserved before the rows are drawn.
+  const seniorDiscountPct =
+    typeof quote.senior_discount_pct === 'number' ? quote.senior_discount_pct : null;
+  const grandTotalLines: GrandTotalLine[] = seniorDiscountLines(quote.total_cents, seniorDiscountPct);
+  const barHeight = totalsBarHeight({ summary: '', lines: grandTotalLines });
+
   for (let i = 0; i < quote.items.length; i++) {
     const item = quote.items[i];
     totalLinearFeet += item.linear_feet;
@@ -343,9 +394,12 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     const noteH = wrappedNote ? measureCellHeight(doc, wrappedNote, { width: noteW }) : 0;
     // A row never grows taller than a page can hold: a note longer than that is ellipsised
     // inside the band rather than drawn off the bottom of the page.
-    const rowH = rowHeightFor(Math.ceil(noteH) + NOTE_ROW_PADDING, MIN_ROW_H);
+    const rowH = rowHeightFor(Math.ceil(noteH) + NOTE_ROW_PADDING, MIN_ROW_H, contentBottom);
 
-    if (!rowFitsOnPage(y, rowH)) {
+    // The last Line carries the bar below it, so it asks for both: the table and its total
+    // stay on one page rather than the bar leaving the table for a page of its own.
+    const isLastLine = i === quote.items.length - 1;
+    if (!rowFitsOnPage(y, rowH + (isLastLine ? barHeight : 0), contentBottom)) {
       doc.addPage();
       y = drawHead(documentPage.margin);
     }
@@ -354,23 +408,27 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textMuted);
     drawCellText(doc, String(i + 1), cols[0].x + documentInsets.cellDense, y, rowH, {
       width: cols[0].w - PAD_X,
+      align: 'center',
       height: rowH - 6,
       ellipsis: true,
     });
 
     // Col 1: Product — the thumbnail, then the name with the Size beside the Material Type
-    // and the per-lf price beneath it, all vertically centred.
-    drawThumbnail(
-      doc,
-      cols[1].x + documentInsets.cellDense,
-      y + (rowH - thumbnail.height) / 2,
-      imageBuffers[i]
-    );
-    const prodTextX = cols[1].x + THUMBNAIL_PAD;
-    const prodTextW = cols[1].w - THUMBNAIL_PAD;
+    // and the per-lf price beneath it. The tile and its three lines are one block: centred in
+    // the column, and centred in the row band.
     const detailLine = formatMaterialSizeLine(item.material_type, item);
     const prodPriceText = `(${formatCAD(item.product_price_per_lf_cents)}/lf)`;
+    const prodCell = centredTileCell(doc, cols[1], documentInsets.cellDense, thumbnail, [
+      { text: item.product_name, font: documentFonts.bodyBold, size: documentSizes.quoteLineName },
+      ...(detailLine
+        ? [{ text: detailLine, font: documentFonts.body, size: documentSizes.quoteLineDetail }]
+        : []),
+      { text: prodPriceText, font: documentFonts.body, size: documentSizes.quoteLineDetail },
+    ]);
+    drawThumbnail(doc, prodCell.tileX, y + (rowH - thumbnail.height) / 2, imageBuffers[i]);
 
+    const prodTextX = prodCell.textX;
+    const prodTextW = prodCell.textW;
     doc.font(documentFonts.bodyBold).fontSize(documentSizes.quoteLineName);
     const prodNameH = Math.min(
       measureCellHeight(doc, item.product_name, { width: prodTextW }),
@@ -385,6 +443,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     doc.font(documentFonts.bodyBold).fontSize(documentSizes.quoteLineName).fillColor(documentColours.textDark);
     doc.text(item.product_name, prodTextX, prodCursorY, {
       width: prodTextW,
+      align: 'center',
       height: prodNameH + 2,
       ellipsis: true,
     });
@@ -393,31 +452,32 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail).fillColor(documentColours.brandBlue);
       doc.text(detailLine, prodTextX, prodCursorY, {
         width: prodTextW,
+        align: 'center',
         height: detailH + 2,
         ellipsis: true,
       });
       prodCursorY += detailH + 3;
     }
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail).fillColor(documentColours.textMuted);
-    doc.text(prodPriceText, prodTextX, prodCursorY, { width: prodTextW });
+    doc.text(prodPriceText, prodTextX, prodCursorY, { width: prodTextW, align: 'center' });
 
-    // Col 2: Color — the swatch, then the name with its add-on price beneath it.
-    drawSwatch(
-      doc,
-      cols[2].x + documentInsets.cellDense,
-      y + (rowH - swatch.height) / 2,
-      item.color_hex
-    );
+    // Col 2: Color — the swatch and the name with its add-on price beneath it, one block
+    // centred in the column and centred in the row band, as the Product cell is.
+    const colorPriceText = `(+${formatCAD(item.color_price_per_lf_cents)})`;
+    const colorCell = centredTileCell(doc, cols[2], documentInsets.cellDense, swatch, [
+      { text: item.color_name, font: documentFonts.body, size: documentSizes.quoteLineName },
+      { text: colorPriceText, font: documentFonts.body, size: documentSizes.quoteLineDetail },
+    ]);
+    drawSwatch(doc, colorCell.tileX, y + (rowH - swatch.height) / 2, item.color_hex);
 
-    const colorTextX = cols[2].x + SWATCH_PAD;
-    const colorTextW = cols[2].w - SWATCH_PAD;
+    const colorTextX = colorCell.textX;
+    const colorTextW = colorCell.textW;
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineName);
     const colorNameH = Math.min(
       measureCellHeight(doc, item.color_name, { width: colorTextW }),
       19
     );
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail);
-    const colorPriceText = `(+${formatCAD(item.color_price_per_lf_cents)})`;
     const colorPriceH = measureCellHeight(doc, colorPriceText, { width: colorTextW });
     const colorStackH = colorNameH + 3 + colorPriceH;
     const colorStartY = y + Math.max(3, (rowH - colorStackH) / 2);
@@ -425,22 +485,26 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineName).fillColor(documentColours.textDark);
     doc.text(item.color_name, colorTextX, colorStartY, {
       width: colorTextW,
+      align: 'center',
       height: colorNameH + 2,
       ellipsis: true,
     });
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail).fillColor(documentColours.textMuted);
-    doc.text(colorPriceText, colorTextX, colorStartY + colorNameH + 3, { width: colorTextW });
+    doc.text(colorPriceText, colorTextX, colorStartY + colorNameH + 3, {
+      width: colorTextW,
+      align: 'center',
+    });
 
     // Col 3: Linear Feet.
     doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textDark);
     drawCellText(doc, String(item.linear_feet), cols[3].x + documentInsets.cellDense, y, rowH, {
       width: cols[3].w - PAD_X,
-      align: 'right',
+      align: 'center',
       height: rowH - 6,
       ellipsis: true,
     });
 
-    // Col 4: Additional Costs — the description above the amount, both right-aligned.
+    // Col 4: Additional Costs — the description above the amount, both centred.
     const addCostsDesc = item.additional_costs_description?.trim();
     const addCostsW = cols[4].w - PAD_X;
     doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textDark);
@@ -455,30 +519,30 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       doc.font(documentFonts.body).fontSize(documentSizes.quoteLineCostNote).fillColor(documentColours.textMuted);
       doc.text(addCostsDesc, cols[4].x + documentInsets.cellDense, addStartY, {
         width: addCostsW,
-        align: 'right',
+        align: 'center',
         height: descH + 2,
         ellipsis: true,
       });
       doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textDark);
       doc.text(amtText, cols[4].x + documentInsets.cellDense, addStartY + descH + 3, {
         width: addCostsW,
-        align: 'right',
+        align: 'center',
       });
     } else {
       drawCellText(doc, formatCAD(item.additional_costs_cents ?? 0), cols[4].x + documentInsets.cellDense, y, rowH, {
         width: addCostsW,
-        align: 'right',
+        align: 'center',
       });
     }
 
-    // Col 5: Notes — the full note, hard-wrapped to the column's inner width and justified.
+    // Col 5: Notes — the full note, hard-wrapped to the column's inner width and centred.
     // The row height was already grown above to fit it, so no ellipsis is applied.
     if (noteText) {
       doc.font(documentFonts.body).fontSize(documentSizes.quoteLineNote).fillColor(documentColours.textMuted);
       drawCellText(doc, wrappedNote, cols[5].x + documentInsets.cellDense, y, rowH, {
         width: noteW,
         height: rowH - 8,
-        align: 'justify',
+        align: 'center',
         ellipsis: true,
       });
     }
@@ -487,7 +551,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.brandGreen);
     drawCellText(doc, formatCAD(item.line_total_cents), cols[6].x + documentInsets.cellDense, y, rowH, {
       width: cols[6].w - PAD_X,
-      align: 'right',
+      align: 'center',
       height: rowH - 6,
       ellipsis: true,
     });
@@ -498,39 +562,40 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
 
   // ------------------------------------------------------------------
   // The totals bar: the one component that draws it, with the Senior Discount's percentage
-  // and reduced amount beneath the Grand Total when one was agreed.
+  // and reduced amount beneath the Grand Total when one was agreed. It is the table's closing
+  // block — the room above was reserved with the last Line, so it is drawn here, whole.
   // ------------------------------------------------------------------
-  const seniorDiscountPct =
-    typeof quote.senior_discount_pct === 'number' ? quote.senior_discount_pct : null;
-  const grandTotalLines: GrandTotalLine[] = seniorDiscountLines(quote.total_cents, seniorDiscountPct);
   const bar: DocumentTotalsBar = {
     summary: `${quote.items.length} item(s)  ·  ${totalLinearFeet.toLocaleString('en-CA', {
       maximumFractionDigits: 2,
     })} lf total`,
     lines: grandTotalLines,
   };
-  // The bar and the signature block belong together: room for both is reserved first, so a
-  // bar that would land near the foot of a page starts the next one instead of leaving the
-  // signatures alone on a page of their own.
-  const barFitsWithSignature = rowFitsOnPage(
-    y,
-    totalsBarHeight(bar) + SIGNATURE_GAP + SIGNATURE_H
-  );
-  if (!barFitsWithSignature) {
-    doc.addPage();
-    y = documentPage.margin;
-  }
-  const totals = drawTotalsBar(doc, bar, y);
+  const totals = drawTotalsBar(doc, bar, y, contentBottom);
 
   // ------------------------------------------------------------------
-  // The signature block: directly below the bar, its two rules and its two columns exactly
-  // where they have always been; only its labels take the eyebrow treatment.
+  // The closing block, on the page the table ends on: the payment note the same gap under the
+  // bar as the footer note keeps above the rule, then the Signatures heading, the two rules
+  // where they have always been and their two labels beneath them. The block never holds the
+  // bar back: when the bar leaves no room beneath it, it takes the next page on its own.
   // ------------------------------------------------------------------
-  const sigY = totals.bottom + SIGNATURE_GAP;
+  let closingTop = totals.bottom + PAYMENT_NOTE_GAP;
+  let payment = noteLayout(doc, PAYMENT_NOTE, closingTop);
+  if (!rowFitsOnPage(closingTop, closingHeight(payment.height), contentBottom)) {
+    doc.addPage();
+    closingTop = documentPage.margin;
+    payment = noteLayout(doc, PAYMENT_NOTE, closingTop);
+  }
+  drawNote(doc, PAYMENT_NOTE, payment);
+
+  const headingY = payment.bottom + SIGNATURES_GAP;
+  drawEyebrow(doc, 'Signatures:', documentPage.margin, headingY);
+  const sigY = headingY + SIGNATURES_HEADING_H + SIGNATURE_RULE_GAP;
+
   const halfW = (contentWidth() / 2 - 16) / 2;
   const sigCols = [
-    { x: documentPage.margin, label: 'Customer Signature' },
-    { x: documentPage.margin + halfW + 32, label: 'Seller Signature' },
+    { x: documentPage.margin, label: 'Customer' },
+    { x: documentPage.margin + halfW + 32, label: 'Seller' },
   ];
   doc.save();
   doc.lineWidth(documentRules.signature).strokeColor(documentColours.signatureRule);
@@ -542,5 +607,5 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     drawEyebrow(doc, c.label, c.x, sigY + 5, { width: halfW });
   }
 
-  return finishDocument(doc);
+  return finishDocument(doc, FOOTER_NOTE);
 }

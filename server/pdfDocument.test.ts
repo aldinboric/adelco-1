@@ -4,6 +4,8 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  contentWidth,
+  documentColours,
   documentFontFaces,
   documentFonts,
   documentHeader,
@@ -25,10 +27,12 @@ import {
   drawTotalsBar,
   finishDocument,
   fitColumns,
+  footerNoteLayout,
   rowFitsOnPage,
   textForCoverage,
   textInk,
   type DocumentColumnSpec,
+  type DocumentNote,
   type DocumentTotalsBar,
 } from './pdfDocument.ts';
 import { strokePaths, textRuns } from './testPdfText.ts';
@@ -282,5 +286,86 @@ describe("the header's right block", () => {
       titleBand.bottom + documentHeader.identifierGap,
       2
     );
+  });
+});
+
+describe('the page footer', () => {
+  const note: DocumentNote = {
+    text: 'Find out more by visiting us at ',
+    link: { text: 'adelcohomeservices.ca', url: 'https://adelcohomeservices.ca' },
+  };
+
+  it('closes the document with the note on its last page, its address linked and green', async () => {
+    const doc = createDocument();
+    doc.addPage();
+    const pdf = await finishDocument(doc, note);
+
+    const pages = textRuns(pdf);
+    expect(pages).toHaveLength(2);
+
+    // The first page carries the footer and no note; the last one carries both.
+    expect(pages[0].some((run) => run.text === note.text)).toBe(false);
+    const page = pages[1];
+    const lead = page.find((run) => run.text === note.text);
+    const address = page.find((run) => run.text === note.link.text);
+    expect(lead, note.text).toBeDefined();
+    expect(address, note.link.text).toBeDefined();
+    // The sentence begins on the margin and the address follows it, in the brand green.
+    expect(lead!.x).toBeCloseTo(documentPage.margin, 2);
+    expect(address!.ink).toBe(documentColours.brandGreen.toUpperCase());
+    // Both sit above the rule. `run.y` is the baseline, measured from the page's bottom edge.
+    for (const run of [lead!, address!]) {
+      expect(run.size).toBe(documentSizes.footerNote);
+      expect(documentPage.height - run.y).toBeLessThan(documentPage.footer.ruleY);
+    }
+    // The page number is still the last word, below the rule.
+    expect(page.some((run) => /^Page \d+ of 2$/.test(run.text))).toBe(true);
+
+    // One link annotation, on the last page, over the address alone.
+    const uris = pdf
+      .toString('latin1')
+      .match(new RegExp(`/URI \\(${note.link.url}\\)`, 'g'));
+    expect(uris).toHaveLength(1);
+  });
+
+  it('leaves the footer bare on a document that carries no note', async () => {
+    const doc = createDocument();
+    const words = textRuns(await finishDocument(doc)).flat().map((run) => run.text);
+    expect(words).toEqual([pageFooterLabel(1, 1)]);
+    expect((await finishDocument(createDocument())).toString('latin1')).not.toContain('/URI');
+  });
+
+  it('wraps a sentence wider than the page and reserves the block it takes', async () => {
+    const long: DocumentNote = {
+      text: 'Did you know that Adelco Inc. offers a 25-year warranty on most of its installations and work? Find out more by visiting us at ',
+      link: note.link,
+    };
+    const doc = createDocument();
+    const layout = footerNoteLayout(doc, long);
+
+    // Two lines at least, none of them past the margin, the address closing the last one.
+    expect(layout.lines.length).toBeGreaterThan(1);
+    expect(layout.lines[layout.lines.length - 1].endsWith(long.link.text)).toBe(true);
+    doc.font(documentFonts.body).fontSize(documentSizes.footerNote);
+    for (const line of layout.lines) {
+      expect(doc.widthOfString(line)).toBeLessThanOrEqual(contentWidth());
+    }
+
+    // The block closes on the rule from below, and the content has to stop above it.
+    const bottom = layout.top + layout.lines.length * layout.lineStep;
+    expect(bottom).toBeCloseTo(documentPage.footer.ruleY - documentPage.footer.noteGap, 2);
+    expect(layout.contentBottom).toBeCloseTo(
+      layout.top - documentPage.footer.noteContentGap,
+      2
+    );
+    expect(layout.contentBottom).toBeLessThan(tableBreakGuardY);
+    // A row that ends on the reserved bottom still fits; one point lower does not.
+    expect(rowFitsOnPage(layout.contentBottom - 1, 1, layout.contentBottom)).toBe(true);
+    expect(rowFitsOnPage(layout.contentBottom, 1, layout.contentBottom)).toBe(false);
+
+    // Every line reaches the page — the address as the green tail it is drawn as.
+    const words = textRuns(await finishDocument(doc, long)).flat().map((run) => run.text);
+    for (const line of layout.lines.slice(0, -1)) expect(words).toContain(line);
+    expect(words).toContain(note.link.text);
   });
 });

@@ -583,7 +583,7 @@ export function CustomerQuoteView({
                         <th className="px-4 py-3 w-48 text-right">Additional Costs</th>
                       </>
                     )}
-                    <th className="px-4 py-3 w-48 text-left">Notes</th>
+                    <th className="px-4 py-3 w-48 text-right">Notes</th>
                     {anyRowHasColorSelected && (
                       <th className="px-4 py-3 w-36 text-right">Total Price</th>
                     )}
@@ -1046,7 +1046,7 @@ export function CustomerQuoteView({
                             }
                             placeholder="Note (optional)"
                             aria-label="Additional note"
-                            className="mx-auto block w-[90%] resize-y rounded-md border border-slate-300 bg-white px-2 py-1.5 text-left text-xs leading-snug text-slate-800 [text-align:justify] placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
+                            className="ml-auto block w-[90%] resize-y rounded-md border border-slate-300 bg-white px-2 py-1.5 text-right text-xs leading-snug text-slate-800 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
                           />
                         </td>
 

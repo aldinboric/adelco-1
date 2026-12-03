@@ -4,7 +4,7 @@
 // the quote carries (a Down Payment, a Senior Discount, a customer's name) reaches the page.
 
 import { describe, expect, it } from 'vitest';
-import { documentColours, documentPage } from '../shared/documentStyle.ts';
+import { documentColours, documentFonts, documentPage } from '../shared/documentStyle.ts';
 import { buildSingleQuotePdf, type ExportQuotePayload } from './pdfQuote.ts';
 import { pageCount, printedText, rectFills, runsBelow, textRuns } from './testPdfText.ts';
 
@@ -154,7 +154,7 @@ describe('the Customer Quote / Invoice', () => {
     expect(await barSizes({ senior_discount_pct: 20, down_payment_pct: 40 })).toEqual(plain);
   });
 
-  it('states the Grand Total in the brand green, in the medium cut, above its TOTAL column', async () => {
+  it('states the Grand Total in the brand green, its amount in its TOTAL column\'s cut', async () => {
     const pdf = await buildSingleQuotePdf(quote());
     const runs = textRuns(pdf).flat();
 
@@ -164,13 +164,17 @@ describe('the Customer Quote / Invoice', () => {
     const bar = runs.slice(label, label + 4).filter((run) => run.ink === documentColours.brandGreen);
     expect(cell).toBeDefined();
     expect(label).toBeGreaterThan(-1);
-    // The label, the colon, the symbol and the digits: one family, one ink, one size, half a
-    // point up.
+    // The label, the colon, the symbol and the digits: one ink, one size, half a point up.
     expect(bar.map((run) => run.text)).toEqual(['GRAND TOTAL', ':', '$', '75.00']);
     for (const run of bar) {
-      expect(run.family).toBe('Inter-Medium');
       expect(run.size).toBe(Number((cell!.size + 0.5).toFixed(2)));
     }
+
+    // The label reads a step above the table, the amount in the same family the TOTAL column
+    // prints: a reader's eye carries from the column's figure to the total it adds up to.
+    expect(bar.slice(0, 2).map((run) => run.family)).toEqual(['Inter-Medium', 'Inter-Medium']);
+    expect(bar.slice(2).map((run) => run.family)).toEqual([documentFonts.mono, documentFonts.mono]);
+    expect(cell!.family).toBe(documentFonts.mono);
 
     // The bar is a neutral field: nothing on the page is painted with the green the ink uses.
     expect(rectFills(pdf).flat()).not.toContain(documentColours.brandGreen);

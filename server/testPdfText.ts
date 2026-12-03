@@ -218,6 +218,50 @@ export function rectFills(pdf: Buffer): string[][] {
 }
 
 /**
+ * Every path a page stroked, as its points in order, in points from the page's top-left corner.
+ * A path with three or more points is one stroked outline — the corners where its segments meet
+ * are joined, so the sides and the rule that closes them meet in a right angle; a path of two
+ * points is a lone line, stroked butt-ended.
+ */
+export function strokePaths(pdf: Buffer): Array<Array<Array<[number, number]>>> {
+  const pages: Array<Array<Array<[number, number]>>> = [];
+
+  for (const { content } of pageContents(pdf)) {
+    const stroked: Array<Array<[number, number]>> = [];
+    let path: Array<[number, number]> = [];
+    // Text blocks carry coordinates of their own (`Tm`), and glyph arrays carry hex: neither is
+    // a path, so both are dropped before the operators are read.
+    for (const line of content.split('\n')) {
+      if (/TJ|Tf|Tm|BT|ET/.test(line)) continue;
+      const parts = line.trim().split(/\s+/);
+      const op = parts[parts.length - 1];
+      const nums = parts.slice(0, -1).map(Number);
+      if (op === 'm' && nums.length === 2) {
+        path = [[nums[0], nums[1]]];
+      } else if (op === 'l' && nums.length === 2) {
+        path.push([nums[0], nums[1]]);
+      } else if (op === 're' && nums.length === 4) {
+        const [x, y, w, h] = nums;
+        path = [
+          [x, y],
+          [x + w, y],
+          [x + w, y + h],
+          [x, y + h],
+          [x, y],
+        ];
+      } else if (op === 'S') {
+        if (path.length > 1) stroked.push(path);
+        path = [];
+      } else if (op === 'f' || op === 'n') {
+        path = [];
+      }
+    }
+    pages.push(stroked);
+  }
+  return pages;
+}
+
+/**
  * Every run of printed text whose glyphs reach below `y` points above the page's bottom edge
  * — the page footer aside, which is deliberately set inside the bottom margin. `run.y` is the
  * baseline, so the descent below it is allowed at a generous fifth of the size. A table that

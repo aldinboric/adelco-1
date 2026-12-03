@@ -9,6 +9,7 @@ import {
   documentHeader,
   documentInsets,
   documentPage,
+  documentRules,
   documentSizes,
   documentTotalsBar,
   documentTracking,
@@ -19,6 +20,7 @@ import {
   createDocument,
   documentText,
   drawDocumentHeader,
+  drawRowBand,
   drawTableHead,
   drawTotalsBar,
   finishDocument,
@@ -29,7 +31,7 @@ import {
   type DocumentColumnSpec,
   type DocumentTotalsBar,
 } from './pdfDocument.ts';
-import { textRuns } from './testPdfText.ts';
+import { strokePaths, textRuns } from './testPdfText.ts';
 
 /** The bar the quote and the register both close on, with the one line they both print. */
 const bar = (label: string): DocumentTotalsBar => ({
@@ -96,6 +98,62 @@ describe('the totals bar', () => {
     const placed = drawTotalsBar(doc, twoLines, 300);
     expect(placed.top).toBe(300);
     expect(placed.bottom - placed.top).toBe(documentTotalsBar.seniorHeight);
+  });
+
+  it('closes its bottom corners in a right angle, its top rule spanning the frame', async () => {
+    const doc = createDocument();
+    drawTotalsBar(doc, bar('Grand Total'), 300);
+    const stroked = strokePaths(await finishDocument(doc)).flat();
+
+    const left = documentPage.margin;
+    const right = documentPage.width - documentPage.margin;
+    const bottom = 300 + documentTotalsBar.height;
+    // The two side edges and the rule below them are one stroke, so the corners are mitred
+    // rather than the rule's own half-width hanging below the end of each edge.
+    expect(stroked).toContainEqual([
+      [left, 300],
+      [left, bottom],
+      [right, bottom],
+      [right, 300],
+    ]);
+    // The brand rule reaches the frame's outer extent, half a hairline past each side edge.
+    const edge = documentRules.hairline / 2;
+    expect(stroked).toContainEqual([
+      [left - edge, 300],
+      [right + edge, 300],
+    ]);
+  });
+});
+
+describe('the row band', () => {
+  /** One column filling the table's width: the frame's own two edges are all it has. */
+  const column: DocumentColumnSpec = {
+    label: 'Customer',
+    align: 'left',
+    minW: 90,
+    padX: documentInsets.cell * 2,
+    headerFont: documentFonts.bodySemibold,
+    headerSize: documentSizes.tableHeadLabel,
+    cells: [{ text: 'Albina Borić', font: documentFonts.body, size: documentSizes.tableBody }],
+  };
+
+  it('closes its bottom corners in a right angle', async () => {
+    const doc = createDocument();
+    const columns = fitColumns(doc, 1, [column]);
+    // A band at the table's bottom: its rule below and its two side edges are one stroke.
+    drawRowBand(doc, 300, 28, columns);
+    const stroked = strokePaths(await finishDocument(doc)).flat();
+
+    const left = documentPage.margin;
+    const right = documentPage.width - documentPage.margin;
+    expect(stroked).toContainEqual([
+      [left, 300],
+      [left, 328],
+      [right, 328],
+      [right, 300],
+    ]);
+    // Nothing else draws the rule: a lone horizontal stroke would leave the corner stepped.
+    expect(stroked.filter((path) => path.length === 2 && path[0][1] === 328)).toEqual([]);
   });
 });
 

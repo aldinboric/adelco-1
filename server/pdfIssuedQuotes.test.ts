@@ -120,7 +120,7 @@ describe('the Issued Quotes register', () => {
     expect(printedText(pdf).join('\n')).toContain('Albina Borić-Đakić, Šibenik');
   });
 
-  it('states the total in the brand green, above the money in the TOTAL column', async () => {
+  it('states the total in the brand green, its amount in the TOTAL column\'s cut', async () => {
     const pdf = await buildIssuedQuotesPdf([row(0), row(1)]);
     const runs = textRuns(pdf).flat();
 
@@ -130,14 +130,19 @@ describe('the Issued Quotes register', () => {
     expect(cell).toBeDefined();
     expect(label).toBeGreaterThan(-1);
 
-    // The label, the colon and the amount: one family, one ink, one size, half a point up.
+    // The label, the colon and the amount: one ink, one size, half a point up.
     const bar = runs.slice(label, label + 3);
     expect(bar.map((run) => run.text)).toEqual(['REGISTER TOTAL (CAD)', ':', '$']);
     for (const run of bar) {
-      expect(run.family).toBe('Inter-Medium');
       expect(run.ink).toBe(documentColours.brandGreen);
       expect(run.size).toBe(Number((cell!.size + 0.5).toFixed(2)));
     }
+
+    // The label reads a step above the table; the amount, like the figures in the TOTAL column
+    // it sums, is monospaced.
+    expect(bar.slice(0, 2).map((run) => run.family)).toEqual(['Inter-Medium', 'Inter-Medium']);
+    expect(bar[2].family).toBe(documentFonts.mono);
+    expect(cell!.family).toBe(documentFonts.mono);
 
     // The bar is a neutral field: nothing on the page is painted with the green the ink uses.
     expect(rectFills(pdf).flat()).not.toContain(documentColours.brandGreen);

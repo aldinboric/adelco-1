@@ -715,15 +715,25 @@ export async function drawDocumentHeader(
   return ruleY + lockup.gapAfterRule;
 }
 
+/**
+ * A band's vertical rules at the columns' boundaries. `edges` draws the frame's two outer
+ * edges with them; a band that closes the table on its own bottom rule passes `false`, so the
+ * rule and the two edges can be stroked as one joined path and meet in a right angle.
+ */
 function drawColumnDividers(
   doc: PDFKit.PDFDocument,
   topY: number,
   height: number,
   columns: ReadonlyArray<DocumentColumn>,
-  strokeHex: string
+  strokeHex: string,
+  edges = true
 ): void {
   const right = documentPage.width - documentPage.margin;
-  const xs = [documentPage.margin, ...columns.slice(1).map((c) => c.x), right];
+  const xs = [
+    ...(edges ? [documentPage.margin] : []),
+    ...columns.slice(1).map((c) => c.x),
+    ...(edges ? [right] : []),
+  ];
   doc.save();
   doc.lineWidth(documentRules.hairline).strokeColor(strokeHex);
   for (const x of xs) {
@@ -784,18 +794,31 @@ export function drawTableHead(
   return topY + documentTable.headHeight;
 }
 
-/** White row band held by a hairline underneath and dividers between the columns. */
+/**
+ * White row band held by a hairline underneath and dividers between the columns.
+ *
+ * The rule underneath is stroked as one path with the frame's two outer edges, so the two
+ * bottom corners are drawn with a mitre and read as right angles. Stroked separately, the rule
+ * would stop at the edges' centre lines while its own stroke reached half a hairline below
+ * them: the corner would show a step, the bottom edge hanging past the end of each side.
+ */
 export function drawRowBand(
   doc: PDFKit.PDFDocument,
   topY: number,
   rowHeight: number,
   columns: ReadonlyArray<DocumentColumn>
 ): void {
-  drawColumnDividers(doc, topY, rowHeight, columns, documentColours.hairline);
+  drawColumnDividers(doc, topY, rowHeight, columns, documentColours.hairline, false);
+
+  const left = documentPage.margin;
+  const right = documentPage.width - documentPage.margin;
+  const bottom = topY + rowHeight;
   doc.save();
   doc
-    .moveTo(documentPage.margin, topY + rowHeight)
-    .lineTo(documentPage.width - documentPage.margin, topY + rowHeight)
+    .moveTo(left, topY)
+    .lineTo(left, bottom)
+    .lineTo(right, bottom)
+    .lineTo(right, topY)
     .lineWidth(documentRules.hairline)
     .strokeColor(documentColours.hairline)
     .stroke();
@@ -844,10 +867,11 @@ interface TotalsBlock {
 }
 
 /**
- * How wide the block's widest line is, at the tokens' size or at a fraction of it. The block is
- * set in one cut — the medium one, half a point up — so a total reads a step above the figures
- * above it without shouting; the table's money columns keep the monospaced cut, where digits are
- * compared column by column. The bar
+ * How wide the block's widest line is, at the tokens' size or at a fraction of it. The label and
+ * its colon are set in the medium cut, half a point up, so a total reads a step above the figures
+ * above it without shouting; the amount is set in the monospaced cut the table's TOTAL column
+ * prints, so a reader's eye carries from the column's figure to the total it adds up to. Each
+ * part is measured in the face that draws it. The bar
  * asks before it lays itself out, so the totals keep their size and the summary yields the
  * space instead of the totals shrinking under it.
  */
@@ -861,14 +885,18 @@ function measureTotalsBlock(
   const symbols = lines.map((line) => splitCAD(formatCAD(line.amountCents)));
 
   let labelW = 0;
-  let digitsW = 0;
   doc.font(documentFonts.bodyMedium).fontSize(size);
-  lines.forEach((line, i) => {
+  lines.forEach((line) => {
     labelW = Math.max(labelW, doc.widthOfString(line.label.toUpperCase()));
+  });
+  const colonW = doc.widthOfString(':');
+
+  let digitsW = 0;
+  doc.font(documentFonts.mono).fontSize(size);
+  lines.forEach((line, i) => {
     digitsW = Math.max(digitsW, doc.widthOfString(symbols[i].digits));
   });
   const symbolW = doc.widthOfString(symbols[0].symbol);
-  const colonW = doc.widthOfString(':');
 
   return {
     labelW,
@@ -882,12 +910,14 @@ function measureTotalsBlock(
 /**
  * The bar's totals: the label right-aligned, a colon, then the currency symbol and the digits
  * flush with the bar's right edge — `GRAND TOTAL : $600.00`, with the Senior Discount's
- * two-line pair beneath it when one was agreed. Every line is set in the medium cut in the
- * brand green. Every line's colon, symbol and leading digit share their x positions, so the block
- * reads as one table whether it carries one line or two. When the bar leaves the block too
- * little room, every line shrinks together rather than colliding; both amounts print at the
- * size the tokens give them otherwise. Because the layout is measured on that one shape, a
- * total prints at the same size with the discount line as without it.
+ * two-line pair beneath it when one was agreed. The label and its colon are set in the medium
+ * cut, the currency symbol and the digits in the monospaced cut the table's TOTAL column prints;
+ * everything on the line is inked in the brand green. Every line's colon, symbol and leading
+ * digit share their x positions, so the block reads as one table whether it carries one line or
+ * two. When the bar leaves the block too little room, every line shrinks together rather than
+ * colliding; both amounts print at the size the tokens give them otherwise. Because the layout
+ * is measured on that one shape, a total prints at the same size with the discount line as
+ * without it.
  */
 function drawTotalsLines(
   doc: PDFKit.PDFDocument,
@@ -895,8 +925,10 @@ function drawTotalsLines(
   box: { x: number; right: number; top: number; height: number }
 ): void {
   const { pad, gap, lineStep } = documentTotalsBar;
-  // One cut and one size for the whole block: medium, half a point above a TOTAL column's money.
-  const font = documentFonts.bodyMedium;
+  // One size for the whole block, half a point above a TOTAL column's money: its label and colon
+  // in the medium cut, its amount in the monospaced cut that column's figures are set in.
+  const labelFont = documentFonts.bodyMedium;
+  const amountFont = documentFonts.mono;
   const size = documentSizes.total;
   const ink = documentColours.brandGreen;
 
@@ -926,7 +958,7 @@ function drawTotalsLines(
     const rowTop = groupTop + rowH * i;
     const rowText = { height: rowH - 2, lineBreak: false } as const;
 
-    doc.font(font).fontSize(size * scale).fillColor(ink);
+    doc.font(labelFont).fontSize(size * scale).fillColor(ink);
     drawCellText(doc, line.label.toUpperCase(), labelRight - labelW, rowTop, rowH, {
       ...rowText,
       width: labelW + 2,
@@ -934,6 +966,10 @@ function drawTotalsLines(
     });
 
     drawCellText(doc, ':', colonX, rowTop, rowH, { ...rowText, width: colonW + 2 });
+
+    // The amount — the currency symbol and the digits — in the family the table's TOTAL column
+    // prints, so the column's figure and the total it adds up to are set alike.
+    doc.font(amountFont);
     drawCellText(doc, symbol, symbolX, rowTop, rowH, { ...rowText, width: symbolW + 2 });
     drawCellText(doc, digits[i], digitsX, rowTop, rowH, { ...rowText, width: digitsW + 2 });
   });
@@ -966,23 +1002,26 @@ export function drawTotalsBar(
 
   doc.rect(left, top, right - left, height).fill(documentColours.neutralFill);
 
-  // The heavier brand rule along the top, hairlines closing the other three edges.
+  // The heavier brand rule along the top, hairlines closing the other three edges. The
+  // hairlines are one joined path, so the two bottom corners are mitred and the bottom edge
+  // meets each side edge at a right angle instead of hanging half a hairline below its end.
   doc.save();
-  doc
-    .moveTo(left, top)
-    .lineTo(right, top)
-    .lineWidth(documentTotalsBar.topRule)
-    .strokeColor(documentColours.brandBlue)
-    .stroke();
   doc
     .lineWidth(documentRules.hairline)
     .strokeColor(documentColours.hairline)
     .moveTo(left, top)
     .lineTo(left, top + height)
-    .moveTo(right, top)
     .lineTo(right, top + height)
-    .moveTo(left, top + height)
-    .lineTo(right, top + height)
+    .lineTo(right, top)
+    .stroke();
+  // The brand rule runs the frame's outer extent — half a hairline past each side edge — so it
+  // closes the two top corners instead of stopping at the side edges' centre lines.
+  const edge = documentRules.hairline / 2;
+  doc
+    .moveTo(left - edge, top)
+    .lineTo(right + edge, top)
+    .lineWidth(documentTotalsBar.topRule)
+    .strokeColor(documentColours.brandBlue)
     .stroke();
   doc.restore();
 

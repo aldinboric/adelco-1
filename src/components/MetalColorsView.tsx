@@ -305,7 +305,7 @@ export function MetalColorsView({
                       <td className="px-4 py-3 text-left font-mono text-xs tabular-nums text-slate-500">
                         {color.hex_code}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums text-slate-900">
+                      <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-900">
                         {formatCAD(color.price_per_lf_cents)}
                       </td>
                       <td className="px-4 py-3 text-left">
@@ -442,7 +442,7 @@ export function MetalColorsView({
                   </div>
 
                   <div>
-                    <label className="ui-label">Price per linear ft (CAD)</label>
+                    <label className="ui-label">Price per linear ft</label>
                     <div className="relative">
                       <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-sm text-slate-400">
                         $

@@ -549,7 +549,7 @@ export function CustomerQuoteView({
           <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
             <h3 className="text-xl font-semibold text-slate-900">Start a Customer Quote</h3>
             <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500">
-              Add one or more products from your catalog. For each item, choose the product, then its material type, size, and color, and finally enter the linear feet to calculate the total price in CAD
+              Add one or more products from your catalog. For each item, choose the product, then its material type, size, and color, and finally enter the linear feet to calculate the total price
             </p>
             <button
               type="button"
@@ -853,7 +853,7 @@ export function CustomerQuoteView({
                                               setAddSizeFields((f) => ({ ...f, price: e.target.value }))
                                             }
                                             placeholder="0.00"
-                                            title="Price per linear ft for this size (CAD)"
+                                            title="Price per linear ft for this size"
                                             aria-label={`Price per linear ft for new size of ${row.selectedMaterial.name}`}
                                             className="w-full rounded-md border border-slate-300 bg-white py-1 pl-5 pr-2 text-right font-mono text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
                                           />

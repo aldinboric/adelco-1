@@ -36,24 +36,25 @@ export function QuoteViewModal({
   }));
 
   // Seller and Down Payment join the metadata row only when the Issued Quote carries
-  // them, so a quote without either keeps today's three cells.
+  // them, so a quote without either keeps today's two cells.
   const sellerName = quote.seller_name?.trim() ?? '';
   const downPaymentPct = quote.down_payment_pct ?? null;
   const metaCells: Array<{ label: string; value: string; mono?: boolean; strong?: boolean }> = [
     { label: 'Customer', value: quote.customer_name || 'Walk-in / General Quote', strong: true },
     { label: 'Quote Date', value: quote.quote_date, mono: true },
-    { label: 'Currency', value: 'CAD', mono: true, strong: true },
     ...(sellerName ? [{ label: 'Seller', value: sellerName, strong: true }] : []),
     ...(downPaymentPct !== null
       ? [{ label: 'Down Payment', value: formatDownPaymentPct(downPaymentPct), mono: true, strong: true }]
       : []),
   ];
   const metaGridClass =
-    metaCells.length <= 3
-      ? 'grid-cols-3'
-      : metaCells.length === 4
-        ? 'grid-cols-2 sm:grid-cols-4'
-        : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5';
+    metaCells.length <= 2
+      ? 'grid-cols-2'
+      : metaCells.length === 3
+        ? 'grid-cols-3'
+        : metaCells.length === 4
+          ? 'grid-cols-2 sm:grid-cols-4'
+          : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5';
 
   // The green block prints the same lines as the PDF, from the same shared module: the
   // Grand Total alone, or with the discount percentage and the reduced amount beneath it.
@@ -219,7 +220,7 @@ export function QuoteViewModal({
           {/* Grand Total Footer */}
           <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
             <p className="text-[11px] text-slate-500">
-              Immutable snapshot issued on {quote.created_at.slice(0, 10)}. Prices quoted in Canadian Dollars (CAD).
+              Immutable snapshot issued on {quote.created_at.slice(0, 10)}.
             </p>
             {hasSeniorDiscount ? (
               // One row per printed line, four columns shared by both rows: the labels

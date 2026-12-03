@@ -196,9 +196,9 @@ export function IssuedQuotesView({
           <span className="text-slate-300" aria-hidden="true">·</span>
           <span>
             Register Total:{' '}
-            <strong className="font-mono tabular-nums text-[#2a6f3b]">
-              {formatCAD(registerTotalCents)} CAD
-            </strong>
+            <span className="font-mono tabular-nums text-[#2a6f3b]">
+              {formatCAD(registerTotalCents)}
+            </span>
           </span>
           <span className="text-slate-300" aria-hidden="true">·</span>
           <span>Issued quotes are read-only snapshots</span>
@@ -267,7 +267,7 @@ export function IssuedQuotesView({
                       onClick={() => toggleSort('total_cents')}
                       className="inline-flex cursor-pointer items-center justify-end gap-1 hover:text-slate-800"
                     >
-                      Total (CAD)
+                      Total
                       <ArrowUpDown className="h-3 w-3 opacity-70" />
                     </button>
                   </th>
@@ -277,7 +277,7 @@ export function IssuedQuotesView({
               <tbody className="divide-y divide-slate-100">
                 {quotes.map((q) => (
                   <tr key={q.id} className="bg-white transition-colors hover:bg-slate-50/70">
-                    <td className="px-4 py-3 text-left font-mono text-xs font-semibold text-[#084091]">
+                    <td className="px-4 py-3 text-left font-mono text-xs text-[#084091]">
                       {q.quote_number}
                     </td>
                     <td className="px-4 py-3 text-left font-mono text-xs tabular-nums text-slate-500">
@@ -286,7 +286,7 @@ export function IssuedQuotesView({
                     <td className="px-4 py-3 text-left text-sm font-medium text-slate-900">
                       {q.customer_name || <span className="text-slate-400">Walk-in / General</span>}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums text-[#2a6f3b]">
+                    <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-[#2a6f3b]">
                       {formatCAD(q.total_cents)}
                     </td>
                     <td className="px-4 py-3 text-right">

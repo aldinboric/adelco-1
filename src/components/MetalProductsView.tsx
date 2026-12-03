@@ -788,7 +788,7 @@ export function MetalProductsView({
                                     value={row.price}
                                     onChange={(e) => updateMaterialRow(row.key, { price: e.target.value })}
                                     placeholder="0.00"
-                                    title="Price per linear ft for this material (CAD)"
+                                    title="Price per linear ft for this material"
                                     aria-label={`Price per linear ft for material #${idx + 1}`}
                                     className="w-full rounded-lg border border-slate-300/90 bg-white py-1.5 pl-5 pr-2 text-right font-mono text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
                                   />
@@ -876,7 +876,7 @@ export function MetalProductsView({
                                           updateSizeRow(row.key, size.key, { price: e.target.value })
                                         }
                                         placeholder="0.00"
-                                        title="Price per linear ft for this size (CAD)"
+                                        title="Price per linear ft for this size"
                                         aria-label={`Price per linear ft for size #${sizeIdx + 1} of material #${idx + 1}`}
                                         className="w-full rounded-lg border border-slate-300/90 bg-white py-1 pl-5 pr-2 text-right font-mono text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
                                       />

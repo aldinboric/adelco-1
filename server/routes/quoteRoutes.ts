@@ -14,11 +14,7 @@ import {
   type MetalProductRow,
   removeImageFileIfUnused,
 } from '../db.ts';
-import {
-  buildIssuedQuotesPdf,
-  buildSingleQuotePdf,
-  type ExportQuotePayload,
-} from '../exports.ts';
+import { buildSingleQuotePdf, type ExportQuotePayload } from '../exports.ts';
 import {
   parseIsoDate,
   parseOptionalCustomerName,
@@ -152,17 +148,7 @@ export function createQuoteRouter(): Router {
     }
   );
 
-  // Issued Quotes Register Exports & Listing
-  router.get(
-    '/quotes/export/pdf',
-    requireAuth,
-    requirePermission('issued_quotes_view', 'exports'),
-    (req: Request, res: Response) => {
-      const quotes = queryIssuedQuotes(req.query);
-      void sendExport(res, 'application/pdf', 'AdelCo-Issued-Quotes.pdf', () => buildIssuedQuotesPdf(quotes));
-    }
-  );
-
+  // Issued Quotes Listing
   router.get('/quotes', requireAuth, requirePermission('issued_quotes_view'), (req: Request, res: Response) => {
     res.json(queryIssuedQuotes(req.query));
   });

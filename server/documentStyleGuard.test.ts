@@ -4,7 +4,7 @@
 // quietly invent a fifth style.
 //
 // The scope is every document-layer module (`server/pdf*.ts`) and every server or shared
-// module that imports the token module — all four builders now, so nothing that draws a
+// module that imports the token module — all three builders now, so nothing that draws a
 // document sits outside it. The last check keeps them on the shared chrome: a builder that
 // hand-rolls a table head, a row rule or a footer would stop importing the primitive that
 // draws it.
@@ -51,7 +51,7 @@ const documents = all.filter(
   (source) =>
     /(^|\/)pdf[^/]*\.ts$/.test(source.path) || source.text.includes('documentStyle.ts')
 );
-/** The four document builders, as opposed to the drawing layer they share. */
+/** The three document builders, as opposed to the drawing layer they share. */
 const builders = all.filter(
   (source) => /^server\/pdf(?!Document)[^/]*\.ts$/.test(source.path)
 );
@@ -92,11 +92,10 @@ describe('the document layer', () => {
 
   it('draws every table, row rule and footer with the shared primitives', () => {
     // Every document is drawn from `pdfDocument.ts`: the head, the row rule and the footer
-    // are primitives, not something a builder assembles. A fifth builder lands in this list
+    // are primitives, not something a builder assembles. A fourth builder lands in this list
     // by itself and has to call them too.
     expect(builders.map((file) => file.path).sort()).toEqual([
       'server/pdfColorsCatalog.ts',
-      'server/pdfIssuedQuotes.ts',
       'server/pdfProductsCatalog.ts',
       'server/pdfQuote.ts',
     ]);
@@ -109,11 +108,10 @@ describe('the document layer', () => {
     }
   });
 
-  it('closes each document that has a total on the one bar', () => {
-    for (const path of ['server/pdfQuote.ts', 'server/pdfIssuedQuotes.ts']) {
-      const source = all.find((file) => file.path === path);
-      expect(source, path).toBeDefined();
-      expect(source!.text, `${path} should call drawTotalsBar`).toMatch(/\bdrawTotalsBar\(/);
-    }
+  it('closes the quote on the one bar', () => {
+    // The quote is the only document left that carries a total.
+    const source = all.find((file) => file.path === 'server/pdfQuote.ts');
+    expect(source, 'server/pdfQuote.ts').toBeDefined();
+    expect(source!.text, 'server/pdfQuote.ts should call drawTotalsBar').toMatch(/\bdrawTotalsBar\(/);
   });
 });

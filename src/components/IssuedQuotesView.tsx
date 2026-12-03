@@ -13,7 +13,6 @@ import type { IssuedQuote, IssuedQuoteDetail } from '../types';
 import { apiFetch, downloadProtectedFile } from '../utils/api';
 import { formatCAD } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
-import { ExportPdfButton } from './ExportPdfButton';
 import { TableSkeleton } from './TableSkeleton';
 
 interface IssuedQuotesViewProps {
@@ -126,12 +125,11 @@ export function IssuedQuotesView({
   };
 
   const hasFilters = Boolean(search.trim() || dateFrom || dateTo);
-  const qs = buildQueryString();
   const registerTotalCents = quotes.reduce((acc, q) => acc + q.total_cents, 0);
 
   return (
     <div className="space-y-4">
-      {/* Search, Filter & Export Toolbar */}
+      {/* Search & Filter Toolbar */}
       <div className="ui-card p-4">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex flex-wrap items-end gap-3 flex-1 min-w-[280px]">
@@ -191,17 +189,6 @@ export function IssuedQuotesView({
               </button>
             )}
           </div>
-
-          {canExport && (
-            <div className="flex flex-wrap items-center gap-2.5">
-              <ExportPdfButton
-                baseUrl="/api/quotes/export"
-                query={`?${qs}`}
-                fallbackBaseName="adelco-issued-quotes"
-                onError={(msg) => onNotify('error', msg)}
-              />
-            </div>
-          )}
         </div>
 
         <div className="mt-3.5 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3 text-xs text-slate-500">

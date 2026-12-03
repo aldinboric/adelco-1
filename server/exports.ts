@@ -25,10 +25,3 @@ export { buildProductsPdf } from './pdfProductsCatalog.ts';
 // ----------------------------------------------------------------------------
 
 export { buildSingleQuotePdf, type ExportQuotePayload } from './pdfQuote.ts';
-
-// ----------------------------------------------------------------------------
-// 4. ISSUED QUOTES REGISTER — drawn by pdfIssuedQuotes.ts on the shared document
-//    style, closing on the same totals bar the quote closes on.
-// ----------------------------------------------------------------------------
-
-export { buildIssuedQuotesPdf } from './pdfIssuedQuotes.ts';

@@ -12,8 +12,8 @@ interface ExportPdfButtonProps {
 }
 
 /**
- * PDF export button — shared by the Colors, Products and Issued Quotes views
- * (identical markup in all three).
+ * PDF export button — shared by the Colors and Products views (identical markup in
+ * both).
  */
 export function ExportPdfButton({ baseUrl, query = '', fallbackBaseName, onError }: ExportPdfButtonProps) {
   return (

@@ -120,6 +120,18 @@ export interface TextRun {
    * edge: text is drawn through a flip matrix, so a larger value is nearer the top.
    */
   y: number;
+  /** The fill the run was inked in, as `#RRGGBB`. */
+  ink: string;
+}
+
+/** A colour operator's operands: `r g b rg`, or an `scn` in the device colour space. */
+function hexInk(operands: string): string {
+  const channel = (value: string) =>
+    Math.round(Number(value) * 255)
+      .toString(16)
+      .padStart(2, '0');
+  const [red, green, blue] = operands.trim().split(/\s+/);
+  return `#${channel(red)}${channel(green)}${channel(blue)}`.toUpperCase();
 }
 
 /** Every run of text the document drew, page by page, read back through its own CMaps. */
@@ -139,24 +151,35 @@ export function textRuns(pdf: Buffer): TextRun[][] {
     let size = 0;
     let x = 0;
     let y = 0;
+    // A stream sets its fill before each block it draws, so a block's ink is the fill in force
+    // when its `BT` opens.
+    let fill = '';
+    let ink = '';
     for (const op of content.matchAll(
-      /1 0 0 1 ([\d.-]+) ([\d.-]+) Tm|\/(F\d+) ([\d.]+) Tf|\[([\s\S]*?)\]\s*TJ/g
+      /(?<fill>[\d.]+ [\d.]+ [\d.]+ (?:rg|scn))|(?<tm>1 0 0 1 [\d.-]+ [\d.-]+ Tm)|\/(?<font>F\d+) (?<size>[\d.]+) Tf|\[(?<glyphs>[\s\S]*?)\]\s*TJ|(?<bt>\bBT\b)/g
     )) {
-      if (op[1] !== undefined) {
-        x = Number(op[1]);
-        y = Number(op[2]);
-      } else if (op[3] !== undefined) {
-        font = fonts.get(op[3]);
-        size = Number(op[4]);
-      } else if (op[5] !== undefined && font) {
+      const groups = op.groups ?? {};
+      if (groups.fill !== undefined) {
+        fill = hexInk(groups.fill);
+      } else if (groups.bt !== undefined) {
+        ink = fill;
+      } else if (groups.tm !== undefined) {
+        // `1 0 0 1 x y Tm`: the flip matrix, so the operands hold the run's x and y.
+        const operands = groups.tm.split(' ');
+        x = Number(operands[4]);
+        y = Number(operands[5]);
+      } else if (groups.font !== undefined) {
+        font = fonts.get(groups.font);
+        size = Number(groups.size);
+      } else if (groups.glyphs !== undefined && font) {
         let text = '';
-        for (const hex of op[5].matchAll(/<([0-9a-fA-F\s]+)>/g)) {
+        for (const hex of groups.glyphs.matchAll(/<([0-9a-fA-F\s]+)>/g)) {
           const ids = hex[1].replace(/\s/g, '');
           for (let i = 0; i + 4 <= ids.length; i += 4) {
             text += font.glyphs.get(parseInt(ids.slice(i, i + 4), 16)) ?? '';
           }
         }
-        if (text) runs.push({ text, family: font.family, size, x, y });
+        if (text) runs.push({ text, family: font.family, size, x, y, ink });
       }
     }
     pages.push(runs);
@@ -167,6 +190,31 @@ export function textRuns(pdf: Buffer): TextRun[][] {
 /** Every word the document drew, page by page, in the order it was drawn. */
 export function printedText(pdf: Buffer): string[] {
   return textRuns(pdf).map((runs) => runs.map((run) => run.text).join(''));
+}
+
+/**
+ * The colour of every filled rectangle a page drew, in the order it drew them, as `#RRGGBB` —
+ * the fields under the text, read from the bytes rather than from how they were drawn.
+ */
+export function rectFills(pdf: Buffer): string[][] {
+  const pages: string[][] = [];
+
+  for (const { content } of pageContents(pdf)) {
+    const fills: string[] = [];
+    let fill = '';
+    for (const op of content.matchAll(
+      /(?<fill>[\d.]+ [\d.]+ [\d.]+ (?:rg|scn))|(?<rect>[\d.-]+ [\d.-]+ [\d.-]+ [\d.-]+ re)|(?<paint>\bf\b)/g
+    )) {
+      const groups = op.groups ?? {};
+      if (groups.fill !== undefined) {
+        fill = hexInk(groups.fill);
+      } else if (groups.paint !== undefined && fill) {
+        fills.push(fill);
+      }
+    }
+    pages.push(fills);
+  }
+  return pages;
 }
 
 /**

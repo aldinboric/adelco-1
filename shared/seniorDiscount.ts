@@ -1,12 +1,12 @@
 // The Senior Discount is one of two fixed percentages off the Grand Total, or unset — never 0.
-// One owner of the offered values, the arithmetic and the lines the green grand-total block
-// prints, shared by the quote form's select, the server's validation, the PDF builder and the
+// One owner of the offered values, the arithmetic and the lines the totals block prints,
+// shared by the quote form's select, the server's validation, the PDF builder and the
 // on-screen print sheet — so the documents cannot disagree about what the customer pays.
 
 /** The Senior Discount percentages a Customer Quote may carry. */
 export const SENIOR_DISCOUNT_PCTS = [10, 20] as const;
 
-/** One line of the green grand-total block: a label and the amount printed beside it. */
+/** One line of a document's totals block: a label and the amount printed beside it. */
 export interface GrandTotalLine {
   label: string;
   amountCents: number;

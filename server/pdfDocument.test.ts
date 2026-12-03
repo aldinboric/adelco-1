@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   documentFontFaces,
   documentFonts,
+  documentHeader,
   documentInsets,
   documentPage,
   documentSizes,
@@ -17,12 +18,14 @@ import {
 import {
   createDocument,
   documentText,
+  drawDocumentHeader,
   drawTableHead,
   drawTotalsBar,
   finishDocument,
   fitColumns,
   rowFitsOnPage,
   textForCoverage,
+  textInk,
   type DocumentColumnSpec,
   type DocumentTotalsBar,
 } from './pdfDocument.ts';
@@ -76,12 +79,7 @@ describe('the totals bar', () => {
   it('starts a new page rather than being split when it does not fit', () => {
     const doc = createDocument();
     // A bar that would cross the bottom margin: it moves to the top of a new page, whole.
-    const moved = drawTotalsBar(
-      doc,
-      bar('Grand Total'),
-      tableBreakGuardY - documentTotalsBar.height + 1,
-      documentPage.margin + 200
-    );
+    const moved = drawTotalsBar(doc, bar('Grand Total'), tableBreakGuardY - documentTotalsBar.height + 1);
     expect(moved.top).toBe(documentPage.margin);
     expect(moved.bottom - moved.top).toBe(documentTotalsBar.height);
   });
@@ -95,7 +93,7 @@ describe('the totals bar', () => {
         { label: '(-20%)', amountCents: 480_00 },
       ],
     };
-    const placed = drawTotalsBar(doc, twoLines, 300, documentPage.margin + 200);
+    const placed = drawTotalsBar(doc, twoLines, 300);
     expect(placed.top).toBe(300);
     expect(placed.bottom - placed.top).toBe(documentTotalsBar.seniorHeight);
   });
@@ -133,5 +131,98 @@ describe('the table head', () => {
       .map((run) => run.text);
     expect(words).toEqual(expect.arrayContaining(['ADDITIONAL', 'COSTS']));
     expect(words).not.toContain('ADDITION');
+  });
+});
+
+describe('the company lockup', () => {
+  /** The four parts as they print, each in the cut and size that sets it. */
+  const parts = [
+    { printed: 'AdelCo Inc.', font: documentFonts.displayBold, size: documentSizes.companyName },
+    {
+      printed: 'WorkSafeBC: 201 255 418',
+      font: documentFonts.bodySemibold,
+      size: documentSizes.eyebrow,
+    },
+    { printed: 'Office: (604) 676 2155', font: documentFonts.body, size: documentSizes.contact },
+    { printed: 'WhatsApp: (604) 369 9634', font: documentFonts.body, size: documentSizes.contact },
+  ];
+
+  it('stands as tall as the mark beside it, with one space between its four parts', async () => {
+    const doc = createDocument();
+    await drawDocumentHeader(doc, { title: 'Colors Catalog', identifier: 'Generated: 2026-01-01' });
+    const runs = textRuns(await finishDocument(doc))[0].filter((run) =>
+      parts.some((part) => part.printed === run.text)
+    );
+    expect(runs.map((run) => run.text)).toEqual(parts.map((part) => part.printed));
+
+    // Each run's baseline, and the ink the cut puts above and below it, give the band the
+    // part actually covers — what the eye sees, not the line box PDFKit would report.
+    const bands = runs.map((run, i) => {
+      const ink = textInk(parts[i].font, run.text, parts[i].size);
+      const top = documentPage.height - run.y - ink.above;
+      return { top, bottom: top + ink.above + ink.below };
+    });
+
+    const blockTop = documentHeader.top + documentHeader.logoOffset;
+    expect(bands[0].top).toBeCloseTo(blockTop, 2);
+    expect(bands[bands.length - 1].bottom).toBeCloseTo(blockTop + documentHeader.logoHeight, 2);
+
+    const gaps = bands.slice(1).map((band, i) => band.top - bands[i].bottom);
+    expect(gaps).toHaveLength(3);
+    for (const gap of gaps) expect(gap).toBeCloseTo(gaps[0], 2);
+    expect(gaps[0]).toBeGreaterThan(0);
+  });
+});
+
+describe("the header's right block", () => {
+  /** The title, the identifier and the name whose upper edge they have to share. */
+  const title = {
+    printed: 'COLORS CATALOG',
+    font: documentFonts.bodySemibold,
+    size: documentSizes.eyebrow,
+  };
+  const identifier = {
+    printed: 'Generated: 2026-01-01',
+    font: documentFonts.mono,
+    size: documentSizes.identifier,
+  };
+  const name = {
+    printed: 'AdelCo Inc.',
+    font: documentFonts.displayBold,
+    size: documentSizes.companyName,
+  };
+
+  /** The band a run covers once its line box is discounted for the ink it does not fill. */
+  const bandOf = (
+    run: { text: string; y: number },
+    part: { font: Parameters<typeof textInk>[0]; size: number }
+  ) => {
+    const ink = textInk(part.font, run.text, part.size);
+    const top = documentPage.height - run.y - ink.above;
+    return { top, bottom: top + ink.above + ink.below };
+  };
+
+  it('begins on the mark and the company name’s one upper edge', async () => {
+    const doc = createDocument();
+    await drawDocumentHeader(doc, { title: 'Colors Catalog', identifier: identifier.printed });
+    const runs = textRuns(await finishDocument(doc))[0];
+
+    const found = (part: { printed: string }) => {
+      const run = runs.find((candidate) => candidate.text === part.printed);
+      expect(run, part.printed).toBeDefined();
+      return run as { text: string; y: number };
+    };
+
+    const markTop = documentHeader.top + documentHeader.logoOffset;
+    const nameBand = bandOf(found(name), name);
+    const titleBand = bandOf(found(title), title);
+
+    expect(nameBand.top).toBeCloseTo(markTop, 2);
+    expect(titleBand.top).toBeCloseTo(nameBand.top, 2);
+    // The identifier is set the declared gap under the title's ink, not under its line box.
+    expect(bandOf(found(identifier), identifier).top).toBeCloseTo(
+      titleBand.bottom + documentHeader.identifierGap,
+      2
+    );
   });
 });

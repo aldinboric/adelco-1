@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  documentColours,
   documentFonts,
   documentInsets,
   documentPage,
@@ -16,7 +17,7 @@ import { formatCAD } from '../shared/format.ts';
 import type { IssuedQuoteRow } from './db.ts';
 import { createDocument } from './pdfDocument.ts';
 import { buildIssuedQuotesPdf } from './pdfIssuedQuotes.ts';
-import { pageCount, printedText, textRuns } from './testPdfText.ts';
+import { pageCount, printedText, rectFills, textRuns } from './testPdfText.ts';
 
 function row(index: number, over: Partial<IssuedQuoteRow> = {}): IssuedQuoteRow {
   return {
@@ -60,10 +61,10 @@ describe('the Issued Quotes register', () => {
     // The lockup: the name and the two contact lines in the shortened form.
     expect(page).toContain('AdelCo Inc.');
     expect(page).toContain('Office: (604) 676 2155');
-    expect(page).toContain('WhatSapp: (604) 369 9634');
+    expect(page).toContain('WhatsApp: (604) 369 9634');
     // The title as an eyebrow, above the generated date in the identifier slot.
     expect(page).toContain('ISSUED QUOTES REGISTER');
-    expect(page).toMatch(/Generated \d{4}-\d{2}-\d{2}/);
+    expect(page).toMatch(/Generated: \d{4}-\d{2}-\d{2}/);
     // No currency is stated in the header.
     expect(page).not.toContain('Currency');
   });
@@ -117,6 +118,29 @@ describe('the Issued Quotes register', () => {
       row(0, { customer_name: 'Albina Borić-Đakić, Šibenik' }),
     ]);
     expect(printedText(pdf).join('\n')).toContain('Albina Borić-Đakić, Šibenik');
+  });
+
+  it('states the total in the brand green, above the money in the TOTAL column', async () => {
+    const pdf = await buildIssuedQuotesPdf([row(0), row(1)]);
+    const runs = textRuns(pdf).flat();
+
+    // The first row's own total: the size every figure above the bar is set in.
+    const cell = runs.find((run) => run.text === formatCAD(100_00));
+    const label = runs.findIndex((run) => run.text === 'REGISTER TOTAL (CAD)');
+    expect(cell).toBeDefined();
+    expect(label).toBeGreaterThan(-1);
+
+    // The label, the colon and the amount: one family, one ink, one size, half a point up.
+    const bar = runs.slice(label, label + 3);
+    expect(bar.map((run) => run.text)).toEqual(['REGISTER TOTAL (CAD)', ':', '$']);
+    for (const run of bar) {
+      expect(run.family).toBe('Inter-Medium');
+      expect(run.ink).toBe(documentColours.brandGreen);
+      expect(run.size).toBe(Number((cell!.size + 0.5).toFixed(2)));
+    }
+
+    // The bar is a neutral field: nothing on the page is painted with the green the ink uses.
+    expect(rectFills(pdf).flat()).not.toContain(documentColours.brandGreen);
   });
 
   it('still renders an empty register, with its bar', async () => {

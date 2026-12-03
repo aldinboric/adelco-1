@@ -64,6 +64,7 @@ export const documentFontFaces: readonly DocumentFontFace[] = [
 const MONO_COMPENSATION = 0.95;
 
 const tableBodySize = 9;
+const moneySize = Math.round(tableBodySize * MONO_COMPENSATION * 100) / 100;
 
 export const documentSizes = {
   companyName: 16,
@@ -74,7 +75,7 @@ export const documentSizes = {
   identifier: 10.5,
   tableHeadLabel: 8.5,
   tableBody: tableBodySize,
-  money: Math.round(tableBodySize * MONO_COMPENSATION * 100) / 100,
+  money: moneySize,
   pageFooter: 8,
   /** The quote metadata card: its values, and the quote number at its larger size. */
   metadataValue: 10.5,
@@ -87,9 +88,10 @@ export const documentSizes = {
   quoteLineNote: 7.5,
   /** An Additional Costs description. */
   quoteLineCostNote: 7,
-  /** The totals bar: the label (and the neutral half's summary), and the amount. */
-  totalLabel: 8.5,
-  totalAmount: 10.5,
+  /** The totals bar's summary line: the item count and the footage added up. */
+  totalSummary: 8.5,
+  /** The totals bar's label, colon and amounts: half a point above a TOTAL column's money. */
+  total: Math.round((moneySize + 0.5) * 100) / 100,
 } as const;
 
 export const documentColours = {
@@ -170,6 +172,13 @@ export const tableBreakGuardY = documentPage.height - documentPage.margin;
  * The lockup's geometry: the mark, the name and its two contact lines on the left, the
  * document's title and its one identifier on the right, and the brand rule that closes the
  * band. Offsets are from `top`.
+ *
+ * Both stacks share one upper edge: the mark's ink top, `logoOffset`. The left lockup's four
+ * parts carry no offsets of their own — they are stacked on their ink inside the mark's
+ * height, `logoOffset` to `logoOffset + logoHeight`, with one space between each, so the
+ * block and the mark it stands beside are the same height. The right block begins on that
+ * same edge — its title's caps level with the top of the logo — and its identifier is set
+ * `identifierGap` beneath the title's ink.
  */
 export const documentHeader = {
   top: 32,
@@ -177,11 +186,8 @@ export const documentHeader = {
   logoHeight: 50,
   logoGap: 10,
   logoOffset: 2,
-  subtitleOffset: 19,
-  firstContactOffset: 32,
-  secondContactOffset: 43,
-  titleOffset: 4,
-  identifierOffset: 16,
+  /** Between the right block's title and the identifier under it. */
+  identifierGap: 8,
   ruleOffset: 62,
   gapAfterRule: 14,
 } as const;
@@ -214,10 +220,10 @@ export function rowHeightFor(contentHeight: number, minHeight: number): number {
 }
 
 /**
- * The totals bar that closes a document with a total: the neutral half on the left carrying
- * a summary line, the green half on the right carrying the total's label and amount — with
- * the Senior Discount's percentage and reduced amount beneath the Grand Total when one was
- * agreed. One component draws it for every document that has one.
+ * The totals bar that closes a document with a total: one neutral field across the table's
+ * width — a summary line on its left in the muted tone, the total's label and amount on its
+ * right in the brand green, with the Senior Discount's percentage and reduced amount beneath
+ * the Grand Total when one was agreed. One component draws it for every document that has one.
  */
 export const documentTotalsBar = {
   /** The bar's height with the single Grand Total line. */

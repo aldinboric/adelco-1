@@ -99,7 +99,7 @@ export async function buildIssuedQuotesPdf(quotes: IssuedQuoteRow[]): Promise<Bu
   const y = await drawDocumentHeader(doc, {
     title: HEADER_TITLE,
     // The register carries no identifier of its own, so its generated date takes that slot.
-    identifier: `Generated ${todayIsoDate()}`,
+    identifier: `Generated: ${todayIsoDate()}`,
   });
 
   const padX = documentInsets.cell * 2;
@@ -148,15 +148,15 @@ export async function buildIssuedQuotesPdf(quotes: IssuedQuoteRow[]): Promise<Bu
     rowTop += rowHeight;
   }
 
-  // The register's total, drawn by the one bar that draws every document's total: the neutral
-  // half carries how many quotes were added up, the green half the total's label and amount.
+  // The register's total, drawn by the one bar that draws every document's total: the summary
+  // on its left carries how many quotes were added up, the green ink on its right the total.
   const sumCents = quotes.reduce((sum, quote) => sum + quote.total_cents, 0);
   const bar: DocumentTotalsBar = {
     summary: `${quotes.length} issued quote(s)`,
     lines: [{ label: 'Register Total (CAD)', amountCents: sumCents }],
   };
   // The bar splits where the second-to-last column starts, as the quote's does.
-  drawTotalsBar(doc, bar, rowTop, columns[columns.length - 2].x);
+  drawTotalsBar(doc, bar, rowTop);
 
   return finishDocument(doc);
 }

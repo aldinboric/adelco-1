@@ -4,9 +4,9 @@
 // the quote carries (a Down Payment, a Senior Discount, a customer's name) reaches the page.
 
 import { describe, expect, it } from 'vitest';
-import { documentPage } from '../shared/documentStyle.ts';
+import { documentColours, documentPage } from '../shared/documentStyle.ts';
 import { buildSingleQuotePdf, type ExportQuotePayload } from './pdfQuote.ts';
-import { pageCount, printedText, runsBelow, textRuns } from './testPdfText.ts';
+import { pageCount, printedText, rectFills, runsBelow, textRuns } from './testPdfText.ts';
 
 function item(index: number, over: Partial<ExportQuotePayload['items'][number]> = {}): ExportQuotePayload['items'][number] {
   return {
@@ -64,12 +64,12 @@ describe('the Customer Quote / Invoice', () => {
     // The lockup: the name, the two contact lines in the shortened form.
     expect(page).toContain('AdelCo Inc.');
     expect(page).toContain('Office: (604) 676 2155');
-    expect(page).toContain('WhatSapp: (604) 369 9634');
-    // The title as an eyebrow above the Quote Number, which the header prints instead of a
-    // generated date.
+    expect(page).toContain('WhatsApp: (604) 369 9634');
+    // The title as an eyebrow above the generated date, exactly as the catalogs and the
+    // register set it, with the Quote Number in the metadata card's ID column instead.
     expect(page).toContain('CUSTOMER QUOTE / INVOICE');
-    expect(page).toContain('2026-0001');
-    expect(page).not.toContain('Generated');
+    expect(page).toMatch(/Generated: \d{4}-\d{2}-\d{2}/);
+    expect(page.match(/2026-0001/g)).toHaveLength(1);
     expect(page).not.toContain('Currency');
     // The metadata card's eyebrows and values.
     expect(page).toContain('CUSTOMER');
@@ -128,13 +128,52 @@ describe('the Customer Quote / Invoice', () => {
 
   it('prints one total line when no Senior Discount was agreed', async () => {
     // $75.00, from the fixture's one Line of $75.00 — a worked example, not the builder's own sum.
-    // The single line is the line the bar has always printed: label and amount, no colon — the
-    // colon belongs to the Senior Discount pair beneath the Grand Total.
+    // The bar prints its label, its colon and its amount whether or not a Senior Discount pair
+    // sits beneath it: one treatment, so a quote reads the same either way.
     const pdf = await buildSingleQuotePdf(quote());
     const page = printedText(pdf).join('\n');
-    expect(page).toContain('GRAND TOTAL$75.00');
+    expect(page).toContain('GRAND TOTAL:$75.00');
     expect(page).not.toContain('(-');
-    expect(page).not.toContain('GRAND TOTAL:');
+  });
+
+  it('prints the Grand Total at one size whether or not a Senior Discount line sits beneath it', async () => {
+    // The block reserved for the separator is the same either way, so the discount line never
+    // shrinks the total above it: the same quote prints `GRAND TOTAL` and its amount at the
+    // same sizes with the second line as without it.
+    const barSizes = async (over: Partial<ExportQuotePayload>) => {
+      const runs = textRuns(await buildSingleQuotePdf(quote(over))).flat();
+      const label = runs.findIndex((run) => run.text === 'GRAND TOTAL');
+      const symbol = runs.findIndex((run, i) => i > label && run.text === '$');
+      expect(label).toBeGreaterThan(-1);
+      expect(symbol).toBeGreaterThan(label);
+      return { label: runs[label].size, amount: runs[symbol].size };
+    };
+
+    const plain = await barSizes({});
+    expect(await barSizes({ senior_discount_pct: 10 })).toEqual(plain);
+    expect(await barSizes({ senior_discount_pct: 20, down_payment_pct: 40 })).toEqual(plain);
+  });
+
+  it('states the Grand Total in the brand green, in the medium cut, above its TOTAL column', async () => {
+    const pdf = await buildSingleQuotePdf(quote());
+    const runs = textRuns(pdf).flat();
+
+    // The Line's own Total Price cell: the size every figure above the bar is set in.
+    const cell = runs.find((run) => run.text === '$75.00');
+    const label = runs.findIndex((run) => run.text === 'GRAND TOTAL');
+    const bar = runs.slice(label, label + 4).filter((run) => run.ink === documentColours.brandGreen);
+    expect(cell).toBeDefined();
+    expect(label).toBeGreaterThan(-1);
+    // The label, the colon, the symbol and the digits: one family, one ink, one size, half a
+    // point up.
+    expect(bar.map((run) => run.text)).toEqual(['GRAND TOTAL', ':', '$', '75.00']);
+    for (const run of bar) {
+      expect(run.family).toBe('Inter-Medium');
+      expect(run.size).toBe(Number((cell!.size + 0.5).toFixed(2)));
+    }
+
+    // The bar is a neutral field: nothing on the page is painted with the green the ink uses.
+    expect(rectFills(pdf).flat()).not.toContain(documentColours.brandGreen);
   });
 
   it('prints the Senior Discount beneath the Grand Total, both amounts intact', async () => {

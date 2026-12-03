@@ -517,9 +517,10 @@ export interface DocumentHeader {
 }
 
 /**
- * The eyebrow role: uppercase, tracked, semibold, in the muted tone. The certification, the
- * document title, a metadata card's labels and the signature block's labels are all one
- * treatment, so it is drawn in one place.
+ * The eyebrow role: uppercase, tracked, semibold, in the muted tone. The document title, a
+ * metadata card's labels and the signature block's labels are all one treatment, so it is
+ * drawn in one place. The lockup's certification is the same treatment, but it is one row of
+ * the lockup's stack and is set with the other three there.
  */
 export function drawEyebrow(
   doc: PDFKit.PDFDocument,
@@ -538,11 +539,68 @@ export function drawEyebrow(
     });
 }
 
+/** What a line of text puts on paper, above and below its baseline, in points. */
+export interface TextInk {
+  above: number;
+  below: number;
+}
+
+/** A registered cut's `doc.font()` name, e.g. `Inter-Regular`. */
+type DocumentFontName = (typeof documentFonts)[DocumentFontRole];
+
+/** The part of a face PDFKit does not surface: the outlines behind its glyphs. */
+interface GlyphOutlineFace {
+  unitsPerEm: number;
+  glyphForCodePoint(codePoint: number): { bbox?: { minY: number; maxY: number } | null } | null;
+}
+
+let inkMeasurement: PDFKit.PDFDocument | null = null;
+
+/**
+ * The six cuts in a document that draws nothing, which is what ink is measured on. Measuring
+ * on the document being built would leave the measured words on its fonts, and the text of a
+ * finished document is read back through the characters its glyphs carry.
+ */
+function inkMeasurementDocument(): PDFKit.PDFDocument {
+  if (!inkMeasurement) {
+    const doc = new PDFDocument({ autoFirstPage: false });
+    for (const face of documentFontFaces) {
+      doc.registerFont(documentFonts[face.role], fontBufferFor(face.role));
+    }
+    inkMeasurement = doc;
+  }
+  return inkMeasurement;
+}
+
+/**
+ * The ink a line of text puts on paper, in the given cut and size. PDFKit reports line boxes —
+ * the face's ascent and descent, which on the display cut stand a quarter of an em taller than
+ * the letters in them. A lockup is aligned on its ink rather than on that slack, so this reads
+ * the outline bounds of the glyphs the words are set in.
+ */
+export function textInk(font: DocumentFontName, text: string, size: number): TextInk {
+  const measure = inkMeasurementDocument();
+  measure.font(font);
+  const face = (measure as unknown as { _font: { font: GlyphOutlineFace } })._font.font;
+  let high = 0;
+  let low = 0;
+  for (const character of text) {
+    // A space and a mark set without ink carry no outline.
+    const bbox = face.glyphForCodePoint(character.codePointAt(0) ?? 0)?.bbox;
+    if (!bbox) continue;
+    high = Math.max(high, bbox.maxY);
+    low = Math.min(low, bbox.minY);
+  }
+  return { above: (high / face.unitsPerEm) * size, below: (-low / face.unitsPerEm) * size };
+}
+
 /**
  * The company lockup: logo, the name in the display family, the certification as an
- * eyebrow, then the two contact lines in the shortened form. On the right, the document's
- * title as an eyebrow and its one identifier beneath it in the monospaced face. A single
- * brand rule closes the band. Returns the y where content starts.
+ * eyebrow, then the two contact lines in the shortened form — four parts stacked on their
+ * ink, filling the mark's height with one space between each. On the right, the document's
+ * title as an eyebrow and its one identifier beneath it in the monospaced face, the title
+ * beginning on the same upper edge as the mark. A single brand rule closes the band. Returns
+ * the y where content starts.
  */
 export async function drawDocumentHeader(
   doc: PDFKit.PDFDocument,
@@ -561,38 +619,87 @@ export async function drawDocumentHeader(
     });
   }
 
-  doc
-    .font(documentFonts.displayBold)
-    .fontSize(documentSizes.companyName)
-    .fillColor(documentColours.brandBlue)
-    .text('AdelCo Inc.', textX, lockup.top);
+  // The four parts in the order they print, each in the role that owns it. The eyebrow prints
+  // upper-cased, so the words it prints are the words it is measured on.
+  const parts = [
+    {
+      printed: 'AdelCo Inc.',
+      font: documentFonts.displayBold,
+      size: documentSizes.companyName,
+      colour: documentColours.brandBlue,
+      tracking: 0,
+    },
+    {
+      printed: 'WorkSafeBC: 201 255 418',
+      font: documentFonts.bodySemibold,
+      size: documentSizes.eyebrow,
+      colour: documentColours.textMuted,
+      tracking: documentTracking.eyebrow,
+    },
+    {
+      printed: 'Office: (604) 676 2155',
+      font: documentFonts.body,
+      size: documentSizes.contact,
+      colour: documentColours.textDark,
+      tracking: 0,
+    },
+    {
+      printed: 'WhatsApp: (604) 369 9634',
+      font: documentFonts.body,
+      size: documentSizes.contact,
+      colour: documentColours.textDark,
+      tracking: 0,
+    },
+  ];
 
-  drawEyebrow(doc, 'WorkSafeBC: 201 255 418', textX, lockup.top + lockup.subtitleOffset);
+  const inks = parts.map((part) => textInk(part.font, part.printed, part.size));
+  const inkHeight = inks.reduce((sum, ink) => sum + ink.above + ink.below, 0);
+  // The space the four parts leave over, divided by the three gaps between them.
+  const spaceBetween = (lockup.logoHeight - inkHeight) / (parts.length - 1);
 
-  doc
-    .font(documentFonts.body)
-    .fontSize(documentSizes.contact)
-    .fillColor(documentColours.textDark)
-    .text('Office: (604) 676 2155', textX, lockup.top + lockup.firstContactOffset, {
-      characterSpacing: 0,
-    })
-    .text('WhatSapp: (604) 369 9634', textX, lockup.top + lockup.secondContactOffset, {
-      characterSpacing: 0,
-    });
-
-  drawEyebrow(doc, header.title, left, lockup.top + lockup.titleOffset, {
-    align: 'right',
-    width: right - left,
+  let baseline = lockup.top + lockup.logoOffset;
+  parts.forEach((part, i) => {
+    baseline += inks[i].above;
+    doc
+      .font(part.font)
+      .fontSize(part.size)
+      .fillColor(part.colour)
+      .text(part.printed, textX, baseline, {
+        baseline: 'alphabetic',
+        characterSpacing: part.tracking,
+        lineBreak: false,
+      });
+    baseline += inks[i].below + spaceBetween;
   });
 
+  // The right block starts on the same upper edge as the mark and the name beside it: the
+  // title's caps are level with the top of the logo, and the identifier is set beneath the
+  // title's ink. Both are placed on their baseline, which is what their ink is measured from.
+  const blockTop = lockup.top + lockup.logoOffset;
+  const titleInk = textInk(
+    documentFonts.bodySemibold,
+    header.title.toUpperCase(),
+    documentSizes.eyebrow
+  );
+  const titleBaseline = blockTop + titleInk.above;
+  drawEyebrow(doc, header.title, left, titleBaseline, {
+    align: 'right',
+    width: right - left,
+    baseline: 'alphabetic',
+  });
+
+  const identifierInk = textInk(documentFonts.mono, header.identifier, documentSizes.identifier);
+  const identifierBaseline =
+    titleBaseline + titleInk.below + lockup.identifierGap + identifierInk.above;
   doc
     .font(documentFonts.mono)
     .fontSize(documentSizes.identifier)
     .fillColor(documentColours.brandBlue)
-    .text(header.identifier, left, lockup.top + lockup.identifierOffset, {
+    .text(header.identifier, left, identifierBaseline, {
       align: 'right',
       width: right - left,
       characterSpacing: 0,
+      baseline: 'alphabetic',
     });
 
   const ruleY = lockup.top + lockup.ruleOffset;
@@ -704,7 +811,7 @@ export function rowFitsOnPage(y: number, rowHeight: number): boolean {
 // The totals bar
 // ---------------------------------------------------------------------------
 
-/** One line of the bar's green half: a label and the amount printed beside it. */
+/** One line of the bar's totals: a label and the amount printed beside it. */
 export interface TotalsBarLine {
   label: string;
   /** The amount in cents; the bar formats it through the project's single money format. */
@@ -712,8 +819,8 @@ export interface TotalsBarLine {
 }
 
 /**
- * What one document's totals bar says: the summary line on the neutral half — item count,
- * linear footage — and the label/amount pairs on the green half: the Grand Total, and the
+ * What one document's totals bar says: the summary line on the neutral field's left — item
+ * count, linear footage — and the label/amount pairs on its right: the Grand Total, and the
  * Senior Discount's percentage and reduced amount beneath it when one was agreed.
  */
 export interface DocumentTotalsBar {
@@ -726,14 +833,61 @@ export function totalsBarHeight(bar: DocumentTotalsBar): number {
   return bar.lines.length > 1 ? documentTotalsBar.seniorHeight : documentTotalsBar.height;
 }
 
+/** What one totals block takes across the bar, in the face and size it prints in. */
+interface TotalsBlock {
+  labelW: number;
+  digitsW: number;
+  symbolW: number;
+  colonW: number;
+  /** The whole block: label, colon, symbol and digits, with one gap between each. */
+  width: number;
+}
+
 /**
- * The green half's lines: the label right-aligned, then the currency symbol and the digits
- * flush with the bar's right edge. With more than one line — the Senior Discount beneath the
- * Grand Total — a colon separates each label from its amount and every line's colon, symbol
- * and leading digit share their x positions, so the block reads as one table; with a single
- * line it is the line the bar has always printed, without a colon. When the half is too
- * narrow for the text, every line shrinks together rather than colliding; both amounts still
- * print at the size the tokens give them otherwise.
+ * How wide the block's widest line is, at the tokens' size or at a fraction of it. The block is
+ * set in one cut — the medium one, half a point up — so a total reads a step above the figures
+ * above it without shouting; the table's money columns keep the monospaced cut, where digits are
+ * compared column by column. The bar
+ * asks before it lays itself out, so the totals keep their size and the summary yields the
+ * space instead of the totals shrinking under it.
+ */
+function measureTotalsBlock(
+  doc: PDFKit.PDFDocument,
+  lines: readonly TotalsBarLine[],
+  scale = 1
+): TotalsBlock {
+  const { gap } = documentTotalsBar;
+  const size = documentSizes.total * scale;
+  const symbols = lines.map((line) => splitCAD(formatCAD(line.amountCents)));
+
+  let labelW = 0;
+  let digitsW = 0;
+  doc.font(documentFonts.bodyMedium).fontSize(size);
+  lines.forEach((line, i) => {
+    labelW = Math.max(labelW, doc.widthOfString(line.label.toUpperCase()));
+    digitsW = Math.max(digitsW, doc.widthOfString(symbols[i].digits));
+  });
+  const symbolW = doc.widthOfString(symbols[0].symbol);
+  const colonW = doc.widthOfString(':');
+
+  return {
+    labelW,
+    digitsW,
+    symbolW,
+    colonW,
+    width: labelW + colonW + symbolW + digitsW + gap * 3,
+  };
+}
+
+/**
+ * The bar's totals: the label right-aligned, a colon, then the currency symbol and the digits
+ * flush with the bar's right edge — `GRAND TOTAL : $600.00`, with the Senior Discount's
+ * two-line pair beneath it when one was agreed. Every line is set in the medium cut in the
+ * brand green. Every line's colon, symbol and leading digit share their x positions, so the block
+ * reads as one table whether it carries one line or two. When the bar leaves the block too
+ * little room, every line shrinks together rather than colliding; both amounts print at the
+ * size the tokens give them otherwise. Because the layout is measured on that one shape, a
+ * total prints at the same size with the discount line as without it.
  */
 function drawTotalsLines(
   doc: PDFKit.PDFDocument,
@@ -741,11 +895,10 @@ function drawTotalsLines(
   box: { x: number; right: number; top: number; height: number }
 ): void {
   const { pad, gap, lineStep } = documentTotalsBar;
-  const labelFont = documentFonts.bodyBold;
-  const labelSize = documentSizes.totalLabel;
-  const amountFont = documentFonts.mono;
-  const amountSize = documentSizes.totalAmount;
-  const withColon = lines.length > 1;
+  // One cut and one size for the whole block: medium, half a point above a TOTAL column's money.
+  const font = documentFonts.bodyMedium;
+  const size = documentSizes.total;
+  const ink = documentColours.brandGreen;
 
   // The lines sit closer to each other than an equal split of the bar would put them.
   const rowH = (box.height / lines.length) * lineStep;
@@ -757,69 +910,50 @@ function drawTotalsLines(
   const symbol = money[0].symbol;
   const digits = money.map((part) => part.digits);
 
-  const measure = (scale: number) => {
-    let labelW = 0;
-    let digitsW = 0;
-    lines.forEach((line, i) => {
-      doc.font(labelFont).fontSize(labelSize * scale);
-      labelW = Math.max(labelW, doc.widthOfString(line.label.toUpperCase()));
-      doc.font(amountFont).fontSize(amountSize * scale);
-      digitsW = Math.max(digitsW, doc.widthOfString(digits[i]));
-    });
-    doc.font(amountFont).fontSize(amountSize * scale);
-    return {
-      labelW,
-      digitsW,
-      symbolW: doc.widthOfString(symbol),
-      colonW: withColon ? doc.widthOfString(':') : 0,
-    };
-  };
-
-  const availableW = box.right - box.x - pad * 2;
-  const natural = measure(1);
-  const naturalW =
-    natural.labelW + natural.colonW + natural.symbolW + natural.digitsW + gap * (withColon ? 3 : 2);
-  const scale = naturalW > availableW ? Math.max(0.6, availableW / naturalW) : 1;
-  const { labelW, digitsW, symbolW, colonW } = measure(scale);
+  const availableW = box.right - pad - box.x;
+  const natural = measureTotalsBlock(doc, lines);
+  const scale = natural.width > availableW ? Math.max(0.6, availableW / natural.width) : 1;
+  const { labelW, digitsW, symbolW, colonW } =
+    scale === 1 ? natural : measureTotalsBlock(doc, lines, scale);
 
   // Laid out from the right so the amounts stay flush with the bar's right edge.
   const digitsX = box.right - pad - digitsW;
   const symbolX = digitsX - gap - symbolW;
-  const colonX = withColon ? symbolX - gap - colonW : symbolX;
+  const colonX = symbolX - gap - colonW;
   const labelRight = colonX - gap;
 
   lines.forEach((line, i) => {
     const rowTop = groupTop + rowH * i;
     const rowText = { height: rowH - 2, lineBreak: false } as const;
 
-    doc.font(labelFont).fontSize(labelSize * scale).fillColor(documentColours.white);
+    doc.font(font).fontSize(size * scale).fillColor(ink);
     drawCellText(doc, line.label.toUpperCase(), labelRight - labelW, rowTop, rowH, {
       ...rowText,
       width: labelW + 2,
       align: 'right',
     });
 
-    doc.font(amountFont).fontSize(amountSize * scale).fillColor(documentColours.white);
-    if (withColon) {
-      drawCellText(doc, ':', colonX, rowTop, rowH, { ...rowText, width: colonW + 2 });
-    }
+    drawCellText(doc, ':', colonX, rowTop, rowH, { ...rowText, width: colonW + 2 });
     drawCellText(doc, symbol, symbolX, rowTop, rowH, { ...rowText, width: symbolW + 2 });
     drawCellText(doc, digits[i], digitsX, rowTop, rowH, { ...rowText, width: digitsW + 2 });
   });
 }
 
 /**
- * One totals bar, spanning the table's full width: the neutral half on the left carrying the
- * summary line, the green half on the right carrying the label/amount pairs, a heavier
- * brand-blue rule along the top and hairlines closing the other three edges. The bar never
- * straddles a page break: when it does not fit, it starts a new page. Returns where the bar
- * was drawn, top and bottom — the top because a break may have moved it.
+ * One totals bar, spanning the table's full width in one neutral field: the summary line on
+ * its left in the muted tone, the label/amount pairs on its right inked in the brand green, a
+ * heavier brand-blue rule along the top and hairlines closing the other three edges.
+ *
+ * The totals are laid out first, flush with the bar's right edge at the size the tokens give
+ * them; the summary takes whatever the bar has left and ellipsises into it. A bar too narrow
+ * for both is the only case where the totals shrink. The bar never straddles a page break:
+ * when it does not fit, it starts a new page. Returns where the bar was drawn, top and
+ * bottom — the top because a break may have moved it.
  */
 export function drawTotalsBar(
   doc: PDFKit.PDFDocument,
   bar: DocumentTotalsBar,
-  y: number,
-  splitX: number
+  y: number
 ): { top: number; bottom: number } {
   const height = totalsBarHeight(bar);
   const left = documentPage.margin;
@@ -830,8 +964,7 @@ export function drawTotalsBar(
     top = documentPage.margin;
   }
 
-  doc.rect(left, top, splitX - left, height).fill(documentColours.neutralFill);
-  doc.rect(splitX, top, right - splitX, height).fill(documentColours.brandGreen);
+  doc.rect(left, top, right - left, height).fill(documentColours.neutralFill);
 
   // The heavier brand rule along the top, hairlines closing the other three edges.
   doc.save();
@@ -854,14 +987,19 @@ export function drawTotalsBar(
   doc.restore();
 
   const pad = documentTotalsBar.pad;
-  doc.font(documentFonts.body).fontSize(documentSizes.totalLabel).fillColor(documentColours.textMuted);
+  const totalsX = Math.max(left + pad, right - pad - measureTotalsBlock(doc, bar.lines).width);
+
+  doc
+    .font(documentFonts.body)
+    .fontSize(documentSizes.totalSummary)
+    .fillColor(documentColours.textMuted);
   drawCellText(doc, bar.summary, left + pad, top, height, {
-    width: splitX - left - pad * 2,
+    width: Math.max(0, totalsX - (left + pad) - pad),
     height: height - pad,
     ellipsis: true,
   });
 
-  drawTotalsLines(doc, bar.lines, { x: splitX, right, top, height });
+  drawTotalsLines(doc, bar.lines, { x: totalsX, right, top, height });
 
   return { top, bottom: top + height };
 }

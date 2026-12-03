@@ -1,17 +1,17 @@
 /**
  * The Customer Quote / Invoice: the document a customer keeps, the same one for a draft
  * export and an issued quote. It is drawn entirely from `shared/documentStyle.ts` through
- * the shared primitives in `pdfDocument.ts` — the lockup with the Quote Number in the
- * header's identifier slot, the square metadata card with eyebrow labels, the shared table
- * treatment at the quote's own tighter inset, and the one totals bar that `pdfDocument.ts`
- * draws for every document with a total.
+ * the shared primitives in `pdfDocument.ts` — the lockup with the generated date in the
+ * header's identifier slot, the square metadata card with eyebrow labels and the Quote
+ * Number as its ID, the shared table treatment at the quote's own tighter inset, and the one
+ * totals bar that `pdfDocument.ts` draws for every document with a total.
  *
  * Everything the document says is what it has always said: the same columns, the same Line
  * detail sizes, the same notes, the same Down Payment geometry, the same signature block in
  * the same place. What it wears comes from the tokens.
  */
 
-import { formatCAD } from '../shared/format.ts';
+import { formatCAD, todayIsoDate } from '../shared/format.ts';
 import { formatDownPaymentPct } from '../shared/downPayment.ts';
 import { type GrandTotalLine, seniorDiscountLines } from '../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../shared/size.ts';
@@ -131,9 +131,9 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const doc = createDocument();
   let y = await drawDocumentHeader(doc, {
     title: HEADER_TITLE,
-    // A quote has a Quote Number, so it takes the header's identifier slot and no generated
-    // date is printed.
-    identifier: quote.quote_number,
+    // The identifier slot carries the generated date, in the form the catalogs and the
+    // register print; the Quote Number is the metadata card's ID column.
+    identifier: `Generated: ${todayIsoDate()}`,
   });
 
   // ------------------------------------------------------------------
@@ -520,7 +520,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     doc.addPage();
     y = documentPage.margin;
   }
-  const totals = drawTotalsBar(doc, bar, y, cols[5].x);
+  const totals = drawTotalsBar(doc, bar, y);
 
   // ------------------------------------------------------------------
   // The signature block: directly below the bar, its two rules and its two columns exactly

@@ -38,7 +38,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
   const y = await drawDocumentHeader(doc, {
     title: HEADER_TITLE,
     // A catalog carries no identifier of its own, so its generated date takes that slot.
-    identifier: `Generated ${todayIsoDate()}`,
+    identifier: `Generated: ${todayIsoDate()}`,
   });
 
   const padX = documentInsets.cell * 2;

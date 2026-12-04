@@ -98,10 +98,15 @@ describe('the Products catalog', () => {
     const pages = printedText(pdf);
     expect(pageCount(pdf)).toBe(pages.length);
     expect(pages.length).toBeGreaterThan(1);
-    // Continuation pages carry the repeated table head and the page footer, counting every page.
+    // Continuation pages carry the repeated table head, the page footer counting every page,
+    // and the header the first page carries: the lockup, the title and the generated date.
     expect(pages[1]).toContain('Material Type');
     pages.forEach((page, i) => {
       expect(page).toContain(pageFooterLabel(i + 1, pages.length));
+      expect(page).toContain('AdelCo Inc.');
+      expect(page).toContain('WhatsApp: (604) 369 9634');
+      expect(page).toContain('PRODUCTS CATALOG');
+      expect(page).toMatch(/Generated: \d{4}-\d{2}-\d{2}/);
     });
   });
 

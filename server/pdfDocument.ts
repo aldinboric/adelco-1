@@ -1,7 +1,8 @@
 /**
  * The one way a document is drawn: the six shipped cuts, the text path that no longer
  * folds a customer's name, and the primitives every builder shares — lockup, table head,
- * row rules, page footer, column fitting.
+ * row rules, column fitting, and the chrome stamped once the document is composed: the
+ * header on every page, the page number beneath them all.
  *
  * Nothing here carries a colour, a family, a size or a rule width: those come from
  * `shared/documentStyle.ts` by role. A builder that wants a money column asks for
@@ -17,6 +18,7 @@ import { hexToRgb, normalizeHexDisplay } from '../shared/hex.ts';
 import {
   contentWidth,
   documentColours,
+  documentContentTop,
   documentFontFaces,
   documentFonts,
   documentHeader,
@@ -218,14 +220,28 @@ export interface DocumentNote {
 }
 
 /**
- * Stamps the footer on every page — the hairline and `Page X of Y`, with the note above the
- * rule on the document's last page when there is one — then hands back the finished bytes.
+ * What every page of a document carries, and what only its last one does: the header band,
+ * stamped on the first page and on every continuation page alike, and — on the last page
+ * only — the note above the footer rule. A document that declares neither still gets its
+ * page numbers.
  */
-export function finishDocument(
+export interface DocumentChrome {
+  header?: DocumentHeader;
+  footerNote?: DocumentNote;
+}
+
+/**
+ * Stamps the chrome on every page — the header band on the first page and on each
+ * continuation page, the hairline and `Page X of Y` under the content, with the note above
+ * the footer rule on the document's last page when there is one — then hands back the
+ * finished bytes.
+ */
+export async function finishDocument(
   doc: PDFKit.PDFDocument,
-  footerNote?: DocumentNote
+  chrome: DocumentChrome = {}
 ): Promise<Buffer> {
-  stampPageFooters(doc, footerNote);
+  if (chrome.header) await stampPageHeaders(doc, chrome.header);
+  stampPageFooters(doc, chrome.footerNote);
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     doc.on('data', (c: Buffer) => chunks.push(c));
@@ -233,6 +249,29 @@ export function finishDocument(
     doc.on('error', reject);
     doc.end();
   });
+}
+
+/**
+ * The header is the first thing a reader meets on a page, and every page carries the same
+ * one: the lockup, the title and the identifier, and the brand rule that closes the band —
+ * stamped on the first page and on each continuation page, so a page a table breaks onto
+ * opens exactly as the page it came from did. It is stamped once the document is composed,
+ * which is why no builder draws it and why it cannot be left off a page the builder did not
+ * foresee. The bottom margin is released while it is drawn so nothing it prints can push a
+ * new page into existence.
+ */
+async function stampPageHeaders(doc: PDFKit.PDFDocument, header: DocumentHeader): Promise<void> {
+  const range = doc.bufferedPageRange();
+  for (let i = 0; i < range.count; i++) {
+    doc.switchToPage(range.start + i);
+
+    const bottom = doc.page.margins.bottom;
+    doc.page.margins.bottom = 0;
+
+    await drawDocumentHeader(doc, header);
+
+    doc.page.margins.bottom = bottom;
+  }
 }
 
 /**
@@ -560,7 +599,15 @@ function bandTextTop(bandTop: number, bandHeight: number, textHeight: number): n
   return bandTop + Math.max(documentInsets.cellText / 2, (bandHeight - textHeight) / 2);
 }
 
-/** Text vertically centred in a row band, which is how every table cell is set. */
+/**
+ * Text vertically centred in a row band, which is how every table cell is set.
+ *
+ * A cell capped to a height ellipsises: the renderer sets the line it ends on whether or not
+ * that line still fits, so a capped cell hands it a line box less than its own room. The
+ * line it sets last then ends inside the band — which is what keeps a note tall enough to be
+ * cut from printing under the row it belongs to, and under the footer block a document
+ * reserves. A cell that fits, and one whose caller caps nothing, is drawn as it measures.
+ */
 export function drawCellText(
   doc: PDFKit.PDFDocument,
   text: string,
@@ -571,8 +618,13 @@ export function drawCellText(
 ): void {
   const visualHeight = visualTextHeight(doc, text, options);
   const maxHeight = options.height ?? rowHeight - documentInsets.cellText;
-  const effectiveHeight = Math.min(visualHeight, maxHeight);
-  doc.text(text, x, bandTextTop(rowTop, rowHeight, effectiveHeight), options);
+  const overflows = options.height !== undefined && visualHeight > maxHeight;
+  const effectiveHeight = overflows ? maxHeight : Math.min(visualHeight, maxHeight);
+  // The room the renderer is given, in the face and size the caller has already set.
+  const drawn = overflows
+    ? { ...options, height: Math.max(0, maxHeight - doc.currentLineHeight(true)) }
+    : options;
+  doc.text(text, x, bandTextTop(rowTop, rowHeight, effectiveHeight), drawn);
 }
 
 /**
@@ -715,21 +767,26 @@ export function drawSwatch(doc: PDFKit.PDFDocument, x: number, y: number, colour
 // Chrome: lockup, table, footer
 // ---------------------------------------------------------------------------
 
-let cachedLogoPng: Buffer | null = null;
+let cachedLogoSource: string | null = null;
 
-/** The company mark, rasterized once and reused by every document. */
-async function getCompanyLogoPng(): Promise<Buffer | null> {
-  if (cachedLogoPng) return cachedLogoPng;
+/**
+ * The company mark, rasterized once and reused by every document — handed over as a data
+ * URI rather than as the raster itself, because the renderer keeps its images by source: a
+ * document draws its header on every page and still embeds the one mark.
+ */
+async function getCompanyLogoSource(): Promise<string | null> {
+  if (cachedLogoSource) return cachedLogoSource;
   try {
     const svgPath = new URL('public/assets/logo/Company_logo_1.0__Clean__no_black_shadow__bfc97f74.svg', projectRoot);
-    cachedLogoPng = await sharp(fs.readFileSync(svgPath))
+    const png = await sharp(fs.readFileSync(svgPath))
       .resize(216, 200, {
         fit: 'contain',
         background: { ...hexToRgb(documentColours.white), alpha: 0 },
       })
       .png()
       .toBuffer();
-    return cachedLogoPng;
+    cachedLogoSource = `data:image/png;base64,${png.toString('base64')}`;
+    return cachedLogoSource;
   } catch {
     return null;
   }
@@ -826,13 +883,14 @@ export function textInk(font: DocumentFontName, text: string, size: number): Tex
  * ink, filling the mark's height with one space between each. On the right, the document's
  * title as an eyebrow and its one identifier beneath it in the monospaced face, the title
  * beginning on the same upper edge as the mark. A single brand rule closes the band. Returns
- * the y where content starts.
+ * the y where content starts under it, which is the same line `documentContentTop` names on
+ * every page.
  */
 export async function drawDocumentHeader(
   doc: PDFKit.PDFDocument,
   header: DocumentHeader
 ): Promise<number> {
-  const logo = await getCompanyLogoPng();
+  const logo = await getCompanyLogoSource();
   const lockup = documentHeader;
   const left = documentPage.margin;
   const right = documentPage.width - documentPage.margin;
@@ -938,7 +996,7 @@ export async function drawDocumentHeader(
     .stroke();
   doc.restore();
 
-  return ruleY + lockup.gapAfterRule;
+  return documentContentTop;
 }
 
 /**
@@ -1240,7 +1298,8 @@ export function drawTotalsBar(
   let top = y;
   if (!rowFitsOnPage(top, height, bottom)) {
     doc.addPage();
-    top = documentPage.margin;
+    // A page of its own still opens under the header every page carries.
+    top = documentContentTop;
   }
 
   doc.rect(left, top, right - left, height).fill(documentColours.neutralFill);

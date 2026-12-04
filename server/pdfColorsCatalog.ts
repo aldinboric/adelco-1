@@ -4,16 +4,16 @@
  *
  * White rows held by hairlines horizontal and vertical, the filled brand-blue head with
  * white uppercase labels, statuses as coloured words rather than pills, square corners
- * throughout, and `Page X of Y` on every page.
+ * throughout, and on every page the header band and `Page X of Y`.
  */
 
 import { formatCAD, todayIsoDate } from '../shared/format.ts';
 import {
   contentWidth,
   documentColours,
+  documentContentTop,
   documentFonts,
   documentInsets,
-  documentPage,
   documentSizes,
   documentStatusInk,
   documentTable,
@@ -23,7 +23,6 @@ import {
   createDocument,
   centredTileColumn,
   drawCellText,
-  drawDocumentHeader,
   drawRowBand,
   drawSwatch,
   drawTableHead,
@@ -36,11 +35,13 @@ const HEADER_TITLE = 'Colors Catalog';
 
 export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
   const doc = createDocument();
-  const y = await drawDocumentHeader(doc, {
+  // The header every page carries. The builder declares it once; `finishDocument` stamps it
+  // on this page and on each continuation page alike.
+  const header = {
     title: HEADER_TITLE,
     // A catalog carries no identifier of its own, so its generated date takes that slot.
     identifier: `Generated: ${todayIsoDate()}`,
-  });
+  };
 
   const padX = documentInsets.cell * 2;
   // The Color column reserves the swatch, the gap after it, and both insets.
@@ -115,7 +116,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
     },
   ]);
 
-  let rowTop = drawTableHead(doc, y, columns, documentInsets.cell);
+  let rowTop = drawTableHead(doc, documentContentTop, columns, documentInsets.cell);
 
   const rowHeight = documentTable.rowHeight;
   const cellHeight = rowHeight - documentInsets.cell;
@@ -139,7 +140,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
   colors.forEach((color, index) => {
     if (!rowFitsOnPage(rowTop, rowHeight)) {
       doc.addPage();
-      rowTop = drawTableHead(doc, documentPage.margin, columns, documentInsets.cell);
+      rowTop = drawTableHead(doc, documentContentTop, columns, documentInsets.cell);
     }
 
     // The Color cell is the swatch and the name, on the column's one geometry.
@@ -197,5 +198,5 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
     rowTop += rowHeight;
   });
 
-  return finishDocument(doc);
+  return finishDocument(doc, { header });
 }

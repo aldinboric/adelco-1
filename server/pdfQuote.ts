@@ -2,9 +2,10 @@
  * The Customer Quote / Invoice: the document a customer keeps, the same one for a draft
  * export and an issued quote. It is drawn entirely from `shared/documentStyle.ts` through
  * the shared primitives in `pdfDocument.ts` — the lockup with the generated date in the
- * header's identifier slot, the square metadata card with eyebrow labels and the Quote
- * Number as its ID, the shared table treatment at the quote's own tighter inset, and the one
- * totals bar that `pdfDocument.ts` draws for every document with a total.
+ * header's identifier slot, stamped on every page, the square metadata card with eyebrow
+ * labels and the Quote Number as its ID, the shared table treatment at the quote's own
+ * tighter inset, and the one totals bar that `pdfDocument.ts` draws for every document with
+ * a total.
  *
  * Everything the document says is what it has always said: the same columns, the same Line
  * detail sizes, the same notes, the same Down Payment geometry, the same signature block in
@@ -18,6 +19,7 @@ import { formatMaterialSizeLine } from '../shared/size.ts';
 import {
   contentWidth,
   documentColours,
+  documentContentTop,
   documentFonts,
   documentInsets,
   documentMoney,
@@ -36,7 +38,6 @@ import {
   createDocument,
   centredTileColumn,
   drawCellText,
-  drawDocumentHeader,
   drawEyebrow,
   drawNote,
   drawRowBand,
@@ -175,12 +176,15 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   // note's block free: no row, totalling bar or signature block is fitted past
   // `contentBottom`.
   const contentBottom = footerNoteLayout(doc, FOOTER_NOTE).contentBottom;
-  let y = await drawDocumentHeader(doc, {
+  // The header every page carries: its identifier slot takes the generated date, in the form
+  // the catalogs and the register print — the Quote Number is the metadata card's ID column
+  // instead. `finishDocument` stamps it on the first page and on each continuation page
+  // alike, so the builder only declares it.
+  const header = {
     title: HEADER_TITLE,
-    // The identifier slot carries the generated date, in the form the catalogs and the
-    // register print; the Quote Number is the metadata card's ID column.
     identifier: `Generated: ${todayIsoDate()}`,
-  });
+  };
+  let y = documentContentTop;
 
   // ------------------------------------------------------------------
   // The metadata card: square, its labels set as eyebrows, its values in the faces their
@@ -457,7 +461,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     const isLastLine = i === quote.items.length - 1;
     if (!rowFitsOnPage(y, rowH + (isLastLine ? barHeight : 0), contentBottom)) {
       doc.addPage();
-      y = drawHead(documentPage.margin);
+      y = drawHead(documentContentTop);
     }
 
     // Col 0: the Line's number, in the monospaced face a reader compares digit by digit.
@@ -637,7 +641,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   let payment = noteLayout(doc, PAYMENT_NOTE, closingTop);
   if (!rowFitsOnPage(closingTop, closingHeight(payment.height), contentBottom)) {
     doc.addPage();
-    closingTop = documentPage.margin;
+    closingTop = documentContentTop;
     payment = noteLayout(doc, PAYMENT_NOTE, closingTop);
   }
   drawNote(doc, PAYMENT_NOTE, payment);
@@ -661,5 +665,5 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     drawEyebrow(doc, c.label, c.x, sigY + 5, { width: halfW });
   }
 
-  return finishDocument(doc, FOOTER_NOTE);
+  return finishDocument(doc, { header, footerNote: FOOTER_NOTE });
 }

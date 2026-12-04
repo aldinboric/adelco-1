@@ -5,7 +5,12 @@
 
 import zlib from 'zlib';
 import { describe, expect, it } from 'vitest';
-import { documentTable, pageFooterLabel } from '../shared/documentStyle.ts';
+import {
+  contentWidth,
+  documentContentTop,
+  documentTable,
+  pageFooterLabel,
+} from '../shared/documentStyle.ts';
 import type { MetalColorRow } from './db.ts';
 import { buildColorsPdf } from './pdfColorsCatalog.ts';
 import { createDocument } from './pdfDocument.ts';
@@ -66,10 +71,27 @@ describe('the Colors catalog', () => {
     const pages = printedText(pdf);
     expect(pageCount(pdf)).toBe(pages.length);
     expect(pages.length).toBeGreaterThan(1);
-    // Every page carries the one footer, reporting the page count the document actually has.
+    // Every page carries the one footer, reporting the page count the document actually has —
+    // and the one header: the lockup, the title and the generated date, on the first page and
+    // on each continuation page alike.
     pages.forEach((page, i) => {
       expect(page).toContain(pageFooterLabel(i + 1, pages.length));
+      expect(page).toContain('AdelCo Inc.');
+      expect(page).toContain('Office: (604) 676 2155');
+      expect(page).toContain('COLORS CATALOG');
+      expect(page).toMatch(/Generated: \d{4}-\d{2}-\d{2}/);
     });
+
+    // The table head a continuation page repeats opens under that header, not at the top edge.
+    const headOf = (rects: ReturnType<typeof paintedRects>[number]) =>
+      rects.find(
+        (rect) =>
+          Math.abs(rect.h - documentTable.headHeight) < 0.01 &&
+          Math.abs(rect.w - contentWidth()) < 0.01
+      );
+    for (const page of paintedRects(pdf)) {
+      expect(headOf(page)?.y).toBeCloseTo(documentContentTop, 2);
+    }
   });
 
   it('still renders an empty list', async () => {

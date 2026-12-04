@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   contentWidth,
   documentColours,
+  documentContentTop,
   documentFontFaces,
   documentFonts,
   documentHeader,
@@ -21,6 +22,7 @@ import {
 import {
   createDocument,
   documentText,
+  drawCellText,
   drawDocumentHeader,
   drawRowBand,
   drawTableHead,
@@ -28,6 +30,7 @@ import {
   finishDocument,
   fitColumns,
   footerNoteLayout,
+  measureCellHeight,
   rowFitsOnPage,
   textForCoverage,
   textInk,
@@ -84,9 +87,10 @@ describe('the page', () => {
 describe('the totals bar', () => {
   it('starts a new page rather than being split when it does not fit', () => {
     const doc = createDocument();
-    // A bar that would cross the bottom margin: it moves to the top of a new page, whole.
+    // A bar that would cross the bottom margin: it moves to the top of a new page, whole —
+    // under the header that page carries like every other.
     const moved = drawTotalsBar(doc, bar('Grand Total'), tableBreakGuardY - documentTotalsBar.height + 1);
-    expect(moved.top).toBe(documentPage.margin);
+    expect(moved.top).toBe(documentContentTop);
     expect(moved.bottom - moved.top).toBe(documentTotalsBar.height);
   });
 
@@ -305,7 +309,7 @@ describe('the page footer', () => {
   it('closes the document with the note on its last page, its address linked and green', async () => {
     const doc = createDocument();
     doc.addPage();
-    const pdf = await finishDocument(doc, note);
+    const pdf = await finishDocument(doc, { footerNote: note });
 
     const pages = textRuns(pdf);
     expect(pages).toHaveLength(2);
@@ -375,8 +379,77 @@ describe('the page footer', () => {
     expect(rowFitsOnPage(layout.contentBottom, 1, layout.contentBottom)).toBe(false);
 
     // Every line reaches the page, word for word — the address as the green tail it is drawn as.
-    const printed = noteRuns(textRuns(await finishDocument(doc, long))[0]);
+    const printed = noteRuns(textRuns(await finishDocument(doc, { footerNote: long }))[0]);
     expect(printed.map((run) => run.text).join(' ')).toBe(`${long.text}${long.link.text}`.trim());
     expect(printed[printed.length - 1].ink).toBe(documentColours.brandGreen.toUpperCase());
+  });
+});
+
+describe('the header every page carries', () => {
+  const header = { title: 'Colors Catalog', identifier: 'Generated: 2026-01-01' };
+  /** Everything the band prints: the lockup's four parts, the title and the identifier. */
+  const parts = [
+    'AdelCo Inc.',
+    'WorkSafeBC: 201 255 418',
+    'Office: (604) 676 2155',
+    'WhatsApp: (604) 369 9634',
+    'COLORS CATALOG',
+    'Generated: 2026-01-01',
+  ];
+
+  it('opens a page’s content on the one line every page starts at', async () => {
+    const doc = createDocument();
+    expect(await drawDocumentHeader(doc, header)).toBe(documentContentTop);
+    // The band closes on the rule above that line, so nothing of it sits over the content.
+    expect(documentHeader.top + documentHeader.ruleOffset).toBeLessThan(documentContentTop);
+  });
+
+  it('stamps the one declared header on the first page and on every page after it', async () => {
+    const doc = createDocument();
+    doc.addPage();
+    doc.addPage();
+    const pages = textRuns(await finishDocument(doc, { header }));
+    expect(pages).toHaveLength(3);
+
+    // Each part on the line it is set on, page by page: a page a document breaks onto opens
+    // exactly as the page before it did, rather than starting under a bare table head.
+    const baselines = pages.map((runs) =>
+      parts.map((part) => {
+        const run = runs.find((candidate) => candidate.text === part);
+        expect(run, part).toBeDefined();
+        return run!.y;
+      })
+    );
+    for (const page of baselines) expect(page).toEqual(baselines[0]);
+  });
+});
+
+describe('a cell', () => {
+  it('keeps the last line of a text it has to cut inside its band', async () => {
+    const doc = createDocument();
+    const rowTop = 200;
+    const bandHeight = 70;
+    const text = 'Install below the existing soffit, overlapping the old flashing by two inches. '.repeat(
+      20
+    );
+    doc.font(documentFonts.body).fontSize(documentSizes.tableBody);
+    // More text than the band holds: the cell cuts it, as a table does at the foot of a page.
+    expect(measureCellHeight(doc, text, { width: 220 })).toBeGreaterThan(bandHeight);
+
+    drawCellText(doc, text, documentPage.margin, rowTop, bandHeight, {
+      width: 220,
+      height: bandHeight - 8,
+      ellipsis: true,
+    });
+    // The cell's own lines: the page number beneath the rule is not part of the band.
+    const runs = textRuns(await finishDocument(doc))[0].filter(
+      (run) => run.size === documentSizes.tableBody
+    );
+    expect(runs.length).toBeGreaterThan(1);
+    for (const run of runs) {
+      // `run.y` is the baseline, from the page's bottom edge: no line of the cell — its
+      // descenders included — reaches past the band's own last point.
+      expect(documentPage.height - run.y + run.size * 0.2).toBeLessThanOrEqual(rowTop + bandHeight);
+    }
   });
 });

@@ -134,6 +134,13 @@ describe('the Customer Quote / Invoice', () => {
     // Continuation pages repeat the table's head and carry the footer.
     expect(pages[1]).toContain('Linear');
     expect(pages[1]).toMatch(/Page 2 of \d+/);
+    // Every page opens with the same header, so a continuation page reads as the quote and
+    // not as a table that lost its letterhead.
+    for (const page of pages) {
+      expect(page).toContain('AdelCo Inc.');
+      expect(page).toContain('CUSTOMER QUOTE / INVOICE');
+      expect(page).toMatch(/Generated: \d{4}-\d{2}-\d{2}/);
+    }
     // Every page carries the page number; the warranty note closes the last page only.
     for (const page of pages) {
       expect(page).toMatch(new RegExp(`Page \\d+ of ${pages.length}`));

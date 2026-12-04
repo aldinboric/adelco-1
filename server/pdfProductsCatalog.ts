@@ -2,10 +2,12 @@
  * The Products catalog: the second document drawn entirely from `shared/documentStyle.ts`,
  * through the shared primitives in `pdfDocument.ts`.
  *
- * Its six columns are the ones it has always printed, with every figure unchanged. What
- * the shared roles fix here is the old contradiction between measurement and drawing: a
- * cell is now measured in exactly the family, size and width that draw it, so a Product
- * with several Material Types and several Sizes wraps inside its column instead of past it.
+ * Every page opens under the one header band, which `finishDocument` stamps for all three
+ * documents. Its six columns are the ones it has always printed, with every figure
+ * unchanged. What the shared roles fix here is the old contradiction between measurement and
+ * drawing: a cell is now measured in exactly the family, size and width that draw it, so a
+ * Product with several Material Types and several Sizes wraps inside its column instead of
+ * past it.
  */
 
 import { formatCAD, todayIsoDate } from '../shared/format.ts';
@@ -14,9 +16,9 @@ import { type ProductStatus, productStatus, productStatusLabel } from '../shared
 import {
   contentWidth,
   documentColours,
+  documentContentTop,
   documentFonts,
   documentInsets,
-  documentPage,
   documentSizes,
   documentStatusInk,
   documentTable,
@@ -28,7 +30,6 @@ import {
   createDocument,
   centredTileColumn,
   drawCellText,
-  drawDocumentHeader,
   drawRowBand,
   drawTableHead,
   drawThumbnail,
@@ -95,11 +96,13 @@ const CELL_OF: Array<(p: MetalProductWithMaterials, index: number) => DocumentCe
 
 export async function buildProductsPdf(products: MetalProductWithMaterials[]): Promise<Buffer> {
   const doc = createDocument();
-  const y = await drawDocumentHeader(doc, {
+  // The header every page carries. The builder declares it once; `finishDocument` stamps it
+  // on this page and on each continuation page alike.
+  const header = {
     title: HEADER_TITLE,
     // A catalog carries no identifier of its own, so its generated date takes that slot.
     identifier: `Generated: ${todayIsoDate()}`,
-  });
+  };
 
   const padX = documentInsets.cell * 2;
   // The Product column reserves its thumbnail, the gap after it, and both insets.
@@ -169,7 +172,7 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
     },
   ]);
 
-  let rowTop = drawTableHead(doc, y, columns, documentInsets.cell);
+  let rowTop = drawTableHead(doc, documentContentTop, columns, documentInsets.cell);
 
   // Pre-load all thumbnails in parallel (sharp is async) before the row loop.
   const productImageBuffers = await Promise.all(
@@ -222,7 +225,7 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
 
     if (!rowFitsOnPage(rowTop, rowHeight)) {
       doc.addPage();
-      rowTop = drawTableHead(doc, documentPage.margin, columns, documentInsets.cell);
+      rowTop = drawTableHead(doc, documentContentTop, columns, documentInsets.cell);
     }
 
     const cellHeight = rowHeight - documentInsets.cell;
@@ -269,5 +272,5 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
     rowTop += rowHeight;
   }
 
-  return finishDocument(doc);
+  return finishDocument(doc, { header });
 }

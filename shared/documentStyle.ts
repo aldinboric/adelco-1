@@ -207,6 +207,15 @@ export const documentHeader = {
   gapAfterRule: 14,
 } as const;
 
+/**
+ * Where a page's content starts: the header band's rule plus the air it leaves beneath it.
+ * The band is stamped on every page — the first and each continuation alike — so nothing a
+ * document draws may begin above this line, and a table that breaks to a new page keeps its
+ * head at the height the first page sets it at.
+ */
+export const documentContentTop =
+  documentHeader.top + documentHeader.ruleOffset + documentHeader.gapAfterRule;
+
 export const documentTable = {
   headHeight: 28,
   rowHeight: 28,
@@ -229,16 +238,16 @@ export const documentMoney = {
 } as const;
 
 /**
- * The tallest a row can be on a fresh page: from the top margin to the page-break guard,
- * less the table head that a continuation page repeats above it. A row that would grow past
- * this cannot fit on any page, so its content is capped to it rather than drawn off the
- * bottom of the page.
+ * The tallest a row can be on a fresh page: from the content top — the header every page
+ * carries is stamped above it — to the page-break guard, less the table head a continuation
+ * page repeats above it. A row that would grow past this cannot fit on any page, so its
+ * content is capped to it rather than drawn off the bottom of the page.
  *
  * `bottom` is where the page's content has to stop: the break guard, unless the document
  * keeps a block of its own above the footer rule — the quote's note — and hands it down.
  */
 export function maxRowHeight(bottom: number = tableBreakGuardY): number {
-  return bottom - documentPage.margin - documentTable.headHeight;
+  return bottom - documentContentTop - documentTable.headHeight;
 }
 
 /** A row's height from what it holds: never below `minHeight`, never taller than a page. */

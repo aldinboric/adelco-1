@@ -21,7 +21,7 @@ import {
 import type { MetalColorRow } from './db.ts';
 import {
   createDocument,
-  centredTileCell,
+  centredTileColumn,
   drawCellText,
   drawDocumentHeader,
   drawRowBand,
@@ -120,17 +120,29 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
   const rowHeight = documentTable.rowHeight;
   const cellHeight = rowHeight - documentInsets.cell;
 
+  // One geometry for the whole Color column, measured from every color's name — never row by
+  // row. Centred per row, each row's block is as wide as its own name, so a color with a
+  // shorter name sets its swatch further right and the swatches step down the column. The
+  // widest name instead sets the block for the column, the way the Customer Quote's Color
+  // column sets them: every swatch starts on one left edge, every name centres in one text box.
+  const swatch = documentTable.swatch;
+  const colorCell = centredTileColumn(
+    doc,
+    columns[1],
+    documentInsets.cell,
+    swatch,
+    colors.map((color) => [
+      { text: color.name, font: documentFonts.body, size: documentSizes.tableBody },
+    ])
+  );
+
   colors.forEach((color, index) => {
     if (!rowFitsOnPage(rowTop, rowHeight)) {
       doc.addPage();
       rowTop = drawTableHead(doc, documentPage.margin, columns, documentInsets.cell);
     }
 
-    // The Color cell is the swatch and the name, one block centred in its column.
-    const swatch = documentTable.swatch;
-    const colorCell = centredTileCell(doc, columns[1], documentInsets.cell, swatch, [
-      { text: color.name, font: documentFonts.body, size: documentSizes.tableBody },
-    ]);
+    // The Color cell is the swatch and the name, on the column's one geometry.
     drawSwatch(doc, colorCell.tileX, rowTop + (rowHeight - swatch.height) / 2, color.hex_code);
 
     const ink = color.is_available ? documentColours.textDark : documentColours.unavailableInk;

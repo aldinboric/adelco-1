@@ -379,7 +379,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       headerFont,
       headerSize,
       // The bar's totals land in this column too, so they are fitted with it: the widest figure
-      // that prints here sets the column, and every figure below starts on its left edge.
+      // that prints here sets the column, and every figure below ends on its right edge.
       cells: totalPriceFigures.map((cents) => ({ ...money, text: formatCAD(cents) })),
     },
   ];
@@ -387,17 +387,19 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const cols: DocumentColumn[] = fitColumns(doc, contentWidth(), specs);
 
   /**
-   * The one left edge every figure in the Total Price column starts on: the widest of them —
-   * a Line's own total or the bar's — centred in the column, and the rest aligned to it. Centred
-   * one by one, each amount is its own island and the digits step in from the column's edge.
+   * The one right edge every figure in the Total Price column ends on, and the widest of them
+   * — a Line's own total or the bar's — sets it: that figure keeps the column's own place and
+   * every shorter one ends on its right edge, so the amounts read as one column of figures and
+   * a reader compares them from the last digit back. Left edges alone would let a short amount
+   * run out short of the rest.
    */
   doc.font(documentFonts.mono).fontSize(documentSizes.money);
   const widestFigure = totalPriceFigures.reduce((widest, cents) => {
     const { symbol, digits } = splitCAD(formatCAD(cents));
     return Math.max(widest, doc.widthOfString(symbol) + MONEY_SYMBOL_GAP + doc.widthOfString(digits));
   }, 0);
-  const totalFigureX =
-    cols[6].x + documentInsets.cellDense + (cols[6].w - PAD_X - widestFigure) / 2;
+  const totalFigureRight =
+    cols[6].x + documentInsets.cellDense + (cols[6].w - PAD_X + widestFigure) / 2;
 
   const drawHead = (topY: number) => drawTableHead(doc, topY, cols, documentInsets.cellDense);
   y = drawHead(y);
@@ -590,17 +592,20 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       });
     }
 
-    // Col 6: the Line total — every figure in the column starts on the column's one left edge,
+    // Col 6: the Line total — every figure in the column ends on the column's one right edge,
     // the currency symbol a hair off its digits.
     doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.brandGreen);
     const { symbol, digits } = splitCAD(formatCAD(item.line_total_cents));
-    drawCellText(doc, symbol, totalFigureX, y, rowH, {
-      width: doc.widthOfString(symbol) + 0.6,
+    const symbolW = doc.widthOfString(symbol);
+    const digitsW = doc.widthOfString(digits);
+    const figureX = totalFigureRight - (symbolW + MONEY_SYMBOL_GAP + digitsW);
+    drawCellText(doc, symbol, figureX, y, rowH, {
+      width: symbolW + 0.6,
       align: 'left',
       height: rowH - 6,
     });
-    drawCellText(doc, digits, totalFigureX + doc.widthOfString(symbol) + MONEY_SYMBOL_GAP, y, rowH, {
-      width: doc.widthOfString(digits) + 0.6,
+    drawCellText(doc, digits, figureX + symbolW + MONEY_SYMBOL_GAP, y, rowH, {
+      width: digitsW + 0.6,
       align: 'left',
       height: rowH - 6,
     });
@@ -620,7 +625,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     })} lf total`,
     lines: grandTotalLines,
   };
-  const totals = drawTotalsBar(doc, bar, y, contentBottom, { amountX: totalFigureX });
+  const totals = drawTotalsBar(doc, bar, y, contentBottom, { amountRight: totalFigureRight });
 
   // ------------------------------------------------------------------
   // The closing block, on the page the table ends on: the payment note the same gap under the

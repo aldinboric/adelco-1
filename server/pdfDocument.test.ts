@@ -176,9 +176,10 @@ describe('the table head', () => {
   it('fits a column to its label as the head prints it, tracking included', async () => {
     const doc = createDocument();
     const label = 'Additional\nCosts';
-    // The head prints the label upper-cased and tracked; the fit has to reserve exactly that.
+    // The head prints the label as the column declares it, tracked; the fit has to reserve
+    // exactly that.
     doc.font(documentFonts.bodySemibold).fontSize(documentSizes.tableHeadLabel);
-    const printed = label.toUpperCase().split('\n')[0];
+    const printed = label.split('\n')[0];
     const needed = doc.widthOfString(printed) + documentTracking.tableHeadLabel * printed.length;
 
     // The tightest page there is: the column is forced down to its own label's floor.
@@ -191,8 +192,8 @@ describe('the table head', () => {
     const words = textRuns(await finishDocument(doc))
       .flat()
       .map((run) => run.text);
-    expect(words).toEqual(expect.arrayContaining(['ADDITIONAL', 'COSTS']));
-    expect(words).not.toContain('ADDITION');
+    expect(words).toEqual(expect.arrayContaining(['Additional', 'Costs']));
+    expect(words).not.toContain('Additio');
   });
 });
 

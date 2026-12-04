@@ -3,14 +3,15 @@
 // one spans several, and a Preview product's status reaches the page as the word Preview.
 
 import { describe, expect, it } from 'vitest';
-import { documentPage, pageFooterLabel } from '../shared/documentStyle.ts';
+import { documentPage, documentTable, pageFooterLabel } from '../shared/documentStyle.ts';
 import type {
   MetalProductWithMaterials,
   MaterialTypeWithSizes,
   ProductMaterialSizeRow,
 } from './db.ts';
 import { buildProductsPdf } from './pdfProductsCatalog.ts';
-import { pageCount, printedText, runsBelow } from './testPdfText.ts';
+import { createDocument } from './pdfDocument.ts';
+import { pageCount, paintedRects, printedText, runsBelow, textRuns } from './testPdfText.ts';
 
 const size: ProductMaterialSizeRow = {
   id: 1,
@@ -98,7 +99,7 @@ describe('the Products catalog', () => {
     expect(pageCount(pdf)).toBe(pages.length);
     expect(pages.length).toBeGreaterThan(1);
     // Continuation pages carry the repeated table head and the page footer, counting every page.
-    expect(pages[1]).toContain('MATERIAL TYPE');
+    expect(pages[1]).toContain('Material Type');
     pages.forEach((page, i) => {
       expect(page).toContain(pageFooterLabel(i + 1, pages.length));
     });
@@ -125,6 +126,39 @@ describe('the Products catalog', () => {
       product(0, { name: 'Everything', materials: manyMaterials }),
     ]);
     expect(runsBelow(pdf, documentPage.margin)).toEqual([]);
+  });
+
+  it('lines the thumbnails up on one left edge, each name centred in the same box', async () => {
+    // Two Products whose names are different lengths. Measured row by row, each row's block is
+    // as wide as its own name, so the shorter one sets its thumbnail further right and the
+    // tiles step down the column — the Customer Quote's Product column sets them on one
+    // geometry instead, and this catalog reads the same.
+    const pdf = await buildProductsPdf([
+      product(0, { name: 'Fascia' }),
+      product(1, { name: 'Soffit Vented Aluminium' }),
+    ]);
+    const thumbnail = documentTable.thumbnail;
+    const thumbnails = paintedRects(pdf)
+      .flat()
+      .filter(
+        (rect) =>
+          rect.stroked &&
+          Math.abs(rect.w - thumbnail.width) < 0.01 &&
+          Math.abs(rect.h - thumbnail.height) < 0.01
+      );
+    expect(thumbnails).toHaveLength(2);
+    expect(thumbnails[1].x).toBeCloseTo(thumbnails[0].x, 2);
+
+    // The names keep centring in the one text box that block leaves beside the thumbnails.
+    const runs = textRuns(pdf).flat();
+    const probe = createDocument();
+    const centreOf = (text: string) => {
+      const run = runs.find((printed) => printed.text === text);
+      expect(run, text).toBeDefined();
+      probe.font(run!.family).fontSize(run!.size);
+      return run!.x + probe.widthOfString(text) / 2;
+    };
+    expect(centreOf('Fascia')).toBeCloseTo(centreOf('Soffit Vented Aluminium'), 2);
   });
 });
 

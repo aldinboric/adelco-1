@@ -132,7 +132,7 @@ describe('the Customer Quote / Invoice', () => {
     expect(pages[pages.length - 1]).toContain('GRAND TOTAL');
     expect(pages[pages.length - 1]).toContain('lf total');
     // Continuation pages repeat the table's head and carry the footer.
-    expect(pages[1]).toContain('LINEAR');
+    expect(pages[1]).toContain('Linear');
     expect(pages[1]).toMatch(/Page 2 of \d+/);
     // Every page carries the page number; the warranty note closes the last page only.
     for (const page of pages) {
@@ -322,6 +322,45 @@ describe('the Customer Quote / Invoice', () => {
     }
   });
 
+  it('ends every Total Price figure on the widest one’s right edge, the bar’s totals with them', async () => {
+    // Two Lines whose totals differ in length — $2,011.98 beside $75.00 — under a Grand Total of
+    // $2,086.98. Each figure is set as its currency symbol and its digits, so the pair is read as
+    // the two runs the cell draws.
+    const pdf = await buildSingleQuotePdf(
+      quote({
+        total_cents: 208_698,
+        items: [item(0, { line_total_cents: 201_198 }), item(1, { line_total_cents: 7_500 })],
+      })
+    );
+    const runs = textRuns(pdf).flat();
+    const probe = createDocument();
+    const figure = (digits: string) => {
+      const at = runs.findIndex((run) => run.text === digits);
+      expect(at, digits).toBeGreaterThan(0);
+      expect(runs[at - 1].text, digits).toBe('$');
+      const box = (run: (typeof runs)[number]) => {
+        probe.font(run.family).fontSize(run.size);
+        return { left: run.x, right: run.x + probe.widthOfString(run.text) };
+      };
+      return { symbol: box(runs[at - 1]), digits: box(runs[at]) };
+    };
+
+    const widest = figure('2,086.98');
+    const long = figure('2,011.98');
+    const short = figure('75.00');
+    // The widest figure — the Grand Total, which the bar prints — sets one right edge, and every
+    // figure in the column ends on it: the amounts read as one column, last digit to last digit.
+    for (const other of [long, short]) {
+      expect(other.digits.right).toBeCloseTo(widest.digits.right, 2);
+    }
+    // The currency symbol travels with its own figure, so the shorter amount starts further
+    // right instead of beginning where the others begin.
+    expect(short.symbol.left).toBeGreaterThan(widest.symbol.left);
+    expect(short.digits.left).toBeGreaterThan(widest.digits.left);
+    // The whole column stays inside the table's right margin.
+    expect(widest.digits.right).toBeLessThanOrEqual(documentPage.width - documentPage.margin);
+  });
+
   it('prints the Senior Discount beneath the Grand Total, both amounts intact', async () => {
     // $60.00 total, 20% off: $12.00 off, $48.00 reduced — the two printed amounts add back to
     // the total. A worked example, independent of how the builder computes them.
@@ -342,13 +381,13 @@ describe('the Customer Quote / Invoice', () => {
     // it spills out of the band: each declared line has to survive as its own word.
     const pdf = await buildSingleQuotePdf(quote());
     const words = textRuns(pdf)[0].map((run) => run.text);
-    expect(words).toContain('LINEAR');
-    expect(words).toContain('FEET');
-    expect(words).toContain('ADDITIONAL');
-    expect(words).toContain('COSTS');
+    expect(words).toContain('Linear');
+    expect(words).toContain('Feet');
+    expect(words).toContain('Additional');
+    expect(words).toContain('Costs');
     // A fragment would mean the fit was measured without the tracking the head prints in.
-    expect(words).not.toContain('LINEA');
-    expect(words).not.toContain('ADDITION');
+    expect(words).not.toContain('Line');
+    expect(words).not.toContain('Additio');
   });
 
   it('lines the thumbnails and the swatches up down the table, the text still centred', async () => {

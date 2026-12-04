@@ -491,11 +491,11 @@ export function fitColumns(
 ): DocumentColumn[] {
   const headerWidths = specs.map(
     (spec) =>
-      // The head prints its label upper-cased, which is wider than the mixed-case label it
-      // was written as, so the fit measures the words that actually land in the band.
+      // The head prints its label in the case the column declares it, so the fit measures
+      // exactly the words that land in the band.
       measureTextWidth(
         doc,
-        spec.label.toUpperCase(),
+        spec.label,
         spec.headerFont,
         spec.headerSize,
         documentTracking.tableHeadLabel
@@ -640,17 +640,6 @@ export function centredTileColumn(
   const textW = Math.min(available, widest + 0.5);
   const tileX = column.x + Math.max(inset, (column.w - (tile.width + tile.gap + textW)) / 2);
   return { tileX, textX: tileX + tile.width + tile.gap, textW };
-}
-
-/** One row of a tile column: the column's geometry, measured from that row's lines alone. */
-export function centredTileCell(
-  doc: PDFKit.PDFDocument,
-  column: DocumentColumn,
-  inset: number,
-  tile: { width: number; gap: number },
-  lines: ReadonlyArray<DocumentCell>
-): CentredTileCell {
-  return centredTileColumn(doc, column, inset, tile, [lines]);
 }
 
 /**
@@ -980,11 +969,12 @@ function drawColumnDividers(
 }
 
 /**
- * The filled brand-blue head band: white uppercase labels at the shared size, with tracking
- * wider than body text and dividers in the darker blue. A label is drawn on the lines it
- * declares ("Linear" / "Feet") within the table's own cell inset — `documentInsets.cell`, or
- * the quote's denser one — and settles where its column's cells do: centred over them. The
- * columns were fitted to these very words, so no label is ever re-wrapped inside the band.
+ * The filled brand-blue head band: white labels at the shared size, set in the case the column
+ * declares them — a word's first letter capital, the rest lower — with tracking wider than body
+ * text and dividers in the darker blue. A label is drawn on the lines it declares ("Linear" /
+ * "Feet") within the table's own cell inset — `documentInsets.cell`, or the quote's denser one —
+ * and settles where its column's cells do: centred over them. The columns were fitted to these
+ * very words, so no label is ever re-wrapped inside the band.
  * Returns the y of the first row.
  */
 export function drawTableHead(
@@ -1006,7 +996,7 @@ export function drawTableHead(
   const tracking = documentTracking.tableHeadLabel;
   const lineHeight = doc.currentLineHeight(true);
   for (const column of columns) {
-    const lines = column.label.toUpperCase().split('\n');
+    const lines = column.label.split('\n');
     const blockHeight = lines.length * lineHeight;
     const blockTop = bandTextTop(topY, documentTable.headHeight, blockHeight);
     const innerWidth = column.w - inset * 2;
@@ -1104,11 +1094,7 @@ export function totalsBarHeight(bar: DocumentTotalsBar): number {
 /** What one totals block takes across the bar, in the face and size it prints in. */
 interface TotalsBlock {
   labelW: number;
-  digitsW: number;
-  symbolW: number;
   colonW: number;
-  /** What the label, colon and their gaps take left of the currency symbol. */
-  labelInset: number;
   /** The whole block: label, colon, symbol and digits, with one gap between each. */
   width: number;
 }
@@ -1146,10 +1132,7 @@ function measureTotalsBlock(
 
   return {
     labelW,
-    digitsW,
-    symbolW,
     colonW,
-    labelInset: labelW + colonW + gap * 2,
     width: labelW + colonW + symbolW + documentMoney.symbolGap + digitsW + gap * 2,
   };
 }
@@ -1159,20 +1142,20 @@ function measureTotalsBlock(
  * — `GRAND TOTAL : $600.00`, with the Senior Discount's two-line pair beneath it when one was
  * agreed. The label and its colon are set in the semibold cut, the currency symbol and the
  * digits in the monospaced cut at the same size the table's TOTAL column prints — a reader's
- * eye carries from the column's figure to the total it adds up to, and two amounts of equal
- * length end on the same edge. Everything on the line is inked in the brand green. Every line's
- * colon, symbol and leading digit share their x positions, so the block reads as one table
- * whether it carries one line or two. The amounts end flush with the bar's right edge, or start
- * on the left edge the document anchors them on, so the totals line up with the column above
- * them. When the bar leaves the block too little room, every line shrinks together rather than
- * colliding and the block falls back to the right edge; both amounts print at the size the
- * tokens give them otherwise. Because the layout is measured on that one shape, a total prints
- * at the same size with the discount line as without it.
+ * eye carries from the column's figure to the total it adds up to, and every amount ends on the
+ * one right edge. Everything on the line is inked in the brand green. Every line's amount ends
+ * on that shared edge, and its colon, symbol and label follow the amount, so the block reads as
+ * one column of figures whether it carries one line or two. The amounts end flush with the
+ * bar's right edge, or on the right edge the document anchors them on, so the totals line up
+ * with the column above them. When the bar leaves the block too little room, every line shrinks
+ * together rather than colliding and the block falls back to the bar's right edge; the amounts
+ * print at the size the tokens give them otherwise. Because the layout is measured on that one
+ * shape, a total prints at the same size with the discount line as without it.
  */
 function drawTotalsLines(
   doc: PDFKit.PDFDocument,
   lines: readonly TotalsBarLine[],
-  box: { x: number; blockRight: number; amountX?: number; top: number; height: number }
+  box: { x: number; blockRight: number; amountRight?: number; top: number; height: number }
 ): void {
   const { gap, lineStep } = documentTotalsBar;
   // The labels in the semibold sans, the amounts in the monospaced cut the TOTAL column prints;
@@ -1187,7 +1170,7 @@ function drawTotalsLines(
   const groupTop = box.top + (box.height - rowH * lines.length) / 2;
 
   // The amounts are split from the project's single money format so the currency symbol
-  // gets its own x position and the digits start at a shared one.
+  // gets its own x position and the digits end on a shared one.
   const money = lines.map((line) => splitCAD(formatCAD(line.amountCents)));
   const symbol = money[0].symbol;
   const digits = money.map((part) => part.digits);
@@ -1195,20 +1178,25 @@ function drawTotalsLines(
   const availableW = box.blockRight - box.x;
   const natural = measureTotalsBlock(doc, lines);
   const scale = natural.width > availableW ? Math.max(0.6, availableW / natural.width) : 1;
-  const { labelW, digitsW, symbolW, colonW } =
-    scale === 1 ? natural : measureTotalsBlock(doc, lines, scale);
+  const { labelW, colonW } = scale === 1 ? natural : measureTotalsBlock(doc, lines, scale);
 
-  // Amounts on the anchored left edge when the block fits as it was measured; otherwise the
-  // block shrinks and keeps its amounts flush with the right edge.
-  const anchor = scale === 1 ? box.amountX : undefined;
-  const symbolX = anchor ?? box.blockRight - digitsW - documentMoney.symbolGap - symbolW;
-  const digitsX = symbolX + documentMoney.symbolGap + symbolW;
-  const colonX = symbolX - gap - colonW;
-  const labelRight = colonX - gap;
+  // The one edge every amount ends on: the right edge the document anchors it on, or the bar's
+  // own when it anchors none. A block that had to shrink keeps to the bar's edge.
+  const figureRight = scale === 1 && box.amountRight !== undefined ? box.amountRight : box.blockRight;
 
   lines.forEach((line, i) => {
     const rowTop = groupTop + rowH * i;
     const rowText = { height: rowH - 2, lineBreak: false } as const;
+
+    // Each figure ends on that edge, so the symbol and the colon before it step right for the
+    // shorter amounts and the block still reads as one column of figures.
+    doc.font(amountFont).fontSize(size * scale);
+    const symbolW = doc.widthOfString(symbol);
+    const lineDigitsW = doc.widthOfString(digits[i]);
+    const digitsX = figureRight - lineDigitsW;
+    const symbolX = digitsX - documentMoney.symbolGap - symbolW;
+    const colonX = symbolX - gap - colonW;
+    const labelRight = colonX - gap;
 
     doc.font(labelFont).fontSize(size * scale).fillColor(ink);
     drawCellText(doc, line.label.toUpperCase(), labelRight - labelW, rowTop, rowH, {
@@ -1223,7 +1211,7 @@ function drawTotalsLines(
     // prints, so the column's figure and the total it adds up to are set alike.
     doc.font(amountFont);
     drawCellText(doc, symbol, symbolX, rowTop, rowH, { ...rowText, width: symbolW + 2 });
-    drawCellText(doc, digits[i], digitsX, rowTop, rowH, { ...rowText, width: digitsW + 2 });
+    drawCellText(doc, digits[i], digitsX, rowTop, rowH, { ...rowText, width: lineDigitsW + 2 });
   });
 }
 
@@ -1233,8 +1221,8 @@ function drawTotalsLines(
  * heavier brand-blue rule along the top and hairlines closing the other three edges.
  *
  * The totals are laid out first, flush with the bar's right edge at the size the tokens give
- * them — or, when the document anchors them with `amountX`, starting on that left edge so the
- * totals sit under the column of figures they add up. The summary takes whatever the bar has
+ * them — or, when the document anchors them with `amountRight`, ending on that right edge so
+ * the totals sit in the column of figures they add up. The summary takes whatever the bar has
  * left and ellipsises into it. A bar too narrow for both is the only case where the totals
  * shrink. The bar never straddles a page break: when it does not fit, it starts a new page.
  * Returns where the bar was drawn, top and bottom — the top because a break may have moved it.
@@ -1244,7 +1232,7 @@ export function drawTotalsBar(
   bar: DocumentTotalsBar,
   y: number,
   bottom: number = tableBreakGuardY,
-  layout: { amountX?: number } = {}
+  layout: { amountRight?: number } = {}
 ): { top: number; bottom: number } {
   const height = totalsBarHeight(bar);
   const left = documentPage.margin;
@@ -1284,15 +1272,9 @@ export function drawTotalsBar(
   const { gap } = documentTotalsBar;
   const natural = measureTotalsBlock(doc, bar.lines);
   // The amounts end flush with the bar's right edge, unless the document anchors them on a
-  // left edge of its own — the Total Price column's — and the labels then hang before them.
-  const blockRight =
-    layout.amountX === undefined
-      ? right - pad
-      : layout.amountX + natural.symbolW + documentMoney.symbolGap + natural.digitsW;
-  const totalsX = Math.max(
-    left + pad,
-    layout.amountX === undefined ? blockRight - natural.width : layout.amountX - natural.labelInset
-  );
+  // right edge of its own — the Total Price column's — and the labels then hang before them.
+  const blockRight = layout.amountRight ?? right - pad;
+  const totalsX = Math.max(left + pad, blockRight - natural.width);
 
   doc
     .font(documentFonts.body)
@@ -1307,7 +1289,7 @@ export function drawTotalsBar(
   drawTotalsLines(doc, bar.lines, {
     x: totalsX,
     blockRight,
-    amountX: layout.amountX,
+    amountRight: layout.amountRight,
     top,
     height,
   });

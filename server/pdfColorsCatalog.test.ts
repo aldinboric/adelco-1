@@ -5,10 +5,11 @@
 
 import zlib from 'zlib';
 import { describe, expect, it } from 'vitest';
-import { pageFooterLabel } from '../shared/documentStyle.ts';
+import { documentTable, pageFooterLabel } from '../shared/documentStyle.ts';
 import type { MetalColorRow } from './db.ts';
 import { buildColorsPdf } from './pdfColorsCatalog.ts';
-import { pageCount, printedText } from './testPdfText.ts';
+import { createDocument } from './pdfDocument.ts';
+import { pageCount, paintedRects, printedText, textRuns } from './testPdfText.ts';
 
 function color(index: number, name: string, over: Partial<MetalColorRow> = {}): MetalColorRow {
   return {
@@ -92,5 +93,35 @@ describe('the Colors catalog', () => {
     expect(maps).toContain('<0111>');
     expect(maps).toContain('<0160>');
     expect(maps).toContain('<0161>');
+  });
+
+  it('lines the swatches up on one left edge, each name centred in the same box', async () => {
+    // Two colors whose names are different lengths. Measured row by row, each row's block is as
+    // wide as its own name, so the shorter one sets its swatch further right and the swatches
+    // step down the column — the Customer Quote's Color column sets them on one geometry
+    // instead, and this catalog reads the same.
+    const pdf = await buildColorsPdf([color(0, 'Charcoal'), color(1, 'Sandstone Limestone Grey')]);
+    const swatch = documentTable.swatch;
+    const swatches = paintedRects(pdf)
+      .flat()
+      .filter(
+        (rect) =>
+          rect.stroked &&
+          Math.abs(rect.w - swatch.width) < 0.01 &&
+          Math.abs(rect.h - swatch.height) < 0.01
+      );
+    expect(swatches).toHaveLength(2);
+    expect(swatches[1].x).toBeCloseTo(swatches[0].x, 2);
+
+    // The names keep centring in the one text box that block leaves beside the swatches.
+    const runs = textRuns(pdf).flat();
+    const probe = createDocument();
+    const centreOf = (text: string) => {
+      const run = runs.find((printed) => printed.text === text);
+      expect(run, text).toBeDefined();
+      probe.font(run!.family).fontSize(run!.size);
+      return run!.x + probe.widthOfString(text) / 2;
+    };
+    expect(centreOf('Charcoal')).toBeCloseTo(centreOf('Sandstone Limestone Grey'), 2);
   });
 });

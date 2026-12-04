@@ -26,7 +26,7 @@ import type { MetalProductWithMaterials } from './db.ts';
 import {
   type DocumentCell,
   createDocument,
-  centredTileCell,
+  centredTileColumn,
   drawCellText,
   drawDocumentHeader,
   drawRowBand,
@@ -184,6 +184,19 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
 
   const thumbnail = documentTable.thumbnail;
 
+  // One geometry for the whole Product column, measured from every Product's name — never row
+  // by row. Centred per row, each row's block is as wide as its own name, so a Product with a
+  // shorter name sets its thumbnail further right and the tiles step down the column. The
+  // widest name instead sets the block for the column, the way the Customer Quote's Product
+  // column sets it: every thumbnail starts on one left edge, every name centres in one text box.
+  const productCell = centredTileColumn(
+    doc,
+    columns[1],
+    documentInsets.cell,
+    thumbnail,
+    products.map((p, i) => [CELL_OF[1](p, i)])
+  );
+
   for (let i = 0; i < products.length; i++) {
     const item = products[i];
     const status = productStatus(item.materials, item.is_available === 1);
@@ -214,13 +227,10 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
 
     const cellHeight = rowHeight - documentInsets.cell;
 
-    // The Product cell is the thumbnail and the name, one block centred in its column.
-    const nameCell = centredTileCell(doc, columns[1], documentInsets.cell, thumbnail, [
-      CELL_OF[1](item, i),
-    ]);
+    // The Product cell is the thumbnail and the name, on the column's one geometry.
     drawThumbnail(
       doc,
-      nameCell.tileX,
+      productCell.tileX,
       rowTop + (rowHeight - thumbnail.height) / 2,
       productImageBuffers[i]
     );
@@ -232,11 +242,11 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
       drawCellText(
         doc,
         cell.text,
-        c === 1 ? nameCell.textX : column.x + documentInsets.cell,
+        c === 1 ? productCell.textX : column.x + documentInsets.cell,
         rowTop,
         rowHeight,
         {
-          width: c === 1 ? nameCell.textW : drawnWidth(c),
+          width: c === 1 ? productCell.textW : drawnWidth(c),
           height: cellHeight,
           align: column.align,
           ellipsis: true,

@@ -28,3 +28,25 @@ export function selectableComponents<T extends ComponentCandidate>(
     (product) => product.is_component === 1 && product.id !== selfId && !declared.has(product.id)
   );
 }
+
+/** The three states a Product Line's Components column can be in. */
+export type QuoteComponentsColumnState = 'none-declared' | 'none-added' | 'added';
+
+/**
+ * What the quote's Components column shows for one Line: `No components defined` where the
+ * catalog declares none, so no window opens onto nothing; a button where there is something
+ * to add; the count once parts are on the Line (ADR-0005). Parts already on the Line are
+ * counted even if the catalog has stopped declaring them, so the window stays reachable.
+ */
+export function quoteComponentsColumnState(
+  declaredCount: number,
+  addedCount: number
+): QuoteComponentsColumnState {
+  if (addedCount > 0) return 'added';
+  return declaredCount === 0 ? 'none-declared' : 'none-added';
+}
+
+/** `1 component added`, `3 components added` — the state once parts sit under the Product. */
+export function quoteComponentsAddedLabel(addedCount: number): string {
+  return addedCount === 1 ? '1 component added' : `${addedCount} components added`;
+}

@@ -23,6 +23,8 @@ import {
   parsePositiveInt,
   sendBufferDownload,
   validateAndBuildQuoteLines,
+  type ValidatedComponentLine,
+  type ValidatedQuoteLine,
   ValidationError,
 } from '../validation.ts';
 
@@ -218,34 +220,53 @@ export function createQuoteRouter(): Router {
               product_name, product_image_path, material_type, width_in, gauge, length_ft,
               color_name, color_hex,
               product_price_per_lf_cents, color_price_per_lf_cents, combined_price_per_lf_cents,
-              unit, linear_feet, additional_costs_cents, additional_costs_description, note, line_total_cents
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              unit, linear_feet, additional_costs_cents, additional_costs_description, note, line_total_cents,
+              parent_item_id, in_total
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `);
 
-          for (const item of validatedItems) {
-            const snapshotImagePath = copyProductImageToQuoteSnapshot(item.product_image_path);
-            insertItem.run(
+          // A Component is written beneath the Line that carries it, in the order it was
+          // built, with the Unit it was sold in and whether it was charged — so the archive
+          // says what was supplied, including the parts nobody paid for (ADR-0006).
+          const insertLine = (
+            line: ValidatedQuoteLine | ValidatedComponentLine,
+            parentItemId: number | null,
+            inTotal: number
+          ): number => {
+            const snapshotImagePath = copyProductImageToQuoteSnapshot(line.product_image_path);
+            const info = insertItem.run(
               quoteId,
-              item.source_product_id,
-              item.source_color_id,
-              item.product_name,
+              line.source_product_id,
+              line.source_color_id,
+              line.product_name,
               snapshotImagePath,
-              item.material_type,
-              item.width_in,
-              item.gauge,
-              item.length_ft,
-              item.color_name,
-              item.color_hex,
-              item.product_price_per_lf_cents,
-              item.color_price_per_lf_cents,
-              item.combined_price_per_lf_cents,
-              item.unit,
-              item.linear_feet,
-              item.additional_costs_cents,
-              item.additional_costs_description,
-              item.note,
-              item.line_total_cents
+              line.material_type,
+              line.width_in,
+              line.gauge,
+              line.length_ft,
+              line.color_name,
+              line.color_hex,
+              line.product_price_per_lf_cents,
+              line.color_price_per_lf_cents,
+              line.combined_price_per_lf_cents,
+              line.unit,
+              line.linear_feet,
+              line.additional_costs_cents,
+              line.additional_costs_description,
+              line.note,
+              line.line_total_cents,
+              parentItemId,
+              inTotal
             );
+            return Number(info.lastInsertRowid);
+          };
+
+          for (const item of validatedItems) {
+            // A Product's Line always counts; its Components count only when In Total.
+            const itemId = insertLine(item, null, 1);
+            for (const component of item.components) {
+              insertLine(component, itemId, component.in_total ? 1 : 0);
+            }
           }
 
           return getQuoteWithItems(quoteId)!;

@@ -350,6 +350,7 @@ export default function App() {
           item.additional_costs_cents > 0 ? centsToDollarsInput(item.additional_costs_cents) : '',
         additional_costs_description: item.additional_costs_description ?? '',
         note_input: item.note ?? '',
+        components: [],
         productIssue: item.productIssue,
         colorIssue: item.colorIssue,
         fallbackProductName: item.fallbackProductName,

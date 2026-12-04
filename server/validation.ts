@@ -2,6 +2,11 @@ import type { Response } from 'express';
 import { normalizeHexStrict } from '../shared/hex.ts';
 import { lineTotalCents } from '../shared/lineTotal.ts';
 import { isPreview } from '../shared/preview.ts';
+import {
+  type ComponentVariant,
+  repeatedComponentMessage,
+  repeatedComponentRowIndex,
+} from '../shared/quoteComponents.ts';
 import { resolvePricePerLfCents } from '../shared/size.ts';
 import { type LineUnit, parseLineUnit, UNIT_WORDS } from '../shared/unit.ts';
 import { getDb, type MetalColorRow, type MetalProductRow } from './db.ts';
@@ -91,7 +96,8 @@ export function parseOptionalPct(
   return n;
 }
 
-export interface ValidatedQuoteLine {
+/** One Line as the catalog prices it, before it is known whether a Product or a Component bills it. */
+export interface PricedQuoteLine {
   source_product_id: number;
   source_color_id: number;
   product_name: string;
@@ -114,31 +120,41 @@ export interface ValidatedQuoteLine {
   line_total_cents: number;
 }
 
-export function validateAndBuildQuoteLines(
-  rawItemsInput: unknown,
-  options: { requireAvailable: boolean }
-): { items: ValidatedQuoteLine[]; totalCents: number } {
-  const rawItems = Array.isArray(rawItemsInput) ? rawItemsInput : [];
-  if (rawItems.length === 0) {
-    throw new ValidationError('Add at least one complete product line.');
-  }
-  if (rawItems.length > MAX_QUOTE_ITEMS) {
-    throw new ValidationError(`A single quote cannot exceed ${MAX_QUOTE_ITEMS} line items.`);
-  }
+/** A Product's Line: what the quote bills, with the Components supplied under it (ADR-0006). */
+export interface ValidatedQuoteLine extends PricedQuoteLine {
+  components: ValidatedComponentLine[];
+}
 
+/** A Component's Line: priced exactly like a Product's, and counted only when it is In Total. */
+export interface ValidatedComponentLine extends PricedQuoteLine {
+  in_total: boolean;
+}
+
+/** A Component is In Total only when the payload says so: every Component starts out of it. */
+function parseInTotal(raw: unknown): boolean {
+  return raw === true || raw === 'true';
+}
+
+/**
+ * Prepares the lookups once per quote rather than once per Line, and prices one payload Line
+ * from the catalog as it stands at the moment of quoting — its own Material Type, its own
+ * Size, its own Unit — so a changed catalog figure is read here and nowhere else (ADR-0003).
+ * A Component prices through the same function, which is why a part cannot be billed at
+ * anything but its own Price.
+ */
+function createLinePricer(requireAvailable: boolean) {
   const db = getDb();
   const getProd = db.prepare('SELECT * FROM metal_products WHERE id = ?');
   const getColor = db.prepare('SELECT * FROM metal_colors WHERE id = ?');
-  // Prepared once per request, not once per line.
+  const getProductMaterials = db.prepare(
+    'SELECT * FROM product_materials WHERE product_id = ? ORDER BY sort_order ASC, id ASC'
+  );
   const getMaterialSizes = db.prepare(
     'SELECT * FROM product_material_sizes WHERE material_id = ? ORDER BY sort_order ASC, id ASC'
   );
 
-  const items: ValidatedQuoteLine[] = [];
-  let totalCents = 0;
-
-  for (const row of rawItems) {
-    const item = row && typeof row === 'object' ? (row as Record<string, unknown>) : {};
+  return (payload: unknown, options: { asComponent: boolean }): PricedQuoteLine => {
+    const item = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
     const productId = parsePositiveInt(item.product_id);
     const colorId = parsePositiveInt(item.color_id);
     if (!productId || !colorId) {
@@ -184,26 +200,43 @@ export function validateAndBuildQuoteLines(
         : null;
 
     const note =
-      typeof item.note === 'string' && item.note.trim()
-        ? item.note.trim().slice(0, 500)
-        : null;
+      typeof item.note === 'string' && item.note.trim() ? item.note.trim().slice(0, 500) : null;
 
     const product = getProd.get(productId) as MetalProductRow | undefined;
     const color = getColor.get(colorId) as MetalColorRow | undefined;
 
-    if (!product || (options.requireAvailable && !product.is_available)) {
+    if (!product || (requireAvailable && !product.is_available)) {
       throw new ValidationError('One or more selected products are unavailable or deleted.');
     }
-    if (!color || (options.requireAvailable && !color.is_available)) {
+    if (!color || (requireAvailable && !color.is_available)) {
       throw new ValidationError('One or more selected colors are unavailable or deleted.');
+    }
+
+    // A Component's Line carries neither Additional Costs nor a note (GLOSSARY): it is a part
+    // supplied with its Product, and the Product's Price already covers what a part costs.
+    // Refused rather than quietly corrected — money typed onto a part would be billed
+    // nowhere or twice, and either way the seller could not tell which.
+    if (options.asComponent) {
+      if (additionalCostsCents > 0 || additionalCostsDescription !== null) {
+        throw new ValidationError(
+          `Component "${product.name}" cannot carry Additional Costs: a Component's Line is the part and nothing else.`
+        );
+      }
+      if (note !== null) {
+        throw new ValidationError(
+          `Component "${product.name}" cannot carry a note: a Component's Line is the part and nothing else.`
+        );
+      }
     }
 
     // Material type: comes from the product's product_materials rows (each with its own
     // price per linear ft). The selection must match one of them, and is required because
     // a Product without any is a Preview and was refused above.
-    const productMaterials = db
-      .prepare('SELECT * FROM product_materials WHERE product_id = ? ORDER BY sort_order ASC, id ASC')
-      .all(product.id) as Array<{ id: number; name: string; price_per_lf_cents: number }>;
+    const productMaterials = getProductMaterials.all(product.id) as Array<{
+      id: number;
+      name: string;
+      price_per_lf_cents: number;
+    }>;
 
     // A Product with no Material Types is a Preview: saved for completion later, and
     // never sold, so no Price it carries can be quoted from.
@@ -281,9 +314,8 @@ export function validateAndBuildQuoteLines(
       pricePerUnitCents: basePriceCents,
       additionalCostsCents,
     });
-    totalCents += lineTotal;
 
-    items.push({
+    return {
       source_product_id: product.id,
       source_color_id: color.id,
       product_name: product.name,
@@ -305,7 +337,102 @@ export function validateAndBuildQuoteLines(
       additional_costs_description: additionalCostsDescription,
       note,
       line_total_cents: lineTotal,
-    });
+    };
+  };
+}
+
+export function validateAndBuildQuoteLines(
+  rawItemsInput: unknown,
+  options: { requireAvailable: boolean }
+): { items: ValidatedQuoteLine[]; totalCents: number } {
+  const rawItems = Array.isArray(rawItemsInput) ? rawItemsInput : [];
+  if (rawItems.length === 0) {
+    throw new ValidationError('Add at least one complete product line.');
+  }
+  if (rawItems.length > MAX_QUOTE_ITEMS) {
+    throw new ValidationError(`A single quote cannot exceed ${MAX_QUOTE_ITEMS} line items.`);
+  }
+
+  const db = getDb();
+  const getProd = db.prepare('SELECT * FROM metal_products WHERE id = ?');
+  const priceLine = createLinePricer(options.requireAvailable);
+  const getDeclaredComponents = db.prepare(
+    'SELECT component_product_id FROM product_components WHERE parent_product_id = ? ORDER BY sort_order ASC, id ASC'
+  );
+
+  const items: ValidatedQuoteLine[] = [];
+  let totalCents = 0;
+
+  for (const row of rawItems) {
+    const item = row && typeof row === 'object' ? (row as Record<string, unknown>) : {};
+    const line = priceLine(item, { asComponent: false });
+    totalCents += line.line_total_cents;
+
+    // A Line adds only the Components its Product declares (ADR-0005), and a quote expands
+    // exactly one level, so none of them carries Components of its own (ADR-0006).
+    const components: ValidatedComponentLine[] = [];
+    // What makes each row a variant of its part rather than a repeat of it.
+    const variants: ComponentVariant[] = [];
+    if (item.components !== undefined && item.components !== null) {
+      if (!Array.isArray(item.components)) {
+        throw new ValidationError(`The components of "${line.product_name}" must be a list.`);
+      }
+      const declared = new Set(
+        (getDeclaredComponents.all(line.source_product_id) as Array<{ component_product_id: number }>).map(
+          (declaration) => declaration.component_product_id
+        )
+      );
+
+      for (const rawComponent of item.components) {
+        const componentItem =
+          rawComponent && typeof rawComponent === 'object'
+            ? (rawComponent as Record<string, unknown>)
+            : {};
+        const componentId = parsePositiveInt(componentItem.product_id);
+        const componentRow =
+          componentId === null
+            ? undefined
+            : (getProd.get(componentId) as MetalProductRow | undefined);
+        const componentName =
+          componentRow?.name ?? (componentId === null ? 'A component' : `Product #${componentId}`);
+
+        if (Array.isArray(componentItem.components) && componentItem.components.length > 0) {
+          throw new ValidationError(
+            `Component "${componentName}" cannot carry Components of its own: a quote adds only the Components a Product declares, one level deep.`
+          );
+        }
+        if (componentId === null || !declared.has(componentId)) {
+          throw new ValidationError(
+            `Product "${line.product_name}" does not declare "${componentName}" as a Component, so it cannot be added to its Line.`
+          );
+        }
+
+        const priced = priceLine(componentItem, { asComponent: true });
+        const component: ValidatedComponentLine = { ...priced, in_total: parseInTotal(componentItem.in_total) };
+        components.push(component);
+        variants.push({
+          productId: component.source_product_id,
+          materialType: component.material_type ?? '',
+          // The Size is the payload's, since a priced Line keeps only its Dimensions.
+          sizeId: parsePositiveInt(componentItem.size_id),
+          colorId: component.source_color_id,
+        });
+        // A Component already sits inside the Price of the Product it came with, so it joins
+        // the Grand Total only when it is In Total (GLOSSARY).
+        if (component.in_total) totalCents += component.line_total_cents;
+      }
+
+      // The same part may appear twice only as a different variant; an identical row would
+      // bill one part twice, which is the accident the rule exists to prevent.
+      const repeated = repeatedComponentRowIndex(variants);
+      if (repeated !== null) {
+        throw new ValidationError(
+          repeatedComponentMessage(repeated + 1, components[repeated].product_name)
+        );
+      }
+    }
+
+    items.push({ ...line, components });
   }
 
   return { items, totalCents };

@@ -18,6 +18,7 @@ import {
 import { formatSizeLabel, noSizeResolution, resolvePricePerLfCents } from '../../shared/size.ts';
 import {
   DEFAULT_LINE_UNIT,
+  formatLineQuantity,
   formatQuantityTotals,
   LINE_UNITS,
   parseLineUnit,
@@ -35,9 +36,29 @@ import type {
   SizeFormInput,
 } from '../types';
 import { apiFetch } from '../utils/api';
+import {
+  quoteComponentsAddedLabel,
+  quoteComponentsColumnState,
+} from '../utils/components';
 import { centsToDollarsInput, dollarsInputToCents, downloadBlobResponse, formatCAD, splitCAD } from '../utils/format';
 import { validateSize } from '../../shared/sizeValidation.ts';
 import { ProductThumbnail } from './ProductThumbnail';
+import { QuoteComponentsModal } from './QuoteComponentsModal';
+
+/**
+ * The Material Type and Size a row's choices name — a Product's row or a Component's — or
+ * nulls where the catalog no longer offers them. One walk, so both kinds of row read alike.
+ */
+function resolveChosenSize(
+  product: MetalProduct | null,
+  materialTypeName: string,
+  sizeId: number | null
+): { material: ProductMaterial | null; size: ProductMaterialSize | null; sizes: ProductMaterialSize[] } {
+  const material = product?.materials.find((m) => m.name === materialTypeName.trim()) ?? null;
+  const sizes = material?.sizes ?? [];
+  const size = sizeId !== null ? sizes.find((s) => s.id === sizeId) ?? null : null;
+  return { material, size, sizes };
+}
 
 interface CustomerQuoteViewProps {
   draft: QuoteDraftState;
@@ -80,6 +101,9 @@ export function CustomerQuoteView({
   const [addSizeError, setAddSizeError] = useState<string | null>(null);
   const [addSizeSaving, setAddSizeSaving] = useState(false);
 
+  // The Product Line whose Components window is open, by rowKey; null while it is closed.
+  const [componentsRowKey, setComponentsRowKey] = useState<string | null>(null);
+
   // The option exists only for catalog managers, and only when a saved Size can be
   // reflected into the local catalog state (App passes both together).
   const canAddSize = canManageCatalog && Boolean(onMaterialSizeAdded);
@@ -105,6 +129,7 @@ export function CustomerQuoteView({
       additional_costs_input: '',
       additional_costs_description: '',
       note_input: '',
+      components: [],
     };
     onChangeDraft({
       ...draft,
@@ -142,16 +167,13 @@ export function CustomerQuoteView({
     const hasMaterialIssue = Boolean(
       product && productMaterials.length > 0 && !item.material_type.trim()
     );
-    const selectedMaterial =
-      productMaterials.find((m) => m.name === item.material_type.trim()) ?? null;
-
     // The Size list is exactly the selected Material Type's saved Sizes; a Size deleted
     // from the catalog after selection is flagged, the way a deleted Color already is.
-    const materialSizes = selectedMaterial?.sizes ?? [];
-    const selectedSize =
-      item.sizeResolution.size_id !== null
-        ? materialSizes.find((s) => s.id === item.sizeResolution.size_id) ?? null
-        : null;
+    const {
+      material: selectedMaterial,
+      size: selectedSize,
+      sizes: materialSizes,
+    } = resolveChosenSize(product, item.material_type, item.sizeResolution.size_id);
     const hasSizeIssue =
       Boolean(item.sizeResolution.sizeIssue) ||
       (item.sizeResolution.size_id !== null && selectedMaterial !== null && selectedSize === null);
@@ -196,6 +218,60 @@ export function CustomerQuoteView({
       additionalCostsCents: validAddCostsCents,
     });
 
+    // Each Component prices from its own Product's Material Type and Size, and is billed in
+    // its own Unit; it counts toward the Grand Total only when it is In Total (GLOSSARY).
+    const components = (item.components ?? []).map((component) => {
+      const componentProduct = productById.get(component.product_id) ?? null;
+      const componentColor = component.color_id ? colorById.get(component.color_id) ?? null : null;
+      const componentMaterials = componentProduct?.materials ?? [];
+      const {
+        material: componentMaterial,
+        size: componentSize,
+        sizes: componentSizes,
+      } = resolveChosenSize(componentProduct, component.material_type, component.size_id);
+      const componentBasePriceCents = resolvePricePerLfCents({
+        size: componentSize,
+        materialType: componentMaterial,
+        product: componentProduct,
+        materialTypes: componentMaterials,
+      });
+
+      // A declared part that has gone Unavailable, become a Preview, or lost the Size it was
+      // sold with can no longer be priced; the quote says so rather than billing a guess.
+      const componentPriceable =
+        Boolean(componentProduct && componentProduct.is_available === 1) &&
+        !isPreview(componentMaterials) &&
+        Boolean(componentColor && componentColor.is_available === 1) &&
+        componentBasePriceCents !== null &&
+        (componentSizes.length === 0 || componentSize !== null);
+
+      const parsedComponentQuantity = Number(component.linear_feet_input);
+      const componentQuantity =
+        Number.isFinite(parsedComponentQuantity) && parsedComponentQuantity > 0
+          ? parsedComponentQuantity
+          : 0;
+      const componentTotalCents = componentPriceable
+        ? lineTotalCents({ quantity: componentQuantity, pricePerUnitCents: componentBasePriceCents })
+        : 0;
+
+      return {
+        component,
+        product: componentProduct,
+        color: componentColor,
+        material: componentMaterial,
+        size: componentSize,
+        unit: component.unit,
+        quantity: componentQuantity,
+        inTotal: component.in_total,
+        priceable: componentPriceable,
+        totalCents: componentTotalCents,
+      };
+    });
+    const componentsTotalCents = components.reduce(
+      (acc, c) => acc + (c.inTotal ? c.totalCents : 0),
+      0
+    );
+
     return {
       item,
       product,
@@ -219,10 +295,15 @@ export function CustomerQuoteView({
       hasInvalidAddCosts,
       validAddCostsCents,
       lineTotalCents: lineTotal,
+      components,
+      componentsTotalCents,
     };
   }), [draft.items, productById, colorById]);
 
-  const grandTotalCents = computedRows.reduce((acc, r) => acc + r.lineTotalCents, 0);
+  const grandTotalCents = computedRows.reduce(
+    (acc, r) => acc + r.lineTotalCents + r.componentsTotalCents,
+    0
+  );
   // The green block's lines, from the module the PDF and the print sheet also read: the
   // Grand Total alone, or followed by the Senior Discount percentage and the reduced amount.
   const grandTotalLines = seniorDiscountLines(grandTotalCents, draft.senior_discount_pct ?? null);
@@ -370,6 +451,16 @@ export function CustomerQuoteView({
         );
         return null;
       }
+      // A part that can no longer be priced would silently vanish from the quote, so the
+      // quote refuses to issue and names it instead.
+      const unpriceable = r.components.find((c) => !c.priceable);
+      if (unpriceable) {
+        setValidationError(
+          `Line #${i + 1}: Component "${unpriceable.product?.name ?? `#${unpriceable.component.product_id}`}" is no longer available — open Components and remove it or choose a replacement.`
+        );
+        return null;
+      }
+
       payloadItems.push({
         product_id: r.item.product_id,
         material_type: r.item.material_type.trim() || null,
@@ -380,6 +471,22 @@ export function CustomerQuoteView({
         additional_costs_cents: r.validAddCostsCents,
         additional_costs_description: r.item.additional_costs_description.trim() || null,
         note: r.item.note_input.trim() ? r.item.note_input.trim().slice(0, 500) : null,
+        // A row without a Color is refused above, so every one kept here has both ids.
+        components: r.components.flatMap((c) =>
+          c.component.color_id === null
+            ? []
+            : [
+                {
+                  product_id: c.component.product_id,
+                  material_type: c.component.material_type.trim(),
+                  size_id: c.component.size_id,
+                  color_id: c.component.color_id,
+                  unit: c.unit,
+                  linear_feet: c.quantity,
+                  in_total: c.inTotal,
+                },
+              ]
+        ),
       });
     }
     return payloadItems;
@@ -453,6 +560,23 @@ export function CustomerQuoteView({
       setExporting(false);
     }
   };
+
+  // The Components window, resolved from the Line it was opened on: the Product's declared
+  // parts and whatever the Line already carries.
+  const componentsTarget = useMemo(() => {
+    if (componentsRowKey === null) return null;
+    const row = computedRows.find((candidate) => candidate.item.rowKey === componentsRowKey);
+    if (!row || !row.product) return null;
+    const declared = (row.product.component_ids ?? [])
+      .map((id) => productById.get(id))
+      .filter((product): product is MetalProduct => Boolean(product));
+    return {
+      rowKey: componentsRowKey,
+      product: row.product,
+      declared,
+      existing: row.item.components,
+    };
+  }, [componentsRowKey, computedRows, productById]);
 
   return (
     <div className="space-y-4">
@@ -597,6 +721,7 @@ export function CustomerQuoteView({
                     <th className="px-4 py-3 min-w-[260px] text-left">Product</th>
                     <th className="px-4 py-3 min-w-[150px] text-left">Material Type</th>
                     <th className="px-4 py-3 min-w-[190px] text-left">Size</th>
+                    <th className="px-4 py-3 min-w-[160px] text-left">Components</th>
                     <th className="px-4 py-3 min-w-[210px] text-left">Color</th>
                     {anyRowHasColorSelected && (
                       <>
@@ -620,10 +745,16 @@ export function CustomerQuoteView({
                       (showProductDetails && colorAvailable && color) || row.hasColorIssue;
                     // The Line's Unit, as it is written on this row.
                     const unitWords = UNIT_WORDS[item.unit];
+                    // What the catalog declares for this Product, and what the Line carries.
+                    const declaredIds = product?.component_ids ?? [];
+                    const componentsColumn = quoteComponentsColumnState(
+                      declaredIds.length,
+                      row.components.length
+                    );
 
                     return (
+                      <Fragment key={item.rowKey}>
                       <tr
-                        key={item.rowKey}
                         className="bg-white transition-colors hover:bg-slate-50/60"
                       >
                         <td className="px-4 py-3 align-top text-left font-mono text-xs text-slate-500">
@@ -647,6 +778,8 @@ export function CustomerQuoteView({
                                   productIssue: null,
                                   material_type: '',
                                   sizeResolution: noSizeResolution(),
+                                  // Components are the old Product's; another one declares its own.
+                                  components: [],
                                 });
                               }}
                               className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors focus:outline-none ${
@@ -925,6 +1058,41 @@ export function CustomerQuoteView({
                           )}
                         </td>
 
+                        {/* Step 1d: the Components this Product declares. A Product whose
+                            catalog declaration is empty says so and offers no window, so
+                            nothing opens onto nothing (ADR-0005). */}
+                        <td className="px-4 py-3 align-top text-left">
+                          {showProductDetails && product ? (
+                            componentsColumn === 'none-declared' ? (
+                              <span className="block text-xs text-slate-400">
+                                No components defined
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setComponentsRowKey(item.rowKey)}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                                  componentsColumn === 'added'
+                                    ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b] hover:border-[#2a6f3b]'
+                                    : 'border-[#084091] bg-white text-[#084091] hover:bg-[#084091] hover:text-white'
+                                }`}
+                                title="Add or adjust the components supplied with this product"
+                              >
+                                {componentsColumn === 'added' ? (
+                                  quoteComponentsAddedLabel(row.components.length)
+                                ) : (
+                                  <>
+                                    <Plus className="h-3 w-3" />
+                                    Add components
+                                  </>
+                                )}
+                              </button>
+                            )
+                          ) : (
+                            <span className="block text-xs text-slate-400">Select product first</span>
+                          )}
+                        </td>
+
                         {/* Step 2: Color selection (hidden until product selected) */}
                         <td
                           className={`px-4 py-3 align-top text-left ${
@@ -1117,6 +1285,72 @@ export function CustomerQuoteView({
                           </button>
                         </td>
                       </tr>
+
+                      {/* The Components this Product carries, one row each beneath it. They
+                          are added and removed in the window, so a row here is read-only. */}
+                      {row.components.map((component, index) => (
+                        <tr key={`${item.rowKey}-component-${index}`} className="bg-slate-50/60 text-slate-600">
+                          <td className="px-4 py-2 align-top text-left" />
+                          <td className="px-4 py-2 align-top text-left text-xs font-medium">
+                            {component.product?.name ?? `#${component.component.product_id}`}
+                          </td>
+                          <td className="px-4 py-2 align-top text-left text-xs">
+                            {component.material?.name ?? component.component.material_type}
+                          </td>
+                          <td className="px-4 py-2 align-top text-left text-xs">
+                            {component.size
+                              ? formatSizeLabel(component.size)
+                              : component.material
+                                ? 'No sizes'
+                                : '—'}
+                          </td>
+                          <td className="px-4 py-2 align-top text-left text-xs text-slate-400">
+                            —
+                          </td>
+                          <td className="px-4 py-2 align-top text-left">
+                            {component.color ? (
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className="inline-block h-4 w-6 shrink-0 rounded border border-slate-200"
+                                  style={{ backgroundColor: component.color.hex_code }}
+                                />
+                                <span className="text-xs font-medium text-slate-700">
+                                  {component.color.name}
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400">—</span>
+                            )}
+                          </td>
+                          {anyRowHasColorSelected && (
+                            <>
+                              <td className="px-4 py-2 align-top text-right font-mono text-xs tabular-nums">
+                                {formatLineQuantity(component.quantity, component.unit)}
+                              </td>
+                              <td className="px-4 py-2 align-top text-right text-xs text-slate-400">
+                                —
+                              </td>
+                            </>
+                          )}
+                          <td className="px-4 py-2 align-top text-left text-xs text-slate-400">
+                            —
+                          </td>
+                          {anyRowHasColorSelected && (
+                            <td className="px-4 py-2 align-top text-right">
+                              <div className="font-mono text-xs tabular-nums">
+                                <span className={component.inTotal ? 'text-[#2a6f3b]' : 'text-slate-400'}>
+                                  {formatCAD(component.totalCents)}
+                                </span>
+                              </div>
+                              <span className="block text-[10px] font-medium text-slate-400">
+                                {component.inTotal ? 'in total' : 'not in total'}
+                              </span>
+                            </td>
+                          )}
+                          <td className="px-4 py-2 align-top text-right" />
+                        </tr>
+                      ))}
+                      </Fragment>
                     );
                   })}
                 </tbody>
@@ -1124,7 +1358,7 @@ export function CustomerQuoteView({
                 {/* Bottom Action + Grand Total Row */}
                 <tfoot>
                   <tr className="border-t border-slate-200 bg-slate-50/90">
-                    <td colSpan={anyRowHasColorSelected ? 7 : 6} className="px-4 py-3.5 text-left">
+                    <td colSpan={anyRowHasColorSelected ? 8 : 7} className="px-4 py-3.5 text-left">
                       <div className="flex flex-wrap items-center justify-between gap-4">
                         <div className="flex flex-wrap items-center gap-3">
                           <button
@@ -1232,6 +1466,21 @@ export function CustomerQuoteView({
           </>
         )}
       </div>
+
+      {/* Components are added and removed in this window, one Product Line at a time. */}
+      {componentsTarget && (
+        <QuoteComponentsModal
+          productName={componentsTarget.product.name}
+          declared={componentsTarget.declared}
+          existing={componentsTarget.existing}
+          colors={colors}
+          onConfirm={(components) => {
+            updateRow(componentsTarget.rowKey, { components });
+            setComponentsRowKey(null);
+          }}
+          onCancel={() => setComponentsRowKey(null)}
+        />
+      )}
     </div>
   );
 }

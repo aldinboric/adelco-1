@@ -112,6 +112,13 @@ export interface IssuedQuoteItemRow {
   additional_costs_description: string | null;
   note: string | null;
   line_total_cents: number;
+  /**
+   * The Product Line this row hangs off, or null when it is a Product's own Line: a quote's
+   * tree is two levels deep, so a Component never carries a parent of its own (ADR-0006).
+   */
+  parent_item_id: number | null;
+  /** Whether the Line counted toward the Grand Total: always true for a Product's. */
+  in_total: number;
 }
 
 export interface UserRow {
@@ -242,6 +249,8 @@ export function initSchema(db: Database.Database): void {
       additional_costs_cents INTEGER NOT NULL DEFAULT 0,
       additional_costs_description TEXT,
       line_total_cents INTEGER NOT NULL,
+      parent_item_id INTEGER,
+      in_total INTEGER NOT NULL DEFAULT 1 CHECK (in_total IN (0, 1)),
       FOREIGN KEY (quote_id) REFERENCES issued_quotes(id) ON DELETE CASCADE
     );
 
@@ -331,6 +340,18 @@ export function initSchema(db: Database.Database): void {
     'issued_quote_items',
     'unit',
     "unit TEXT NOT NULL DEFAULT 'lf' CHECK (unit IN ('lf', 'qty'))"
+  );
+  // A Component's Line hangs off its Product's (ADR-0006), so the part is recorded beneath
+  // the row that carries it rather than as a product of its own. Every Line issued before
+  // Components existed is a Product's, which is what the null parent says of its rows.
+  ensureColumn(db, 'issued_quote_items', 'parent_item_id', 'parent_item_id INTEGER');
+  // Whether a Component was charged on top of its Product. Every Line issued before
+  // Components existed counts, and so does every Product's, which is the column's default.
+  ensureColumn(
+    db,
+    'issued_quote_items',
+    'in_total',
+    'in_total INTEGER NOT NULL DEFAULT 1 CHECK (in_total IN (0, 1))'
   );
 
   // sort_order migrations for drag & drop reordering (backfill preserves id order)

@@ -1,0 +1,460 @@
+import { Trash2, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { productStatus, type ProductStatus } from '../../shared/preview.ts';
+import {
+  componentRowName,
+  componentRowProblem,
+  repeatedComponentMessage,
+  repeatedComponentRowIndex,
+} from '../../shared/quoteComponents.ts';
+import { formatSizeLabel } from '../../shared/size.ts';
+import { DEFAULT_LINE_UNIT, LINE_UNITS, parseLineUnit, UNIT_WORDS } from '../../shared/unit.ts';
+import type { MetalColor, MetalProduct, QuoteDraftComponent } from '../types';
+
+/**
+ * The window that adds a Product's Components to its Line. It holds one row per declared
+ * Component — the ones the catalog says come with this Product (ADR-0005) — and every row it
+ * confirms is a Component priced from its own Material Type, Size and Unit. A declared part
+ * that has gone Unavailable or become a Preview stays in the list, disabled with its reason:
+ * hiding it would make an incomplete kit look complete.
+ */
+
+/** One row of the window, as it is edited: choices before they become a quote Line. */
+interface ComponentRowDraft {
+  key: string;
+  productId: number;
+  materialType: string;
+  sizeId: number | null;
+  colorId: number | null;
+  unit: QuoteDraftComponent['unit'];
+  quantityInput: string;
+  inTotal: boolean;
+}
+
+interface QuoteComponentsModalProps {
+  /** The Product whose Components these are, for the window's title and its refusals. */
+  productName: string;
+  /** The Products the catalog declares as this one's Components, in declaration order. */
+  declared: readonly MetalProduct[];
+  /** What the Line already carries, so reopening the window shows it to adjust or remove. */
+  existing: readonly QuoteDraftComponent[];
+  colors: readonly MetalColor[];
+  onConfirm: (components: QuoteDraftComponent[]) => void;
+  onCancel: () => void;
+}
+
+let nextRowKey = 0;
+function newRowKey(): string {
+  nextRowKey += 1;
+  return `component-row-${nextRowKey}`;
+}
+
+function emptyRow(productId: number): ComponentRowDraft {
+  return {
+    key: newRowKey(),
+    productId,
+    materialType: '',
+    sizeId: null,
+    colorId: null,
+    unit: DEFAULT_LINE_UNIT,
+    quantityInput: '',
+    // Every Component starts out of the total, so attaching parts never raises a price.
+    inTotal: false,
+  };
+}
+
+function rowFromDraft(component: QuoteDraftComponent): ComponentRowDraft {
+  return {
+    key: newRowKey(),
+    productId: component.product_id,
+    materialType: component.material_type,
+    sizeId: component.size_id,
+    colorId: component.color_id,
+    unit: component.unit,
+    quantityInput: component.linear_feet_input,
+    inTotal: component.in_total,
+  };
+}
+
+/** Where a row's part stands; `undeclared` when the catalog no longer offers it to this Product. */
+type ComponentRowStatus = ProductStatus | 'undeclared';
+
+function rowStatus(
+  row: ComponentRowDraft,
+  productById: Map<number, MetalProduct>
+): ComponentRowStatus {
+  const product = productById.get(row.productId);
+  if (!product) return 'undeclared';
+  return productStatus(product.materials, product.is_available === 1);
+}
+
+/** What the row's part is called, however the catalog still knows it. */
+function componentName(row: ComponentRowDraft, productById: Map<number, MetalProduct>): string {
+  return productById.get(row.productId)?.name ?? `Product #${row.productId}`;
+}
+
+/** How each state reads on the row itself; null where nothing is wrong. */
+const ROW_STATUS_REASON: Record<ComponentRowStatus, string | null> = {
+  undeclared: 'No longer declared — remove it, or declare it again in Products',
+  preview: 'Preview — no Material Types, so nothing to price it from',
+  unavailable: 'Unavailable — not sold right now',
+  available: null,
+};
+
+export function QuoteComponentsModal({
+  productName,
+  declared,
+  existing,
+  colors,
+  onConfirm,
+  onCancel,
+}: QuoteComponentsModalProps) {
+  const [rows, setRows] = useState<ComponentRowDraft[]>(() =>
+    // What is already on the Line is what the window shows; a Line carrying none opens with
+    // one row per declared Component, since those are what it may add.
+    existing.length > 0 ? existing.map(rowFromDraft) : declared.map((product) => emptyRow(product.id))
+  );
+  const [error, setError] = useState<string | null>(null);
+
+  const productById = useMemo(
+    () => new Map(declared.map((product) => [product.id, product])),
+    [declared]
+  );
+  const availableColors = colors.filter((color) => color.is_available === 1);
+
+  const updateRow = (key: string, patch: Partial<ComponentRowDraft>) => {
+    setError(null);
+    setRows((current) => current.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  };
+
+  const removeRow = (key: string) => {
+    setError(null);
+    setRows((current) => current.filter((row) => row.key !== key));
+  };
+
+  const addRow = (productId: number) => {
+    setError(null);
+    setRows((current) => [...current, emptyRow(productId)]);
+  };
+
+  /** Why the catalog says this part cannot be added, or null when it can. */
+  const disabledReasonFor = (row: ComponentRowDraft, index: number): string | null => {
+    const rowName = componentRowName(index + 1, componentName(row, productById));
+    switch (rowStatus(row, productById)) {
+      case 'undeclared':
+        return `${rowName}: no longer declared as a component of this product, so it cannot be added. Remove it.`;
+      case 'preview':
+        return `${rowName}: a Preview has no Material Types to price it from, so it cannot be added. Remove it, or complete it in Products first.`;
+      case 'unavailable':
+        return `${rowName}: Unavailable, so it cannot be added. Remove it from the window, or make it available again.`;
+      case 'available':
+        return null;
+    }
+  };
+
+  /** Why a row cannot be confirmed, or null when it can. Names the row, so it can be found. */
+  const problemForRow = (row: ComponentRowDraft, index: number): string | null => {
+    const disabled = disabledReasonFor(row, index);
+    if (disabled !== null) return disabled;
+
+    const material =
+      productById.get(row.productId)?.materials.find((m) => m.name === row.materialType.trim()) ?? null;
+    return componentRowProblem({
+      rowNumber: index + 1,
+      componentName: componentName(row, productById),
+      // A Material Type that is no longer offered reads as unchosen, so the row asks for it.
+      materialType: material ? row.materialType : '',
+      sizeCount: material?.sizes.length ?? 0,
+      sizeId: row.sizeId,
+      colorId: row.colorId !== null && availableColors.some((c) => c.id === row.colorId)
+        ? row.colorId
+        : null,
+      quantity: Number(row.quantityInput),
+      unit: row.unit,
+    });
+  };
+
+  const handleConfirm = () => {
+    const problems = rows
+      .map((row, index) => problemForRow(row, index))
+      .filter((problem): problem is string => problem !== null);
+    if (problems.length > 0) {
+      setError(problems[0]);
+      return;
+    }
+
+    // The same part may appear twice only as another variant; an identical row would bill it
+    // twice, which is the accident this window exists to prevent.
+    const repeated = repeatedComponentRowIndex(
+      rows.map((row) => ({
+        productId: row.productId,
+        materialType: row.materialType,
+        sizeId: row.sizeId,
+        colorId: row.colorId,
+      }))
+    );
+    if (repeated !== null) {
+      const name = productById.get(rows[repeated].productId)?.name ?? 'Component';
+      setError(repeatedComponentMessage(repeated + 1, name));
+      return;
+    }
+
+    // Every row is complete by the check above, so none is dropped here.
+    const components: QuoteDraftComponent[] = [];
+    for (const row of rows) {
+      if (row.colorId === null) continue;
+      components.push({
+        product_id: row.productId,
+        material_type: row.materialType.trim(),
+        size_id: row.sizeId,
+        color_id: row.colorId,
+        unit: row.unit,
+        linear_feet_input: String(Number(row.quantityInput)),
+        in_total: row.inTotal,
+      });
+    }
+    onConfirm(components);
+  };
+
+  return (
+    <div className="ui-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="components-title">
+      <div className="flex min-h-full items-center justify-center p-4">
+        <div className="ui-modal-panel flex max-h-[85vh] max-w-4xl flex-col overflow-hidden">
+          <div className="ui-modal-header shrink-0">
+            <div className="min-w-0">
+              <h3 id="components-title" className="text-base font-semibold text-slate-900">
+                Components for {productName}
+              </h3>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                Parts supplied with this Product. Each is priced from its own Material Type and
+                Size, and counted in the Grand Total only when it is In Total.
+              </p>
+            </div>
+            <button type="button" onClick={onCancel} className="ui-icon-btn" aria-label="Close">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 space-y-3 overflow-y-auto px-6 py-5">
+            {error && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+                {error}
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="ui-table-head">
+                    <th className="px-3 py-2 min-w-[150px] text-left">Component</th>
+                    <th className="px-3 py-2 min-w-[140px] text-left">Material Type</th>
+                    <th className="px-3 py-2 min-w-[150px] text-left">Size</th>
+                    <th className="px-3 py-2 min-w-[140px] text-left">Color</th>
+                    <th className="px-3 py-2 w-48 text-left">Quantity</th>
+                    <th className="px-3 py-2 w-24 text-center">In Total</th>
+                    <th className="px-3 py-2 w-12 text-right" aria-label="Remove component" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {rows.map((row, index) => {
+                    const product = productById.get(row.productId);
+                    const name = componentName(row, productById);
+                    const status = rowStatus(row, productById);
+                    const disabled = status !== 'available';
+                    const materials = product?.materials ?? [];
+                    const material = materials.find((m) => m.name === row.materialType.trim()) ?? null;
+                    const sizes = material?.sizes ?? [];
+                    const unitWords = UNIT_WORDS[row.unit];
+
+                    return (
+                      <tr key={row.key} className={disabled ? 'bg-slate-50/80' : 'bg-white'}>
+                        <td className="px-3 py-2 align-top text-left">
+                          <span className="block text-xs font-medium text-slate-900">{name}</span>
+                          {disabled && (
+                            <span className="mt-0.5 block text-[11px] font-semibold text-red-700">
+                              {ROW_STATUS_REASON[status]}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="px-3 py-2 align-top text-left">
+                          <select
+                            value={material ? row.materialType : ''}
+                            disabled={disabled}
+                            onChange={(e) =>
+                              updateRow(row.key, {
+                                materialType: e.target.value,
+                                // A Size belongs to one Material Type, so it does not travel.
+                                sizeId: null,
+                              })
+                            }
+                            aria-label={`Material Type for ${name}`}
+                            className="w-full rounded-lg border border-slate-300/90 bg-white px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                          >
+                            <option value="">-- Select material type --</option>
+                            {materials.map((m) => (
+                              <option key={m.id} value={m.name}>
+                                {m.name}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+
+                        <td className="px-3 py-2 align-top text-left">
+                          {material && sizes.length > 0 ? (
+                            <select
+                              value={row.sizeId ?? ''}
+                              disabled={disabled}
+                              onChange={(e) =>
+                                updateRow(row.key, {
+                                  sizeId: e.target.value ? Number(e.target.value) : null,
+                                })
+                              }
+                              aria-label={`Size for ${name}`}
+                              className="w-full rounded-lg border border-slate-300/90 bg-white px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                            >
+                              <option value="">-- Select size --</option>
+                              {sizes.map((size) => (
+                                <option key={size.id} value={size.id}>
+                                  {formatSizeLabel(size) ?? `#${size.id}`}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="block text-xs text-slate-400">
+                              {material ? 'No sizes' : 'Select material type first'}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="px-3 py-2 align-top text-left">
+                          <select
+                            value={row.colorId ?? ''}
+                            disabled={disabled}
+                            onChange={(e) =>
+                              updateRow(row.key, {
+                                colorId: e.target.value ? Number(e.target.value) : null,
+                              })
+                            }
+                            aria-label={`Color for ${name}`}
+                            className="w-full rounded-lg border border-slate-300/90 bg-white px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                          >
+                            <option value="">-- Select color --</option>
+                            {availableColors.map((color) => (
+                              <option key={color.id} value={color.id}>
+                                {color.name}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+
+                        <td className="px-3 py-2 align-top text-left">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              step={unitWords.whole ? '1' : '0.01'}
+                              min={unitWords.whole ? '1' : '0.01'}
+                              value={row.quantityInput}
+                              disabled={disabled}
+                              onChange={(e) => updateRow(row.key, { quantityInput: e.target.value })}
+                              placeholder={unitWords.whole ? '0' : '0.00'}
+                              aria-label={`Quantity for ${name}`}
+                              className="block w-20 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                            />
+                            <select
+                              value={row.unit}
+                              disabled={disabled}
+                              onChange={(e) =>
+                                updateRow(row.key, {
+                                  unit: parseLineUnit(e.target.value) ?? DEFAULT_LINE_UNIT,
+                                })
+                              }
+                              aria-label={`Unit for ${name}`}
+                              title="What this Component counts in"
+                              className="h-[30px] rounded-md border border-slate-300 bg-white px-1.5 text-left text-xs font-medium text-slate-800 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                            >
+                              {LINE_UNITS.map((unit) => (
+                                <option key={unit} value={unit}>
+                                  {UNIT_WORDS[unit].choice}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </td>
+
+                        <td className="px-3 py-2 align-top text-center">
+                          <input
+                            type="checkbox"
+                            checked={row.inTotal}
+                            disabled={disabled}
+                            onChange={(e) => updateRow(row.key, { inTotal: e.target.checked })}
+                            aria-label={`In Total for ${name}`}
+                            title="Whether this part is charged on top of its Product"
+                            className="h-4 w-4 accent-[#084091]"
+                          />
+                        </td>
+
+                        <td className="px-3 py-2 align-top text-right">
+                          <button
+                            type="button"
+                            onClick={() => removeRow(row.key)}
+                            className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            title="Remove this Component"
+                            aria-label={`Remove ${name}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+
+                  {rows.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="px-3 py-6 text-center text-xs text-slate-500">
+                        No Components on this Line — add one, or cancel to leave the quote as it is.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <select
+                value=""
+                onChange={(e) => addRow(Number(e.target.value))}
+                disabled={declared.length === 0}
+                aria-label="Add a Component"
+                className="ui-input-sm max-w-[18rem] text-xs"
+              >
+                <option value="" disabled>
+                  {declared.length === 0
+                    ? 'This product declares no components'
+                    : '+ Add component…'}
+                </option>
+                {declared.map((product) => (
+                  <option key={product.id} value={product.id}>
+                    {product.name}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-slate-500">
+                The same part may appear twice only with a different Material Type, Size or Color.
+              </p>
+            </div>
+          </div>
+
+          <div className="ui-modal-footer shrink-0">
+            <button type="button" onClick={onCancel} className="ui-btn-secondary">
+              Cancel
+            </button>
+            <button type="button" onClick={handleConfirm} className="ui-btn-primary">
+              Confirm
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

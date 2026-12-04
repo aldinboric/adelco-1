@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { componentCountLabel, selectableComponents } from './components.ts';
+import {
+  componentCountLabel,
+  quoteComponentsAddedLabel,
+  quoteComponentsColumnState,
+  selectableComponents,
+} from './components.ts';
 
 describe('what a Product declares, read beside its name', () => {
   it('says No components rather than leaving silence that looks unfinished', () => {
@@ -27,5 +32,26 @@ describe('which Products may be added as a Component', () => {
 
   it('leaves out the Product itself and anything it already declares', () => {
     expect(selectableComponents(products, 3, [2]).map((p) => p.name)).toEqual(['Straps']);
+  });
+});
+
+describe('the quote table\'s Components column', () => {
+  it('says the catalog declares none, so no window opens onto nothing', () => {
+    expect(quoteComponentsColumnState(0, 0)).toBe('none-declared');
+    expect(quoteComponentsColumnState(0, 0)).not.toBe('none-added');
+  });
+
+  it('offers to add parts while the Product declares some and none are added', () => {
+    expect(quoteComponentsColumnState(2, 0)).toBe('none-added');
+  });
+
+  it('still counts a Line that carries parts the catalog no longer declares', () => {
+    expect(quoteComponentsColumnState(0, 2)).toBe('added');
+  });
+
+  it('counts what is added once parts sit under the Product', () => {
+    expect(quoteComponentsColumnState(2, 1)).toBe('added');
+    expect(quoteComponentsAddedLabel(1)).toBe('1 component added');
+    expect(quoteComponentsAddedLabel(3)).toBe('3 components added');
   });
 });

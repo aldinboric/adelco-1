@@ -93,11 +93,31 @@ export interface QuoteDraftItem {
   additional_costs_input: string;
   additional_costs_description: string;
   note_input: string;
+  /**
+   * The Components supplied under this Product Line. A quote expands one level only, so a
+   * Component never carries its own (ADR-0006).
+   */
+  components: QuoteDraftComponent[];
   productIssue?: 'unavailable' | 'deleted' | null;
   colorIssue?: 'unavailable' | 'deleted' | null;
   fallbackProductName?: string;
   fallbackColorName?: string;
   fallbackColorHex?: string;
+}
+
+/** One Component row on a Customer Quote: its own Product, priced from its own choices. */
+export interface QuoteDraftComponent {
+  /** The Component's own Product id. */
+  product_id: number;
+  /** The Component's Material Type, chosen from its own. */
+  material_type: string;
+  size_id: number | null;
+  color_id: number | null;
+  unit: LineUnit;
+  /** The quantity as typed, read in the Unit beside it. */
+  linear_feet_input: string;
+  /** Whether this part is charged on top of its Product, or already inside its Price. */
+  in_total: boolean;
 }
 
 export interface QuoteDraftState {
@@ -124,6 +144,19 @@ export interface QuotePayloadItem {
   additional_costs_cents: number;
   additional_costs_description: string | null;
   note: string | null;
+  /** The Components supplied under this Product, priced and counted on their own. */
+  components: QuotePayloadComponent[];
+}
+
+/** Payload item for one Component of a Line: its own choices, and whether it is charged. */
+export interface QuotePayloadComponent {
+  product_id: number;
+  material_type: string;
+  size_id: number | null;
+  color_id: number;
+  unit: LineUnit;
+  linear_feet: number;
+  in_total: boolean;
 }
 
 export interface IssuedQuote {
@@ -164,6 +197,10 @@ export interface IssuedQuoteItem {
   additional_costs_description: string | null;
   note: string | null;
   line_total_cents: number;
+  /** The Product Line this row hangs off, or null when it is a Product's own Line. */
+  parent_item_id: number | null;
+  /** 1 when the Line counted toward the Grand Total; always 1 for a Product's Line. */
+  in_total: number;
 }
 
 export interface IssuedQuoteDetail {

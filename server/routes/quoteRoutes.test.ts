@@ -724,6 +724,112 @@ describe('an issued quote written before Colors stopped carrying money', () => {
   });
 });
 
+describe('issuing a quote that carries Components', () => {
+  it('counts only the Components In Total, and refuses a Component its Product does not declare', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const fascia = await quoteFixture(adminCookie, 'Kitted Fascia');
+    const undeclaredPart = await quoteFixture(adminCookie, 'Loose Elbows');
+
+    // Brackets: a Product marked as a Component, sold on its own at $1.25 a piece.
+    const bracketForm = new FormData();
+    bracketForm.append('name', 'Brackets');
+    bracketForm.append('is_component', 'true');
+    bracketForm.append(
+      'materials',
+      JSON.stringify([
+        { name: 'Steel', sizes: [{ price_per_lf_cents: 125, gauge: '24', width_in: 3 }] },
+      ])
+    );
+    const brackets = await api('/products', { method: 'POST', form: bracketForm, cookie: adminCookie });
+    expect(brackets.status).toBe(201);
+    const bracketId = brackets.body.id as number;
+    const bracketSizeId = brackets.body.materials[0].sizes[0].id as number;
+
+    // The Fascia declares it, which is what makes it addable to a Fascia Line (ADR-0005).
+    const editForm = new FormData();
+    editForm.append('name', 'Kitted Fascia');
+    editForm.append(
+      'materials',
+      JSON.stringify([
+        { name: 'Aluminum', sizes: [{ price_per_lf_cents: 500, gauge: '26', width_in: 5, length_ft: 5 }] },
+      ])
+    );
+    editForm.append('components', JSON.stringify([bracketId]));
+    const edited = await api(`/products/${fascia.productId}`, {
+      method: 'PUT',
+      form: editForm,
+      cookie: adminCookie,
+    });
+    expect(edited.status).toBe(200);
+    const fasciaSizeId = edited.body.materials[0].sizes[0].id as number;
+
+    const quoteDate = new Date().toISOString().slice(0, 10);
+    const fasciaLine = {
+      product_id: fascia.productId,
+      material_type: 'Aluminum',
+      size_id: fasciaSizeId,
+      color_id: fascia.colorId,
+      linear_feet: 10,
+    };
+    const bracketLine = (inTotal: boolean) => ({
+      product_id: bracketId,
+      material_type: 'Steel',
+      size_id: bracketSizeId,
+      color_id: fascia.colorId,
+      unit: 'qty',
+      linear_feet: 4,
+      in_total: inTotal,
+    });
+    const issue = (component: Record<string, unknown>) =>
+      api('/quotes', {
+        method: 'POST',
+        cookie: adminCookie,
+        body: { quote_date: quoteDate, items: [{ ...fasciaLine, components: [component] }] },
+      });
+
+    // Excluded, the part costs nothing: the quote is the Fascia alone — 10 lf at $5.00.
+    const excluded = await issue(bracketLine(false));
+    expect(excluded.status).toBe(201);
+    expect(excluded.body.quote.total_cents).toBe(5_000);
+
+    // In Total, 4 brackets at $1.25 join it.
+    const included = await issue(bracketLine(true));
+    expect(included.status).toBe(201);
+    expect(included.body.quote.total_cents).toBe(5_500);
+
+    // The part is archived beneath its Product, with its own Unit and its In Total state, so
+    // the snapshot names what was supplied rather than only charging for it (ADR-0006).
+    const stored = await api(`/quotes/${included.body.quote.id}`, { cookie: adminCookie });
+    expect(stored.status).toBe(200);
+    const [fasciaRow, bracketRow] = stored.body.items;
+    expect(stored.body.items).toHaveLength(2);
+    expect(fasciaRow.product_name).toBe('Kitted Fascia');
+    expect(fasciaRow.parent_item_id).toBeNull();
+    expect(fasciaRow.in_total).toBe(1);
+    expect(bracketRow.product_name).toBe('Brackets');
+    expect(bracketRow.parent_item_id).toBe(fasciaRow.id);
+    expect(bracketRow.unit).toBe('qty');
+    expect(bracketRow.linear_feet).toBe(4);
+    expect(bracketRow.in_total).toBe(1);
+    expect(bracketRow.line_total_cents).toBe(500);
+
+    // An excluded part is recorded too, and says it was not charged.
+    const excludedAgain = await api(`/quotes/${excluded.body.quote.id}`, { cookie: adminCookie });
+    const excludedBracket = excludedAgain.body.items.find(
+      (row: { product_name: string }) => row.product_name === 'Brackets'
+    );
+    expect(excludedBracket.in_total).toBe(0);
+    expect(excludedBracket.parent_item_id).toBe(excludedAgain.body.items[0].id);
+
+    // A Product the Fascia does not declare is refused, not quietly added.
+    const refused = await issue({ ...bracketLine(true), product_id: undeclaredPart.productId });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toContain(
+      '"Kitted Fascia" does not declare "Loose Elbows" as a Component'
+    );
+  });
+});
+
 describe("a Line's Unit through issue and copy", () => {
   it('stores the Unit on every issued Line and reads it back, so a piece count never reads as footage', async () => {
     const cookie = await login('admin', 'admin');

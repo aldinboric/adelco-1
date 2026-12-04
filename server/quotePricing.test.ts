@@ -18,6 +18,8 @@ let size5x5Id: number;
 let size5x10Id: number;
 let downpipesWithGeneralPriceId: number;
 let panelWithoutMaterialsId: number;
+let bracketsId: number;
+let bracketSizeId: number;
 
 beforeAll(async () => {
   const dbModule = await import('./db.ts');
@@ -90,6 +92,36 @@ beforeAll(async () => {
       )
       .run('Ribbed Roof Panel', 425, now).lastInsertRowid
   );
+
+  // Brackets: a Product marked as a Component, sold on its own too, with its own Material
+  // Type and a Size priced apart from the Type's general Price. The Fascia declares it, so
+  // it is the one part a quote may attach to a Fascia Line (ADR-0005).
+  bracketsId = Number(
+    db
+      .prepare(
+        'INSERT INTO metal_products (name, image_path, price_per_lf_cents, is_available, is_component, sort_order, created_at) VALUES (?, NULL, ?, 1, 1, 3, ?)'
+      )
+      .run('Brackets', 0, now).lastInsertRowid
+  );
+  const bracketMaterialId = Number(
+    db
+      .prepare(
+        `INSERT INTO product_materials (product_id, name, price_per_lf_cents, sort_order, created_at)
+         VALUES (?, 'Steel', 100, 0, ?)`
+      )
+      .run(bracketsId, now).lastInsertRowid
+  );
+  bracketSizeId = Number(
+    db
+      .prepare(
+        `INSERT INTO product_material_sizes (material_id, price_per_lf_cents, width_in, gauge, length_ft, sort_order, created_at)
+         VALUES (?, 125, 3, '24', NULL, 0, ?)`
+      )
+      .run(bracketMaterialId, now).lastInsertRowid
+  );
+  db.prepare(
+    'INSERT INTO product_components (parent_product_id, component_product_id, sort_order, created_at) VALUES (?, ?, 0, ?)'
+  ).run(fasciaWithMaterialId, bracketsId, now);
 });
 
 afterAll(() => {
@@ -326,5 +358,219 @@ describe('a piece count is a count', () => {
     expect(items[0].unit).toBe('lf');
     expect(items[0].linear_feet).toBe(2.5);
     expect(items[0].line_total_cents).toBe(1_250);
+  });
+});
+
+describe('a Component on a quote', () => {
+  it("prices the Component from its own Material Type and Size, never from the Product's", () => {
+    const { items, totalCents } = validateAndBuildQuoteLines(
+      [
+        quoteLine(fasciaWithMaterialId, {
+          material_type: 'Aluminum',
+          size_id: size5x5Id,
+          linear_feet: 10,
+          components: [
+            {
+              product_id: bracketsId,
+              material_type: 'Steel',
+              size_id: bracketSizeId,
+              color_id: colorId,
+              unit: 'qty',
+              linear_feet: 4,
+              in_total: true,
+            },
+          ],
+        }),
+      ],
+      { requireAvailable: true }
+    );
+
+    // The Fascia Line is 10 lf at $5.00, and its own Size never prices the Bracket.
+    expect(items[0].line_total_cents).toBe(5_000);
+    const component = items[0].components[0];
+    expect(component.product_name).toBe('Brackets');
+    expect(component.material_type).toBe('Steel');
+    expect(component.unit).toBe('qty');
+    expect(component.linear_feet).toBe(4);
+    // 4 brackets at the Bracket Size's $1.25 each, billed in pieces.
+    expect(component.product_price_per_lf_cents).toBe(125);
+    expect(component.line_total_cents).toBe(500);
+    expect(totalCents).toBe(5_500);
+  });
+
+  it('leaves the Grand Total exactly as it was when the Component is not In Total', () => {
+    const component = {
+      product_id: bracketsId,
+      material_type: 'Steel',
+      size_id: bracketSizeId,
+      color_id: colorId,
+      unit: 'qty' as const,
+      linear_feet: 4,
+    };
+    const fascia = quoteLine(fasciaWithMaterialId, {
+      material_type: 'Aluminum',
+      size_id: size5x5Id,
+      linear_feet: 10,
+    });
+
+    const productOnly = validateAndBuildQuoteLines([fascia], { requireAvailable: true });
+    const withExcluded = validateAndBuildQuoteLines(
+      [{ ...fascia, components: [{ ...component }] }],
+      { requireAvailable: true }
+    );
+
+    // Every Component starts out of the total, so attaching parts never quietly raises a
+    // price: the figure is the Product's alone, and the part is still listed.
+    expect(withExcluded.items[0].components).toHaveLength(1);
+    expect(withExcluded.items[0].components[0].in_total).toBe(false);
+    expect(withExcluded.items[0].components[0].line_total_cents).toBe(500);
+    expect(withExcluded.totalCents).toBe(productOnly.totalCents);
+    expect(withExcluded.totalCents).toBe(5_000);
+  });
+
+  it('refuses a Component its Product does not declare, naming both', () => {
+    expect(() =>
+      validateAndBuildQuoteLines(
+        [
+          quoteLine(fasciaWithMaterialId, {
+            material_type: 'Aluminum',
+            size_id: size5x5Id,
+            components: [
+              {
+                product_id: downpipesWithGeneralPriceId,
+                material_type: 'Metal',
+                size_id: null,
+                color_id: colorId,
+                unit: 'qty',
+                linear_feet: 1,
+              },
+            ],
+          }),
+        ],
+        { requireAvailable: true }
+      )
+    ).toThrow('Product "Fascia" does not declare "Downpipes" as a Component');
+  });
+
+  it('refuses a Component of a Component, which is a level deeper than a quote goes', () => {
+    expect(() =>
+      validateAndBuildQuoteLines(
+        [
+          quoteLine(fasciaWithMaterialId, {
+            material_type: 'Aluminum',
+            size_id: size5x5Id,
+            components: [
+              {
+                product_id: bracketsId,
+                material_type: 'Steel',
+                size_id: bracketSizeId,
+                color_id: colorId,
+                unit: 'qty',
+                linear_feet: 4,
+                components: [
+                  {
+                    product_id: bracketsId,
+                    material_type: 'Steel',
+                    size_id: bracketSizeId,
+                    color_id: colorId,
+                    unit: 'qty',
+                    linear_feet: 2,
+                  },
+                ],
+              },
+            ],
+          }),
+        ],
+        { requireAvailable: true }
+      )
+    ).toThrow('Component "Brackets" cannot carry Components of its own');
+  });
+
+  it('refuses a Component carrying Additional Costs rather than dropping them', () => {
+    expect(() =>
+      validateAndBuildQuoteLines(
+        [
+          quoteLine(fasciaWithMaterialId, {
+            material_type: 'Aluminum',
+            size_id: size5x5Id,
+            components: [
+              {
+                product_id: bracketsId,
+                material_type: 'Steel',
+                size_id: bracketSizeId,
+                color_id: colorId,
+                unit: 'qty',
+                linear_feet: 4,
+                additional_costs_cents: 2_500,
+              },
+            ],
+          }),
+        ],
+        { requireAvailable: true }
+      )
+    ).toThrow('Component "Brackets" cannot carry Additional Costs');
+  });
+
+  it('refuses a note on a Component, which prints beside a Product and never beside a part', () => {
+    expect(() =>
+      validateAndBuildQuoteLines(
+        [
+          quoteLine(fasciaWithMaterialId, {
+            material_type: 'Aluminum',
+            size_id: size5x5Id,
+            components: [
+              {
+                product_id: bracketsId,
+                material_type: 'Steel',
+                size_id: bracketSizeId,
+                color_id: colorId,
+                unit: 'qty',
+                linear_feet: 4,
+                note: 'left on site',
+              },
+            ],
+          }),
+        ],
+        { requireAvailable: true }
+      )
+    ).toThrow('Component "Brackets" cannot carry a note');
+  });
+
+  it('refuses the same part twice, and allows it again with a different Size', () => {
+    const bracket = {
+      product_id: bracketsId,
+      material_type: 'Steel',
+      size_id: bracketSizeId,
+      color_id: colorId,
+      unit: 'qty' as const,
+      linear_feet: 4,
+    };
+    const fascia = quoteLine(fasciaWithMaterialId, {
+      material_type: 'Aluminum',
+      size_id: size5x5Id,
+    });
+
+    expect(() =>
+      validateAndBuildQuoteLines(
+        [{ ...fascia, components: [bracket, { ...bracket }] }],
+        { requireAvailable: true }
+      )
+    ).toThrow('Component row 2 (Brackets) repeats an earlier row');
+
+    // The same part in another Size is a different part: two sizes of bracket on one job.
+    const anotherSizeId = Number(
+      db
+        .prepare(
+          `INSERT INTO product_material_sizes (material_id, price_per_lf_cents, width_in, gauge, length_ft, sort_order, created_at)
+           VALUES ((SELECT id FROM product_materials WHERE product_id = ?), 175, 4, '24', NULL, 1, ?)`
+        )
+        .run(bracketsId, new Date().toISOString()).lastInsertRowid
+    );
+    const { items } = validateAndBuildQuoteLines(
+      [{ ...fascia, components: [bracket, { ...bracket, size_id: anotherSizeId }] }],
+      { requireAvailable: true }
+    );
+
+    expect(items[0].components.map((c) => c.product_price_per_lf_cents)).toEqual([125, 175]);
   });
 });

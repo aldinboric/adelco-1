@@ -14,3 +14,7 @@ server.js
 *.db-shm
 .vscode/
 .idea/
+.scratch/
+docs/
+AGENTS.md
+GLOSSARY.md

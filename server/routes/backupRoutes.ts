@@ -6,6 +6,7 @@ import multer from 'multer';
 import os from 'os';
 import path from 'path';
 import { ensureInitialAdminUser, requireAuth, requirePermission } from '../auth.ts';
+import { isComponentNestingAllowed, parseComponentFlag, setComponentNestingAllowed } from '../components.ts';
 import {
   closeDb,
   DB_PATH,
@@ -101,20 +102,54 @@ function safelyExtractBackupArchive(zipBuffer: Buffer, destDir: string): string 
   return dbTargetPath;
 }
 
+/** The settings the surface reads back, as the app's settings screen shows them. */
+interface SettingsPayload {
+  quote_prefix: string;
+  component_nesting_allowed: boolean;
+}
+
+function readSettings(): SettingsPayload {
+  return {
+    quote_prefix: getSetting('quote_prefix', ''),
+    // The catalog rule that closes nesting (ADR-0006), on until someone closes it.
+    component_nesting_allowed: isComponentNestingAllowed(getDb()),
+  };
+}
+
+/** The workstation prefix: short, upper case, and only the characters a quote number may carry. */
+function cleanQuotePrefix(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 8);
+}
+
 export function createBackupRouter(): Router {
   const router = Router();
 
+  // Each field is written only when the request carries it, so saving the prefix cannot
+  // reopen nesting and closing nesting cannot erase the prefix.
   router.get('/settings', requireAuth, requirePermission('backup_settings'), (_req: Request, res: Response) => {
-    res.json({
-      quote_prefix: getSetting('quote_prefix', ''),
-    });
+    res.json(readSettings());
   });
 
   router.put('/settings', requireAuth, requirePermission('backup_settings'), (req: Request, res: Response) => {
-    const raw = typeof req.body?.quote_prefix === 'string' ? req.body.quote_prefix : '';
-    const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 8);
-    setSetting('quote_prefix', cleaned);
-    res.json({ quote_prefix: cleaned });
+    const body = req.body ?? {};
+    // The refusal is settled before anything is written, so a close the catalog forbids leaves
+    // the whole request unapplied rather than half of it.
+    if (body.component_nesting_allowed !== undefined) {
+      const nesting = setComponentNestingAllowed(
+        getDb(),
+        parseComponentFlag(body.component_nesting_allowed)
+      );
+      // 409: the request is well formed, but the catalog holds Products the setting forbids.
+      if (!nesting.ok) {
+        res.status(409).json({ error: nesting.error, products: nesting.products });
+        return;
+      }
+    }
+    if (body.quote_prefix !== undefined) {
+      const raw = typeof body.quote_prefix === 'string' ? body.quote_prefix : '';
+      setSetting('quote_prefix', cleanQuotePrefix(raw));
+    }
+    res.json(readSettings());
   });
 
   router.get(

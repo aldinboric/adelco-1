@@ -57,8 +57,12 @@ export function parseComponentFlag(raw: unknown): boolean {
   return raw === true || raw === 'true';
 }
 
-/** What the rule needs of a Product: what it is called, and whether it may be included. */
-interface ProductFacts {
+/**
+ * What the rule needs of a Product: what it is called, and the flag the save would leave on it
+ * — read from the row when the rule runs over stored declarations, and taken from the request
+ * while a Product is still being created.
+ */
+export interface ProductFacts {
   name: string;
   isComponent: boolean;
 }
@@ -95,20 +99,79 @@ function pathTo(
   return walk(fromId, [fromId]);
 }
 
+// Nesting is a setting rather than a rule in code (ADR-0006): it lives in the settings table
+// with the workstation settings, and is on until someone closes it.
+const COMPONENT_NESTING_KEY = 'component_nesting_allowed';
+
+/** True unless the setting says otherwise, so a catalog nobody has asked allows nesting. */
+export function isComponentNestingAllowed(db: Database.Database): boolean {
+  const row = db
+    .prepare('SELECT value FROM app_settings WHERE key = ?')
+    .get(COMPONENT_NESTING_KEY) as { value: string } | undefined;
+  return row?.value !== '0';
+}
+
+/** The Products that make closing impossible: marked as Components and declaring some. */
+function productsOnBothSides(db: Database.Database): string[] {
+  const rows = db
+    .prepare(
+      `SELECT name FROM metal_products
+       WHERE is_component = 1
+         AND EXISTS (SELECT 1 FROM product_components WHERE parent_product_id = metal_products.id)
+       ORDER BY sort_order ASC, id ASC`
+    )
+    .all() as Array<{ name: string }>;
+  return rows.map((row) => row.name);
+}
+
+function nestingCloseRefusal(products: string[]): string {
+  const names = products.map((name) => `"${name}"`).join(', ');
+  if (products.length === 1) {
+    return `Component nesting cannot be closed while ${names} is both a container and a component. Clear its components, or unmark it as a component, first.`;
+  }
+  return `Component nesting cannot be closed while ${products.length} products are both a container and a component: ${names}. Clear their components, or unmark them as components, first.`;
+}
+
+/**
+ * Stores the nesting setting. Closing is refused while any Product is both a container and a
+ * Component, and the refusal names every one of them, so the setting is never saved in a state
+ * its own catalog contradicts (ADR-0006). Nothing is deleted in either direction.
+ */
+export function setComponentNestingAllowed(
+  db: Database.Database,
+  allowed: boolean
+): { ok: true } | { ok: false; error: string; products: string[] } {
+  if (!allowed) {
+    const products = productsOnBothSides(db);
+    if (products.length > 0) {
+      return { ok: false, error: nestingCloseRefusal(products), products };
+    }
+  }
+  db.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').run(
+    COMPONENT_NESTING_KEY,
+    allowed ? '1' : '0'
+  );
+  return { ok: true };
+}
+
 /**
  * Checks a declaration without writing it. A Product may not contain itself, and may not
  * contain itself indirectly through what its Components declare (ADR-0006): the walk reads
  * the declarations already stored, so a cycle is refused before a single row is written.
  * `productId` is null while a Product is being created — nothing declares it yet, so only
- * the list itself can be wrong.
+ * the list itself can be wrong, and `save.name` is the one the request is giving it.
  */
 export function checkComponentDeclaration(
   db: Database.Database,
   productId: number | null,
-  componentIds: number[]
+  componentIds: number[],
+  save: ProductFacts
 ): { ok: true } | { ok: false; error: string } {
   const products = productFacts(db);
-  const nameOf = (id: number): string => {
+  const nameOf = (id: number | null): string => {
+    // A Product being created names itself from the request; a stored one from the catalog, so
+    // a stale id is reported as the row it names rather than as the Product doing the saving.
+    if (id === null) return `"${save.name}"`;
     const name = products.get(id)?.name;
     return name === undefined ? `Product #${id}` : `"${name}"`;
   };
@@ -128,6 +191,19 @@ export function checkComponentDeclaration(
         error: `${nameOf(componentId)} is not marked as a component, so it cannot be included in another product.`,
       };
     }
+  }
+
+  // With nesting closed a Product may be a container or a Component, never both (ADR-0006).
+  // The test is on the state this save would leave, so a save that clears one side passes and
+  // the refusal names the side that has to give way.
+  if (save.isComponent && componentIds.length > 0 && !isComponentNestingAllowed(db)) {
+    const wasComponent = productId !== null && products.get(productId)?.isComponent === true;
+    return {
+      ok: false,
+      error: wasComponent
+        ? `${nameOf(productId)} is marked as a component, so it cannot declare components while component nesting is closed. Remove its components, or allow nesting in Settings.`
+        : `${nameOf(productId)} declares components, so it cannot be marked as a component while component nesting is closed. Remove its components, or allow nesting in Settings.`,
+    };
   }
 
   if (productId === null) return { ok: true };
@@ -152,14 +228,21 @@ export function checkComponentDeclaration(
 /**
  * Transactionally replace a Product's declared Components: the submitted list is the whole
  * declaration, so saving it twice leaves the same rows rather than a longer list. A
- * declaration the rule refuses is written nowhere.
+ * declaration the rule refuses is written nowhere. The row is read through, not supplied, so
+ * the rule sees the flag this save leaves — the route writes it before this call.
  */
 export function replaceProductComponents(
   db: Database.Database,
   productId: number,
   componentIds: number[]
 ): { ok: true } | { ok: false; error: string } {
-  const checked = checkComponentDeclaration(db, productId, componentIds);
+  const row = db
+    .prepare('SELECT name, is_component FROM metal_products WHERE id = ?')
+    .get(productId) as { name: string; is_component: number } | undefined;
+  const checked = checkComponentDeclaration(db, productId, componentIds, {
+    name: row?.name ?? `Product #${productId}`,
+    isComponent: row?.is_component === 1,
+  });
   if (!checked.ok) return checked;
 
   const now = new Date().toISOString();

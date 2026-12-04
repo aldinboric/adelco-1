@@ -432,7 +432,10 @@ export function createCatalogRouter(): Router {
         const db = getDb();
         // A refused declaration must not leave a Product behind, so the check runs before the
         // insert: nothing is written when it fails.
-        const declaration = checkComponentDeclaration(db, null, componentIds);
+        const declaration = checkComponentDeclaration(db, null, componentIds, {
+          name,
+          isComponent,
+        });
         if (!declaration.ok) {
           res.status(400).json({ error: declaration.error });
           return;
@@ -533,7 +536,10 @@ export function createCatalogRouter(): Router {
             const withdrawn =
               existing.is_component === 1 && nextIsComponent === 0 ? withdrawComponent(db, id) : 0;
 
-            const declaration = checkComponentDeclaration(db, id, componentIds);
+            const declaration = checkComponentDeclaration(db, id, componentIds, {
+              name,
+              isComponent: nextIsComponent === 1,
+            });
             if (!declaration.ok) throw new DeclarationRefused(declaration.error);
 
             // The legacy product-level price is only touched when this save supplies one, so an

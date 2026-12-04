@@ -10,6 +10,11 @@ interface SettingsBackupModalProps {
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
+/** Nesting ships on, so only an explicit `false` from the server closes the toggle. */
+function nestingAllowedFrom(payload: { component_nesting_allowed?: unknown } | null): boolean {
+  return payload?.component_nesting_allowed !== false;
+}
+
 export function SettingsBackupModal({
   open,
   onClose,
@@ -18,6 +23,8 @@ export function SettingsBackupModal({
 }: SettingsBackupModalProps) {
   const [quotePrefix, setQuotePrefix] = useState('');
   const [savingPrefix, setSavingPrefix] = useState(false);
+  const [nestingAllowed, setNestingAllowed] = useState(true);
+  const [savingNesting, setSavingNesting] = useState(false);
 
   const [pendingZipFile, setPendingZipFile] = useState<File | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -27,7 +34,9 @@ export function SettingsBackupModal({
     apiFetch('/api/settings')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (d) setQuotePrefix(d.quote_prefix ?? '');
+        if (!d) return;
+        setQuotePrefix(d.quote_prefix ?? '');
+        setNestingAllowed(nestingAllowedFrom(d));
       })
       .catch(() => undefined);
   }, [open]);
@@ -51,6 +60,27 @@ export function SettingsBackupModal({
       onNotify('error', err instanceof Error ? err.message : 'Failed to save settings.');
     } finally {
       setSavingPrefix(false);
+    }
+  };
+
+  // The toggle is written on the spot, and the state only moves when the server accepts it: a
+  // refused close leaves the switch where it was, with the refusal naming the Products in the way.
+  const handleToggleNesting = async (next: boolean) => {
+    setSavingNesting(true);
+    try {
+      const res = await apiFetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ component_nesting_allowed: next }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save settings.');
+      setNestingAllowed(nestingAllowedFrom(data));
+      onNotify('success', next ? 'Component nesting allowed.' : 'Component nesting closed.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to save settings.');
+    } finally {
+      setSavingNesting(false);
     }
   };
 
@@ -86,7 +116,7 @@ export function SettingsBackupModal({
           <div className="ui-modal-panel max-w-lg">
             <div className="ui-modal-header">
               <h3 className="text-base font-semibold text-slate-900">
-                Backup, Restore & Workstation Settings
+                Backup, Restore & Settings
               </h3>
               <button type="button" onClick={onClose} className="ui-icon-btn" aria-label="Close">
                 <X className="h-4 w-4" />
@@ -165,6 +195,31 @@ export function SettingsBackupModal({
                   </button>
                 </div>
               </form>
+
+              {/* Component nesting is a catalog rule rather than a workstation one: it decides
+                  whether a Product may be a container and a Component at once (ADR-0006). */}
+              <div className="py-4">
+                <h4 className="text-sm font-semibold text-slate-900">Component Nesting</h4>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                  While allowed, a Product marked as a Component may declare Components of its own.
+                  Closing it keeps the catalog two levels deep, where a Product is either a
+                  container or a Component. Closing is refused while any Product is both, and
+                  nothing is deleted either way.
+                </p>
+
+                <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-2.5">
+                  <input
+                    type="checkbox"
+                    checked={nestingAllowed}
+                    disabled={savingNesting}
+                    onChange={(e) => void handleToggleNesting(e.target.checked)}
+                    className="mt-0.5 h-3.5 w-3.5 accent-[#084091]"
+                  />
+                  <span className="text-xs font-medium text-slate-700">
+                    Allow a Product marked as a Component to declare Components of its own
+                  </span>
+                </label>
+              </div>
             </div>
           </div>
         </div>

@@ -4,8 +4,11 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  checkComponentDeclaration,
+  isComponentNestingAllowed,
   parseComponentIdsInput,
   replaceProductComponents,
+  setComponentNestingAllowed,
   withdrawComponent,
 } from './components.ts';
 import { getComponentIdsByProductId, initSchema } from './db.ts';
@@ -174,5 +177,107 @@ describe('withdrawComponent', () => {
     expect(getComponentIdsByProductId(db).get(soffit) ?? []).toEqual([]);
     // Withdrawing a Component no one declares removes nothing and says so.
     expect(withdrawComponent(db, brackets)).toBe(0);
+  });
+});
+
+describe('the setting that closes nesting', () => {
+  it('starts on, so a catalog nobody has told otherwise allows a Product to be both', () => {
+    expect(isComponentNestingAllowed(db)).toBe(true);
+  });
+
+  it('refuses to close while any Product is both a container and a Component, naming every one', () => {
+    const brackets = addProduct('Brackets', { isComponent: true });
+    const fascia = addProduct('Fascia', { isComponent: true });
+    const soffit = addProduct('Soffit', { isComponent: true });
+    expect(replaceProductComponents(db, fascia, [brackets]).ok).toBe(true);
+    expect(replaceProductComponents(db, soffit, [brackets]).ok).toBe(true);
+
+    const refused = setComponentNestingAllowed(db, false);
+
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    // Both offenders are named: the refusal reports the list, not the first it met.
+    expect(refused.error).toContain('"Fascia"');
+    expect(refused.error).toContain('"Soffit"');
+    expect(refused.products).toEqual(['Fascia', 'Soffit']);
+    // And the setting is never saved in a state its own data contradicts.
+    expect(isComponentNestingAllowed(db)).toBe(true);
+  });
+
+  it('closes when no Product is both, and keeps every declaration while it is closed', () => {
+    const brackets = addProduct('Brackets', { isComponent: true });
+    const fascia = addProduct('Fascia');
+    expect(replaceProductComponents(db, fascia, [brackets]).ok).toBe(true);
+
+    expect(setComponentNestingAllowed(db, false)).toEqual({ ok: true });
+    expect(isComponentNestingAllowed(db)).toBe(false);
+    // Closing is non-destructive: the declaration is invalid to add to, not deleted.
+    expect(getComponentIdsByProductId(db).get(fascia)).toEqual([brackets]);
+
+    // Reopening restores what was allowed before, with the declaration still in place.
+    expect(setComponentNestingAllowed(db, true)).toEqual({ ok: true });
+    expect(isComponentNestingAllowed(db)).toBe(true);
+    expect(getComponentIdsByProductId(db).get(fascia)).toEqual([brackets]);
+  });
+});
+
+describe('with nesting closed', () => {
+  // The catalog is empty at this point, so the setting closes without standing in anyone's way.
+  beforeEach(() => {
+    expect(setComponentNestingAllowed(db, false).ok).toBe(true);
+  });
+
+  const subject = (name: string, isComponent: boolean) => ({ name, isComponent });
+
+  it('refuses to mark a Product as a Component while it declares Components, naming it', () => {
+    const brackets = addProduct('Brackets', { isComponent: true });
+    const fascia = addProduct('Fascia');
+    // Declared before the setting closed, which is why the state exists at all.
+    expect(setComponentNestingAllowed(db, true).ok).toBe(true);
+    expect(replaceProductComponents(db, fascia, [brackets]).ok).toBe(true);
+    expect(setComponentNestingAllowed(db, false).ok).toBe(true);
+
+    const refused = checkComponentDeclaration(db, fascia, [brackets], subject('Fascia', true));
+
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.error).toContain('"Fascia"');
+    expect(refused.error).toMatch(/cannot be marked as a component/i);
+  });
+
+  it('refuses to declare Components on a Product marked as a Component, naming it', () => {
+    const brackets = addProduct('Brackets', { isComponent: true });
+    const straps = addProduct('Straps', { isComponent: true });
+
+    const refused = replaceProductComponents(db, brackets, [straps]);
+
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.error).toContain('"Brackets"');
+    expect(refused.error).toMatch(/cannot declare components/i);
+    expect(getComponentIdsByProductId(db).get(brackets) ?? []).toEqual([]);
+  });
+
+  it('still permits a Product that is only one of the two', () => {
+    const brackets = addProduct('Brackets', { isComponent: true });
+    const fascia = addProduct('Fascia');
+
+    // A container that is not a Component may declare them...
+    expect(replaceProductComponents(db, fascia, [brackets]).ok).toBe(true);
+    // ...and a Component that declares nothing may be marked as one.
+    expect(checkComponentDeclaration(db, brackets, [], subject('Brackets', true)).ok).toBe(true);
+    // A Product that is neither stays free of both.
+    expect(checkComponentDeclaration(db, fascia, [], subject('Fascia', false)).ok).toBe(true);
+  });
+});
+
+describe('with nesting open', () => {
+  it('permits a Product to be both a container and a Component', () => {
+    const brackets = addProduct('Brackets', { isComponent: true });
+    const fascia = addProduct('Fascia', { isComponent: true });
+
+    expect(checkComponentDeclaration(db, fascia, [brackets], { name: 'Fascia', isComponent: true }).ok).toBe(true);
+    expect(replaceProductComponents(db, fascia, [brackets]).ok).toBe(true);
+    expect(getComponentIdsByProductId(db).get(fascia)).toEqual([brackets]);
   });
 });

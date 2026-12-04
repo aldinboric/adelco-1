@@ -1,11 +1,13 @@
 import { Copy, FileText, X } from 'lucide-react';
 import { Fragment } from 'react';
 import { formatDownPaymentPct } from '../../shared/downPayment.ts';
+import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
 import { seniorDiscountLines } from '../../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../../shared/size.ts';
 import { formatLineQuantity } from '../../shared/unit.ts';
 import type { IssuedQuoteDetail } from '../types';
 import { downloadProtectedFile } from '../utils/api';
+import { inTotalPillLabel } from '../utils/components';
 import { formatCAD, splitCAD } from '../utils/format';
 import { ProductThumbnail } from './ProductThumbnail';
 
@@ -29,11 +31,16 @@ export function QuoteViewModal({
   if (!detail) return null;
   const { quote, items } = detail;
 
-  // The same detail line the quote PDF prints under the Product name: the Material Type
-  // with the Size's shared label beside it in the same line.
-  const lines = items.map((item) => ({
+  // The archive reads as a tree: each Component beneath the Product that carried it, in the
+  // order it was built (ADR-0006). The detail line under a name is the same one the quote PDF
+  // prints — the Material Type with the Size's shared label beside it.
+  const lines = issuedQuoteLines(items).map(({ item, components }) => ({
     item,
     detailLine: formatMaterialSizeLine(item.material_type, item),
+    components: components.map((component) => ({
+      item: component,
+      detailLine: formatMaterialSizeLine(component.material_type, component),
+    })),
   }));
 
   // Seller and Down Payment join the metadata row only when the Issued Quote carries
@@ -169,50 +176,111 @@ export function QuoteViewModal({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {lines.map(({ item, detailLine }) => (
-                  <tr key={item.id}>
-                    <td className="px-4 py-3 text-left">
-                      <div className="flex items-center">
-                        <ProductThumbnail
-                          imagePath={item.product_image_path}
-                          alt={item.product_name}
-                          sizeClass="h-9 w-9"
-                        />
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-left font-medium text-slate-900">
-                      <div>{item.product_name}</div>
-                      {detailLine && (
-                        <div className="mt-0.5 text-[11px] font-normal text-[#084091]">{detailLine}</div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-left">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="inline-block h-4 w-5 shrink-0 rounded"
-                          style={{ backgroundColor: item.color_hex }}
-                        />
-                        <span className="text-slate-800">{item.color_name}</span>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
-                      {formatCAD(item.combined_price_per_lf_cents)}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
-                      {formatLineQuantity(item.linear_feet, item.unit)}
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-slate-900">
-                      {item.additional_costs_description && (
-                        <div className="mb-0.5 text-[11px] leading-tight text-slate-500">
-                          {item.additional_costs_description}
+                {lines.map(({ item, detailLine, components }) => (
+                  <Fragment key={item.id}>
+                    <tr>
+                      <td className="px-4 py-3 text-left">
+                        <div className="flex items-center">
+                          <ProductThumbnail
+                            imagePath={item.product_image_path}
+                            alt={item.product_name}
+                            sizeClass="h-9 w-9"
+                          />
                         </div>
-                      )}
-                      <div className="font-mono">{formatCAD(item.additional_costs_cents ?? 0)}</div>
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-slate-900">
-                      {formatCAD(item.line_total_cents)}
-                    </td>
-                  </tr>
+                      </td>
+                      <td className="px-4 py-3 text-left font-medium text-slate-900">
+                        <div>{item.product_name}</div>
+                        {detailLine && (
+                          <div className="mt-0.5 text-[11px] font-normal text-[#084091]">{detailLine}</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-left">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="inline-block h-4 w-5 shrink-0 rounded"
+                            style={{ backgroundColor: item.color_hex }}
+                          />
+                          <span className="text-slate-800">{item.color_name}</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
+                        {formatCAD(item.combined_price_per_lf_cents)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
+                        {formatLineQuantity(item.linear_feet, item.unit)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-slate-900">
+                        {item.additional_costs_description && (
+                          <div className="mb-0.5 text-[11px] leading-tight text-slate-500">
+                            {item.additional_costs_description}
+                          </div>
+                        )}
+                        <div className="font-mono">{formatCAD(item.additional_costs_cents ?? 0)}</div>
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-slate-900">
+                        {formatCAD(item.line_total_cents)}
+                      </td>
+                    </tr>
+
+                    {/* The Components supplied with this Product, in the order they were built
+                        and at the figures they were sold at — the archive says what came with the
+                        job, including the Components nobody was charged for. Numbered nowhere:
+                        the rows belong to the Product above them, and a Component carries no
+                        Additional Costs or note (GLOSSARY). */}
+                    {components.map(({ item: component, detailLine: componentDetailLine }) => (
+                      <tr key={component.id} className="bg-slate-50/80 text-slate-600">
+                        <td className="border-l-[3px] border-l-[#084091]/35 px-4 py-2 text-left" />
+                        <td className="px-4 py-2 pl-8 text-left">
+                          <div className="text-xs font-medium text-slate-800">
+                            {component.product_name}
+                          </div>
+                          {componentDetailLine && (
+                            <div className="mt-0.5 text-[11px] text-[#084091]">
+                              {componentDetailLine}
+                            </div>
+                          )}
+                          <span
+                            title="Whether this part was charged on top of its Product"
+                            className={`mt-1 inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                              component.in_total === 1
+                                ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b]'
+                                : 'border-slate-300 bg-white text-slate-500'
+                            }`}
+                          >
+                            {inTotalPillLabel(component.in_total === 1)}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2 text-left">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="inline-block h-4 w-5 shrink-0 rounded"
+                              style={{ backgroundColor: component.color_hex }}
+                            />
+                            <span className="text-xs text-slate-800">{component.color_name}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-2 text-right font-mono text-xs tabular-nums text-slate-900">
+                          {formatCAD(component.combined_price_per_lf_cents)}
+                        </td>
+                        <td className="px-4 py-2 text-right font-mono text-xs tabular-nums text-slate-900">
+                          {formatLineQuantity(component.linear_feet, component.unit)}
+                        </td>
+                        <td
+                          className="px-4 py-2 text-right text-xs text-slate-400"
+                          title="A Component carries no Additional Costs"
+                        >
+                          —
+                        </td>
+                        <td
+                          className={`px-4 py-2 text-right font-mono text-xs tabular-nums ${
+                            component.in_total === 1 ? 'text-[#2a6f3b]' : 'text-slate-400'
+                          }`}
+                        >
+                          {formatCAD(component.line_total_cents)}
+                        </td>
+                      </tr>
+                    ))}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

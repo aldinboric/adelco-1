@@ -52,6 +52,22 @@ export function quoteComponentsAddedLabel(addedCount: number): string {
 }
 
 /**
+ * What a Component row is called: its Product's current name, else the name it was sold
+ * under — a Copied Quote keeps a part the catalog has since lost, and a bare id would tell
+ * the seller nothing about what to replace.
+ */
+export function componentNameLabel(
+  product: { name: string } | null | undefined,
+  fallbackProductName: string | null | undefined,
+  productId: number | null
+): string {
+  if (product) return product.name;
+  const sold = fallbackProductName?.trim();
+  if (sold) return sold;
+  return productId === null ? 'A removed Component' : `Product #${productId}`;
+}
+
+/**
  * What the pill on a Component row says: whether the Component is charged on top of its
  * Product, or its cost is already inside the Product's Price. Both states are stated, so a
  * Component left out of the total never reads as one the seller forgot to fill in

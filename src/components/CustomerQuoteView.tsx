@@ -43,6 +43,7 @@ import type {
 } from '../types';
 import { apiFetch } from '../utils/api';
 import {
+  componentNameLabel,
   inTotalPillLabel,
   quoteComponentsAddedLabel,
   quoteComponentsColumnState,
@@ -67,16 +68,38 @@ function resolveChosenSize(
   return { material, size, sizes };
 }
 
+/** Where a Component row stands: its Product's Status, or why it cannot be used at all. */
+type ComponentRowStatus = ProductStatus | 'deleted' | 'undeclared';
+
 /**
- * Why a Component's own Product keeps it out of the quote, in the refusal's words. A Preview
+ * Why a Component's own Product keeps it out of the quote, in the refusal's words — the same
+ * reasons the Components window gives, so a row reads the same wherever it is met. A Preview
  * outranks Unavailable, exactly as the Products tab reads it.
  */
-const COMPONENT_STATUS_REFUSAL: Record<Exclude<ProductStatus, 'available'> | 'deleted', string> = {
+const COMPONENT_STATUS_REFUSAL: Record<Exclude<ComponentRowStatus, 'available'>, string> = {
   deleted: 'is no longer in the catalog — remove it in Components.',
+  undeclared:
+    'is no longer declared by this Product — declare it again in Products, or remove it in Components.',
   preview:
     'is a Preview, with no Material Types to price it from — complete it in Products, or remove it in Components.',
   unavailable: 'is Unavailable — make it available again in Products, or remove it in Components.',
 };
+
+/**
+ * Where a Component row stands: gone from the catalog — or withheld, as a Copied Quote
+ * recorded it — no longer declared by the Product carrying it, or its own Product's Status.
+ * A declaration is read before the Product's own state, exactly as the Components window reads
+ * it, so one row says the same thing in both places.
+ */
+function componentRowStatus(
+  product: MetalProduct | null,
+  declaredByParent: boolean | null,
+  recordedIssue: QuoteDraftComponent['productIssue']
+): ComponentRowStatus {
+  if (product === null) return recordedIssue === 'unavailable' ? 'unavailable' : 'deleted';
+  if (declaredByParent === false) return 'undeclared';
+  return productStatus(product.materials, product.is_available === 1);
+}
 
 interface CustomerQuoteViewProps {
   draft: QuoteDraftState;
@@ -263,7 +286,8 @@ export function CustomerQuoteView({
     // Each Component prices from its own Product's Material Type and Size, and is billed in
     // its own Unit; it counts toward the Grand Total only when it is In Total (GLOSSARY).
     const components = (item.components ?? []).map((component) => {
-      const componentProduct = productById.get(component.product_id) ?? null;
+      const componentProduct =
+        component.product_id === null ? null : productById.get(component.product_id) ?? null;
       const componentColor = component.color_id ? colorById.get(component.color_id) ?? null : null;
       const componentMaterials = componentProduct?.materials ?? [];
       const {
@@ -278,12 +302,18 @@ export function CustomerQuoteView({
         materialTypes: componentMaterials,
       });
 
-      // Where the Component's own Product stands: a Component that is Unavailable, a Preview
-      // or gone from the catalog cannot be priced however its own choices are set, so its row
-      // says so and stops offering edits that could not help.
-      const componentStatus: ProductStatus | 'deleted' = componentProduct
-        ? productStatus(componentMaterials, componentProduct.is_available === 1)
-        : 'deleted';
+      // A Component would be Unavailable, a Preview, gone from the catalog or no longer
+      // declared cannot be priced however its own choices are set, so its row says why and
+      // stops offering edits that could not help.
+      const declaredByParent =
+        product === null || component.product_id === null
+          ? null
+          : product.component_ids.includes(component.product_id);
+      const componentStatus = componentRowStatus(
+        componentProduct,
+        declaredByParent,
+        component.productIssue
+      );
 
       // A declared Component that has gone Unavailable, become a Preview, or lost the Size it
       // was sold with can no longer be priced; the quote says so rather than billing a guess.
@@ -509,7 +539,11 @@ export function CustomerQuoteView({
       // table does not show.
       for (const componentRow of r.components) {
         const { component: chosen, product: componentProduct, material, color } = componentRow;
-        const componentName = componentProduct?.name ?? `Product #${chosen.product_id}`;
+        const componentName = componentNameLabel(
+          componentProduct,
+          chosen.fallbackProductName,
+          chosen.product_id
+        );
 
         if (componentRow.status !== 'available') {
           setValidationError(
@@ -550,8 +584,11 @@ export function CustomerQuoteView({
       );
       if (repeated !== null) {
         const repeatedRow = r.components[repeated];
-        const repeatedName =
-          repeatedRow.product?.name ?? `Product #${repeatedRow.component.product_id}`;
+        const repeatedName = componentNameLabel(
+          repeatedRow.product,
+          repeatedRow.component.fallbackProductName,
+          repeatedRow.component.product_id
+        );
         setValidationError(
           `Line #${i + 1}: Component "${repeatedName}" repeats an earlier row — ${REPEATED_COMPONENT_REASON}`
         );
@@ -568,9 +605,9 @@ export function CustomerQuoteView({
         additional_costs_cents: r.validAddCostsCents,
         additional_costs_description: r.item.additional_costs_description.trim() || null,
         note: r.item.note_input.trim() ? r.item.note_input.trim().slice(0, 500) : null,
-        // A row without a Color is refused above, so every one kept here has both ids.
+        // A row without a Product or a Color is refused above, so every one kept here has both.
         components: r.components.flatMap((c) =>
-          c.component.color_id === null
+          c.component.product_id === null || c.component.color_id === null
             ? []
             : [
                 {
@@ -1403,8 +1440,11 @@ export function CustomerQuoteView({
                         const componentMaterial = component.material;
                         const componentSizes = componentMaterial?.sizes ?? [];
                         const componentUnitWords = UNIT_WORDS[component.unit];
-                        const componentName =
-                          componentProduct?.name ?? `Product #${component.component.product_id}`;
+                        const componentName = componentNameLabel(
+                          componentProduct,
+                          component.component.fallbackProductName,
+                          component.component.product_id
+                        );
                         const canChooseMaterial =
                           componentProduct !== null && componentMaterials.length > 0;
                         // A Component whose own Product cannot be sold — Unavailable, a Preview
@@ -1429,7 +1469,9 @@ export function CustomerQuoteView({
                                   <span className="block text-[10px] font-semibold text-red-700">
                                     {component.status === 'deleted'
                                       ? 'No longer in the catalog'
-                                      : productStatusLabel(component.status)}
+                                      : component.status === 'undeclared'
+                                        ? 'No longer declared for this Product'
+                                        : productStatusLabel(component.status)}
                                   </span>
                                 )}
                                 <button
@@ -1540,6 +1582,13 @@ export function CustomerQuoteView({
                               {component.color && component.color.is_available !== 1 && (
                                 <span className="mt-1 block text-[10px] font-semibold text-red-700">
                                   {component.color.name} no longer available
+                                </span>
+                              )}
+                              {/* A Color the catalog has lost: the copy kept the name it was
+                                  sold under, so the row says what to replace. */}
+                              {!component.color && component.component.fallbackColorName && (
+                                <span className="mt-1 block text-[10px] font-semibold text-red-700">
+                                  {component.component.fallbackColorName} no longer available
                                 </span>
                               )}
                             </td>

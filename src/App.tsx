@@ -95,6 +95,19 @@ interface CopyQuoteApiResponse {
     fallbackProductName: string;
     fallbackColorName: string;
     fallbackColorHex: string;
+    /** The Components sold beneath this Product, carried across rather than flattened. */
+    components: Array<{
+      product_id: number | null;
+      material_type: string;
+      size_id: number | null;
+      color_id: number | null;
+      unit: LineUnit;
+      linear_feet: number;
+      in_total: boolean;
+      productIssue: 'unavailable' | 'deleted' | null;
+      fallbackProductName: string;
+      fallbackColorName: string;
+    }>;
   }>;
 }
 
@@ -350,7 +363,22 @@ export default function App() {
           item.additional_costs_cents > 0 ? centsToDollarsInput(item.additional_costs_cents) : '',
         additional_costs_description: item.additional_costs_description ?? '',
         note_input: item.note ?? '',
-        components: [],
+        // The Components come across under the Product that carried them, re-read from
+        // today's catalog and flagged like any Line — never flattened into Lines of their own.
+        components: item.components.map((component) => ({
+          product_id: component.product_id,
+          material_type: component.material_type ?? '',
+          size_id: component.size_id,
+          color_id: component.color_id,
+          unit: component.unit,
+          linear_feet_input: String(component.linear_feet),
+          in_total: component.in_total,
+          // Why the catalog could not re-link the Component, so the row says Unavailable
+          // rather than claiming a withheld Product was deleted.
+          productIssue: component.productIssue,
+          fallbackProductName: component.fallbackProductName,
+          fallbackColorName: component.fallbackColorName,
+        })),
         productIssue: item.productIssue,
         colorIssue: item.colorIssue,
         fallbackProductName: item.fallbackProductName,

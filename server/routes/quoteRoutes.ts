@@ -1,6 +1,7 @@
 import { type Request, type Response, Router } from 'express';
 import { DOWN_PAYMENT_PCTS } from '../../shared/downPayment.ts';
 import { SENIOR_DISCOUNT_PCTS } from '../../shared/seniorDiscount.ts';
+import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
 import { resolveCopiedSize } from '../../shared/size.ts';
 import { type AuthenticatedRequest, requireAuth, requirePermission } from '../auth.ts';
 import {
@@ -322,7 +323,8 @@ export function createQuoteRouter(): Router {
       const getColor = db.prepare('SELECT * FROM metal_colors WHERE id = ?');
       const materialsByProduct = getMaterialsByProductId(db);
 
-      const draftItems = oldItems.map((old) => {
+      /** Re-reads one archived Line against the catalog as it stands now. */
+      const resolveArchived = (old: IssuedQuoteItemRow) => {
         const prod = old.source_product_id
           ? (getProd.get(old.source_product_id) as MetalProductRow | undefined)
           : undefined;
@@ -363,7 +365,38 @@ export function createQuoteRouter(): Router {
           fallbackColorName: old.color_name,
           fallbackColorHex: old.color_hex,
         };
-      });
+      };
+
+      /** One Component of a copied Line: its own choices, and whether it was charged. */
+      const draftComponent = (old: IssuedQuoteItemRow) => {
+        const resolved = resolveArchived(old);
+        return {
+          product_id: resolved.product_id,
+          material_type: resolved.material_type,
+          // A Component's row chooses its Size outright rather than resolving a flag, so it
+          // keeps the id the catalog still sells; one it has dropped leaves the row asking.
+          size_id: resolved.sizeResolution.size_id,
+          color_id: resolved.color_id,
+          unit: resolved.unit,
+          linear_feet: resolved.linear_feet,
+          // Whether the Component was charged travels: one supplied free comes back free.
+          in_total: old.in_total === 1,
+          // What the catalog said at copy time, so a part withheld rather than deleted still
+          // reads as Unavailable in the draft instead of gone.
+          productIssue: resolved.productIssue,
+          fallbackProductName: resolved.fallbackProductName,
+          fallbackColorName: resolved.fallbackColorName,
+        };
+      };
+
+      // The draft is rebuilt in the archive's own shape: a kit never comes back as loose Lines,
+      // and every archived Component travels — including the ones the catalog has since stopped
+      // declaring, deleted, withdrawn or emptied into a Preview, which the draft flags for
+      // replacement instead of quietly shrinking what the customer has.
+      const draftItems = issuedQuoteLines(oldItems).map(({ item, components }) => ({
+        ...resolveArchived(item),
+        components: components.map(draftComponent),
+      }));
 
       res.json({
         customer_name: quote.customer_name ?? '',

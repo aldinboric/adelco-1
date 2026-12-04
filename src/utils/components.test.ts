@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   componentCountLabel,
+  componentNameLabel,
   inTotalPillLabel,
   quoteComponentsAddedLabel,
   quoteComponentsColumnState,
@@ -61,5 +62,21 @@ describe('the In Total pill on a Component row', () => {
   it('says whether the Component is charged, in the words the glossary gives it', () => {
     expect(inTotalPillLabel(true)).toBe('In total');
     expect(inTotalPillLabel(false)).toBe('Not in total');
+  });
+});
+
+describe('what a copied Component row is called', () => {
+  it('names the Product the catalog still holds', () => {
+    expect(componentNameLabel({ name: 'Brackets' }, 'Old Brackets', 4)).toBe('Brackets');
+  });
+
+  it('keeps the name it was sold under once the catalog has lost the Product', () => {
+    expect(componentNameLabel(null, 'Brackets', null)).toBe('Brackets');
+    expect(componentNameLabel(undefined, 'Straps', null)).toBe('Straps');
+  });
+
+  it('never leaves a Component row without a name to show', () => {
+    expect(componentNameLabel(null, '', null)).toBe('A removed Component');
+    expect(componentNameLabel(null, '', 12)).toBe('Product #12');
   });
 });

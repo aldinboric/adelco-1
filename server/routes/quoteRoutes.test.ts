@@ -894,3 +894,345 @@ describe("a Line's Unit through issue and copy", () => {
     expect(copy.body.items[1]).toMatchObject({ unit: 'lf', linear_feet: 12 });
   });
 });
+
+// --- Components through the archive and a copy (#8) -----------------------------------
+// An Issued Quote keeps each Component beneath its Product with its Unit and In Total
+// state; a Copied Quote carries them across, re-priced from today's catalog and re-flagged
+// like any Line (ADR-0003, extended to Components).
+
+interface ProductSpec {
+  name: string;
+  isComponent?: boolean;
+  materials?: Array<{
+    name: string;
+    sizes: Array<{ price_per_lf_cents: number; gauge?: string; width_in?: number; length_ft?: number }>;
+  }>;
+  components?: number[];
+}
+
+/** Saves a Product through the catalog route and returns it as the API reads it. */
+async function saveProduct(
+  cookie: string,
+  spec: ProductSpec,
+  id?: number
+): Promise<{ id: number; materials: Array<{ name: string; sizes: Array<{ id: number }> }> }> {
+  const form = new FormData();
+  form.append('name', spec.name);
+  if (spec.isComponent) form.append('is_component', 'true');
+  if (spec.materials === undefined) form.append('saveAsPreview', 'true');
+  form.append('materials', JSON.stringify(spec.materials ?? []));
+  if (spec.components !== undefined) form.append('components', JSON.stringify(spec.components));
+  const saved = id === undefined
+    ? await api('/products', { method: 'POST', form, cookie })
+    : await api(`/products/${id}`, { method: 'PUT', form, cookie });
+  expect(saved.status, JSON.stringify(saved.body)).toBe(id === undefined ? 201 : 200);
+  return saved.body;
+}
+
+/** One Component row of a quote payload: a Component billed in its own Unit. */
+function componentLine(
+  product: { id: number; materials: Array<{ name: string; sizes: Array<{ id: number }> }> },
+  colorId: number,
+  inTotal: boolean,
+  quantity = 1
+) {
+  return {
+    product_id: product.id,
+    material_type: product.materials[0].name,
+    size_id: product.materials[0].sizes[0].id,
+    color_id: colorId,
+    unit: 'qty',
+    linear_feet: quantity,
+    in_total: inTotal,
+  };
+}
+
+/** Re-issues what a copy handed back, which is the only way to price today's figures. */
+function payloadFromCopy(items: any[]) {
+  return items.map((item) => ({
+    product_id: item.product_id,
+    material_type: item.material_type,
+    size_id: item.sizeResolution.size_id,
+    color_id: item.color_id,
+    unit: item.unit,
+    linear_feet: item.linear_feet,
+    additional_costs_cents: item.additional_costs_cents,
+    additional_costs_description: item.additional_costs_description,
+    note: item.note,
+    components: (item.components ?? []).map((component: any) => ({
+      product_id: component.product_id,
+      material_type: component.material_type,
+      size_id: component.size_id,
+      color_id: component.color_id,
+      unit: component.unit,
+      linear_feet: component.linear_feet,
+      in_total: component.in_total,
+    })),
+  }));
+}
+
+describe('copying an Issued Quote that carries Components', () => {
+  it('keeps each Component beneath its Product, in its Unit and In Total state, re-priced from today', async () => {
+    const cookie = await login('admin', 'admin');
+    const color = await api('/colors', {
+      method: 'POST',
+      cookie,
+      body: { name: 'Cedar', hex_code: '#8a5a2b' },
+    });
+    expect(color.status).toBe(201);
+    const colorId = color.body.id as number;
+
+    const brackets = await saveProduct(cookie, {
+      name: 'Copy Brackets',
+      isComponent: true,
+      materials: [{ name: 'Steel', sizes: [{ price_per_lf_cents: 125, gauge: '24', width_in: 3 }] }],
+    });
+    const straps = await saveProduct(cookie, {
+      name: 'Copy Straps',
+      isComponent: true,
+      materials: [{ name: 'Steel', sizes: [{ price_per_lf_cents: 75, gauge: '20', width_in: 2 }] }],
+    });
+    const fascia = await saveProduct(cookie, {
+      name: 'Copy Kitted Fascia',
+      materials: [
+        { name: 'Aluminum', sizes: [{ price_per_lf_cents: 500, gauge: '26', width_in: 5, length_ft: 5 }] },
+      ],
+      components: [brackets.id, straps.id],
+    });
+
+    const quoteDate = new Date().toISOString().slice(0, 10);
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        quote_date: quoteDate,
+        customer_name: 'Component Customer',
+        items: [
+          {
+            product_id: fascia.id,
+            material_type: 'Aluminum',
+            size_id: fascia.materials[0].sizes[0].id,
+            color_id: colorId,
+            linear_feet: 10,
+            // One part charged, one supplied free: only the one In Total counts.
+            components: [componentLine(brackets, colorId, true, 4), componentLine(straps, colorId, false, 2)],
+          },
+        ],
+      },
+    });
+    expect(issued.status).toBe(201);
+    expect(issued.body.quote.total_cents).toBe(5_500);
+
+    // The catalog raises the Brackets' Price, which a re-save records as a new Size.
+    const repriced = await saveProduct(
+      cookie,
+      {
+        name: 'Copy Brackets',
+        isComponent: true,
+        materials: [{ name: 'Steel', sizes: [{ price_per_lf_cents: 150, gauge: '24', width_in: 3 }] }],
+      },
+      brackets.id
+    );
+    const bracketSizeId = repriced.materials[0].sizes[0].id;
+    expect(bracketSizeId).not.toBe(brackets.materials[0].sizes[0].id);
+
+    const copy = await api(`/quotes/${issued.body.quote.id}/copy`, { method: 'POST', cookie });
+    expect(copy.status).toBe(200);
+    expect(copy.body.items).toHaveLength(1);
+
+    const [line] = copy.body.items;
+    expect(line.product_id).toBe(fascia.id);
+    // Nested, not flattened: the Fascia carries its two parts, in the order they were built.
+    expect(line.components.map((component: any) => component.product_id)).toEqual([
+      brackets.id,
+      straps.id,
+    ]);
+    expect(line.components[0]).toMatchObject({
+      material_type: 'Steel',
+      // Re-resolved to the Size the catalog holds today, so the draft prices at $1.50.
+      size_id: bracketSizeId,
+      unit: 'qty',
+      linear_feet: 4,
+      in_total: true,
+      productIssue: null,
+    });
+    expect(line.components[1]).toMatchObject({
+      product_id: straps.id,
+      unit: 'qty',
+      linear_feet: 2,
+      // A part that was supplied free stays free when the quote is copied.
+      in_total: false,
+    });
+
+    // Read back from the archive, the same rows still say what was supplied: the parent link,
+    // the piece Unit and the In Total flag travel with the figures they were sold at.
+    const archived = await api(`/quotes/${issued.body.quote.id}`, { cookie });
+    const [fasciaRow, bracketRow, strapRow] = archived.body.items;
+    expect(bracketRow).toMatchObject({
+      product_name: 'Copy Brackets',
+      parent_item_id: fasciaRow.id,
+      unit: 'qty',
+      linear_feet: 4,
+      in_total: 1,
+      line_total_cents: 500,
+    });
+    expect(strapRow).toMatchObject({
+      product_name: 'Copy Straps',
+      parent_item_id: fasciaRow.id,
+      unit: 'qty',
+      linear_feet: 2,
+      in_total: 0,
+    });
+
+    // Re-issuing the copy is priced from today: $50.00 of Fascia plus four Brackets at
+    // $1.50 each, with the two Straps still inside the Fascia's Price.
+    const reissued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: { quote_date: quoteDate, items: payloadFromCopy(copy.body.items) },
+    });
+    expect(reissued.status, JSON.stringify(reissued.body)).toBe(201);
+    expect(reissued.body.quote.total_cents).toBe(5_600);
+  });
+
+  it('flags a Component that has gone missing, and keeps one the Product no longer declares', async () => {
+    const cookie = await login('admin', 'admin');
+    const color = await api('/colors', {
+      method: 'POST',
+      cookie,
+      body: { name: 'Slate Copy', hex_code: '#444444' },
+    });
+    expect(color.status).toBe(201);
+    const colorId = color.body.id as number;
+
+    const partSpec = (name: string, priceCents: number): ProductSpec => ({
+      name,
+      isComponent: true,
+      materials: [{ name: 'Steel', sizes: [{ price_per_lf_cents: priceCents, gauge: '24', width_in: 3 }] }],
+    });
+
+    const elbows = await saveProduct(cookie, partSpec('Flagged Elbows', 50));
+    const straps = await saveProduct(cookie, partSpec('Flagged Straps', 75));
+    const clips = await saveProduct(cookie, partSpec('Flagged Clips', 40));
+    const caps = await saveProduct(cookie, partSpec('Flagged Caps', 60));
+    const fascia = await saveProduct(cookie, {
+      name: 'Flagged Kitted Fascia',
+      materials: [
+        { name: 'Aluminum', sizes: [{ price_per_lf_cents: 500, gauge: '26', width_in: 5, length_ft: 5 }] },
+      ],
+      components: [elbows.id, straps.id, clips.id, caps.id],
+    });
+
+    const quoteDate = new Date().toISOString().slice(0, 10);
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        quote_date: quoteDate,
+        items: [
+          {
+            product_id: fascia.id,
+            material_type: 'Aluminum',
+            size_id: fascia.materials[0].sizes[0].id,
+            color_id: colorId,
+            linear_feet: 10,
+            components: [
+              componentLine(elbows, colorId, true),
+              componentLine(straps, colorId, false),
+              componentLine(clips, colorId, true),
+              componentLine(caps, colorId, false),
+            ],
+          },
+        ],
+      },
+    });
+    expect(issued.status).toBe(201);
+
+    // The catalog moves on: one part withheld, one deleted, one no longer declared, and one
+    // stripped of its Material Types, which makes it a Preview.
+    const withheld = await api(`/products/${elbows.id}/availability`, {
+      method: 'PATCH',
+      cookie,
+      body: { is_available: 0 },
+    });
+    expect(withheld.status).toBe(200);
+    const deleted = await api(`/products/${straps.id}`, { method: 'DELETE', cookie });
+    expect(deleted.status).toBe(200);
+    const undeclared = await saveProduct(
+      cookie,
+      {
+        name: 'Flagged Kitted Fascia',
+        materials: [
+          { name: 'Aluminum', sizes: [{ price_per_lf_cents: 500, gauge: '26', width_in: 5, length_ft: 5 }] },
+        ],
+        components: [elbows.id, caps.id],
+      },
+      fascia.id
+    );
+    expect(undeclared.id).toBe(fascia.id);
+    const previewed = await saveProduct(cookie, { name: 'Flagged Caps' }, caps.id);
+    expect(previewed.id).toBe(caps.id);
+
+    const copy = await api(`/quotes/${issued.body.quote.id}/copy`, { method: 'POST', cookie });
+    expect(copy.status).toBe(200);
+    // Nothing is dropped: the archive's four Components arrive as four rows beneath their
+    // Product.
+    const components = copy.body.items[0].components;
+    expect(components.map((component: any) => component.fallbackProductName)).toEqual([
+      'Flagged Elbows',
+      'Flagged Straps',
+      'Flagged Clips',
+      'Flagged Caps',
+    ]);
+
+    // Unavailable and deleted Components ask for a replacement instead of disappearing.
+    expect(components[0]).toMatchObject({
+      product_id: null,
+      productIssue: 'unavailable',
+      unit: 'qty',
+      linear_feet: 1,
+      in_total: true,
+    });
+    expect(components[1]).toMatchObject({
+      product_id: null,
+      productIssue: 'deleted',
+      in_total: false,
+    });
+
+    // A Component the Product has stopped declaring is still carried, priced and chosen: a
+    // catalog change must not quietly shrink what the customer already has.
+    expect(components[2]).toMatchObject({
+      product_id: clips.id,
+      material_type: 'Steel',
+      size_id: clips.materials[0].sizes[0].id,
+      color_id: colorId,
+      in_total: true,
+      productIssue: null,
+    });
+
+    // A Component that has become a Preview keeps its place and its id, so the draft can say
+    // why it cannot be priced rather than losing the row.
+    expect(components[3]).toMatchObject({
+      product_id: caps.id,
+      material_type: 'Steel',
+      in_total: false,
+      productIssue: null,
+    });
+
+    // The archive itself is untouched by all of this: it still names the four Components and
+    // the figures they were sold at, whatever the catalog now holds.
+    const archived = await api(`/quotes/${issued.body.quote.id}`, { cookie });
+    expect(archived.body.items).toHaveLength(5);
+    const archivedComponents = archived.body.items.filter(
+      (row: any) => row.parent_item_id === archived.body.items[0].id
+    );
+    expect(
+      archivedComponents.map((row: any) => [row.product_name, row.line_total_cents, row.in_total])
+    ).toEqual([
+      ['Flagged Elbows', 50, 1],
+      ['Flagged Straps', 75, 0],
+      ['Flagged Clips', 40, 1],
+      ['Flagged Caps', 60, 0],
+    ]);
+  });
+});

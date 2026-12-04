@@ -107,8 +107,8 @@ export interface QuoteDraftItem {
 
 /** One Component row on a Customer Quote: its own Product, priced from its own choices. */
 export interface QuoteDraftComponent {
-  /** The Component's own Product id. */
-  product_id: number;
+  /** The Component's own Product id, or null once the catalog no longer holds it. */
+  product_id: number | null;
   /** The Component's Material Type, chosen from its own. */
   material_type: string;
   size_id: number | null;
@@ -116,8 +116,16 @@ export interface QuoteDraftComponent {
   unit: LineUnit;
   /** The quantity as typed, read in the Unit beside it. */
   linear_feet_input: string;
-  /** Whether this part is charged on top of its Product, or already inside its Price. */
+  /** Whether this Component is charged on top of its Product, or already inside its Price. */
   in_total: boolean;
+  /**
+   * What a Copied Quote found in the catalog: `unavailable` or `deleted` for a Product it
+   * could no longer re-link. Null or absent when the Product came across as it stood.
+   */
+  productIssue?: 'unavailable' | 'deleted' | null;
+  /** The name and Color a Copied Quote was sold under, kept when the catalog has lost them. */
+  fallbackProductName?: string;
+  fallbackColorName?: string;
 }
 
 export interface QuoteDraftState {

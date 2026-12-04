@@ -10,6 +10,7 @@ import {
 import { formatSizeLabel } from '../../shared/size.ts';
 import { DEFAULT_LINE_UNIT, LINE_UNITS, parseLineUnit, UNIT_WORDS } from '../../shared/unit.ts';
 import type { MetalColor, MetalProduct, QuoteDraftComponent } from '../types';
+import { componentNameLabel } from '../utils/components';
 
 /**
  * The window that adds a Product's Components to its Line. It holds one row per declared
@@ -22,7 +23,10 @@ import type { MetalColor, MetalProduct, QuoteDraftComponent } from '../types';
 /** One row of the window, as it is edited: choices before they become a quote Line. */
 interface ComponentRowDraft {
   key: string;
-  productId: number;
+  /** The Component's own Product, or null when a Copied Quote kept a part the catalog lost. */
+  productId: number | null;
+  /** The name that part was sold under, so a row the catalog has lost is still nameable. */
+  fallbackProductName: string;
   materialType: string;
   sizeId: number | null;
   colorId: number | null;
@@ -53,6 +57,7 @@ function emptyRow(productId: number): ComponentRowDraft {
   return {
     key: newRowKey(),
     productId,
+    fallbackProductName: '',
     materialType: '',
     sizeId: null,
     colorId: null,
@@ -67,6 +72,7 @@ function rowFromDraft(component: QuoteDraftComponent): ComponentRowDraft {
   return {
     key: newRowKey(),
     productId: component.product_id,
+    fallbackProductName: component.fallbackProductName ?? '',
     materialType: component.material_type,
     sizeId: component.size_id,
     colorId: component.color_id,
@@ -83,14 +89,15 @@ function rowStatus(
   row: ComponentRowDraft,
   productById: Map<number, MetalProduct>
 ): ComponentRowStatus {
-  const product = productById.get(row.productId);
+  const product = row.productId === null ? undefined : productById.get(row.productId);
   if (!product) return 'undeclared';
   return productStatus(product.materials, product.is_available === 1);
 }
 
 /** What the row's part is called, however the catalog still knows it. */
 function componentName(row: ComponentRowDraft, productById: Map<number, MetalProduct>): string {
-  return productById.get(row.productId)?.name ?? `Product #${row.productId}`;
+  const product = row.productId === null ? null : productById.get(row.productId) ?? null;
+  return componentNameLabel(product, row.fallbackProductName, row.productId);
 }
 
 /** How each state reads on the row itself; null where nothing is wrong. */
@@ -158,7 +165,9 @@ export function QuoteComponentsModal({
     if (disabled !== null) return disabled;
 
     const material =
-      productById.get(row.productId)?.materials.find((m) => m.name === row.materialType.trim()) ?? null;
+      (row.productId === null ? undefined : productById.get(row.productId))?.materials.find(
+        (m) => m.name === row.materialType.trim()
+      ) ?? null;
     return componentRowProblem({
       rowNumber: index + 1,
       componentName: componentName(row, productById),
@@ -194,15 +203,17 @@ export function QuoteComponentsModal({
       }))
     );
     if (repeated !== null) {
-      const name = productById.get(rows[repeated].productId)?.name ?? 'Component';
+      const name = componentName(rows[repeated], productById);
       setError(repeatedComponentMessage(repeated + 1, name));
       return;
     }
 
-    // Every row is complete by the check above, so none is dropped here.
+    // Every row passed the check above, so none is dropped here. The guard is what the type
+    // system cannot infer: a row with no Product or Color was already refused by name, never
+    // left to vanish on confirm.
     const components: QuoteDraftComponent[] = [];
     for (const row of rows) {
-      if (row.colorId === null) continue;
+      if (row.productId === null || row.colorId === null) continue;
       components.push({
         product_id: row.productId,
         material_type: row.materialType.trim(),
@@ -257,7 +268,8 @@ export function QuoteComponentsModal({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {rows.map((row, index) => {
-                    const product = productById.get(row.productId);
+                    const product =
+                      row.productId === null ? undefined : productById.get(row.productId);
                     const name = componentName(row, productById);
                     const status = rowStatus(row, productById);
                     const disabled = status !== 'available';

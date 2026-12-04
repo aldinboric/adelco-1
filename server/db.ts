@@ -15,6 +15,7 @@ export interface MetalColorRow {
   id: number;
   name: string;
   hex_code: string;
+  /** Kept at zero: a Color carries no price (ADR-0007). */
   price_per_lf_cents: number;
   is_available: number;
   sort_order: number;
@@ -554,19 +555,20 @@ export async function seedInitialDataIfEmpty(): Promise<void> {
 
     const insertColor = db.prepare(`
       INSERT INTO metal_colors (name, hex_code, price_per_lf_cents, is_available, created_at)
-      VALUES (?, ?, ?, 1, ?)
+      VALUES (?, ?, 0, 1, ?)
     `);
 
-    const seedColors: Array<[string, string, number]> = [
-      ['AdelCo Cobalt Blue', '#084091', 145],
-      ['Forest Pine Green', '#2A6F3B', 145],
-      ['Charcoal Slate', '#36414C', 135],
-      ['Matte Obsidian Black', '#1B1F23', 155],
-      ['Galvalume Silver', '#B8C2CC', 95],
+    // A Color carries no price: name and HEX only (ADR-0007).
+    const seedColors: Array<[string, string]> = [
+      ['AdelCo Cobalt Blue', '#084091'],
+      ['Forest Pine Green', '#2A6F3B'],
+      ['Charcoal Slate', '#36414C'],
+      ['Matte Obsidian Black', '#1B1F23'],
+      ['Galvalume Silver', '#B8C2CC'],
     ];
 
-    for (const [name, hex, cents] of seedColors) {
-      insertColor.run(name, hex, cents, now);
+    for (const [name, hex] of seedColors) {
+      insertColor.run(name, hex, now);
     }
 
     const ribbedSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">

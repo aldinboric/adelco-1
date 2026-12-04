@@ -21,6 +21,8 @@ function color(index: number, name: string, over: Partial<MetalColorRow> = {}): 
     id: index + 1,
     name,
     hex_code: '#333333',
+    // Left non-zero on purpose: a Color written before this change still carries a figure in
+    // the column, and the catalog must not print it (ADR-0007).
     price_per_lf_cents: 350 + index,
     is_available: 1,
     sort_order: index,
@@ -97,6 +99,17 @@ describe('the Colors catalog', () => {
   it('still renders an empty list', async () => {
     const pdf = await buildColorsPdf([]);
     expect(pageCount(pdf)).toBe(1);
+  });
+
+  it('prints a Color and no money: no price column, no amount', async () => {
+    // A Color carries no price, so the catalog has nothing to bill: name, HEX and Status,
+    // and not one figure on the page (ADR-0007).
+    const pdf = await buildColorsPdf([color(0, 'Charcoal'), color(1, 'Ivory', { is_available: 0 })]);
+    const page = printedText(pdf).join('\n');
+    expect(page).toContain('HEX');
+    expect(page).toContain('Status');
+    expect(page).not.toContain('Price');
+    expect(page).not.toMatch(/\$\d/);
   });
 
   it('prints ć, đ and š as those glyphs, not as their base letters', async () => {

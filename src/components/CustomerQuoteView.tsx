@@ -166,12 +166,9 @@ export function CustomerQuoteView({
       product,
       materialTypes: productMaterials,
     });
-    const colorPriceCents = color ? color.price_per_lf_cents : null;
-
-    const combinedPriceCents =
-      productUsable && colorAvailable && basePriceCents !== null && colorPriceCents !== null
-        ? basePriceCents + colorPriceCents
-        : null;
+    // The Product carries the money; a Color adds nothing to it (ADR-0007).
+    const pricePerUnitCents =
+      productUsable && colorAvailable && basePriceCents !== null ? basePriceCents : null;
 
     const parsedLf = Number(item.linear_feet_input);
     const validLf = Number.isFinite(parsedLf) && parsedLf > 0 ? parsedLf : 0;
@@ -185,7 +182,7 @@ export function CustomerQuoteView({
     // The Line's money comes from the shared module the server bills from.
     const lineTotal = lineTotalCents({
       quantity: validLf,
-      pricePerUnitCents: combinedPriceCents,
+      pricePerUnitCents,
       additionalCostsCents: validAddCostsCents,
     });
 
@@ -207,7 +204,6 @@ export function CustomerQuoteView({
       colorAvailable,
       hasProductIssue,
       hasColorIssue,
-      combinedPriceCents,
       validLf,
       hasInvalidAddCosts,
       validAddCostsCents,
@@ -958,9 +954,6 @@ export function CustomerQuoteView({
                                   />
                                   <span className="text-xs font-medium text-slate-800">
                                     {color.name}
-                                  </span>
-                                  <span className="font-mono text-[11px] text-slate-500">
-                                    (+{formatCAD(color.price_per_lf_cents)})
                                   </span>
                                 </div>
                               )}

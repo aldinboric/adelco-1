@@ -22,6 +22,7 @@ export interface MetalColor {
   id: number;
   name: string;
   hex_code: string;
+  /** Kept at zero: a Color carries no price (ADR-0007). */
   price_per_lf_cents: number;
   is_available: number;
   sort_order: number;

@@ -7,7 +7,7 @@
  * throughout, and on every page the header band and `Page X of Y`.
  */
 
-import { formatCAD, todayIsoDate } from '../shared/format.ts';
+import { todayIsoDate } from '../shared/format.ts';
 import {
   contentWidth,
   documentColours,
@@ -90,19 +90,6 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
       })),
     },
     {
-      label: 'Price / lf',
-      align: 'center',
-      minW: 70,
-      padX,
-      headerFont,
-      headerSize,
-      cells: colors.map((color) => ({
-        text: formatCAD(color.price_per_lf_cents),
-        font: documentFonts.mono,
-        size: documentSizes.money,
-      })),
-    },
-    {
       label: 'Status',
       align: 'center',
       minW: 70,
@@ -171,14 +158,6 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
       height: cellHeight,
       ellipsis: true,
     });
-    drawCellText(
-      doc,
-      formatCAD(color.price_per_lf_cents),
-      columns[3].x + documentInsets.cell,
-      rowTop,
-      rowHeight,
-      { width: columns[3].w - padX, align: columns[3].align, height: cellHeight, ellipsis: true }
-    );
 
     // A status is a word in colour: no fill, no border, no pill.
     doc
@@ -188,10 +167,10 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
     drawCellText(
       doc,
       color.is_available ? 'Available' : 'Unavailable',
-      columns[4].x + documentInsets.cell,
+      columns[3].x + documentInsets.cell,
       rowTop,
       rowHeight,
-      { width: columns[4].w - padX, align: columns[4].align, height: cellHeight, ellipsis: true }
+      { width: columns[3].w - padX, align: columns[3].align, height: cellHeight, ellipsis: true }
     );
 
     drawRowBand(doc, rowTop, rowHeight, columns);

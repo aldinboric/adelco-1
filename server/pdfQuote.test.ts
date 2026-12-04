@@ -550,3 +550,28 @@ describe('the Customer Quote / Invoice', () => {
     ).toEqual([]);
   });
 });
+
+describe("the colour surcharge on a Line", () => {
+  it('prints beside the Color when the issued row carries one, and prints nothing when it does not', async () => {
+    // A quote issued before Colors stopped carrying money keeps the surcharge it was sold
+    // with, so history still reads correctly... (ADR-0007)
+    const legacy = await buildSingleQuotePdf(quote());
+    expect(printedText(legacy).join('\n')).toContain('(+$1.00)');
+
+    // ...and a Line written since carries none, so there is no figure to print — not even
+    // the zero the column holds.
+    const current = await buildSingleQuotePdf(
+      quote({
+        items: [
+          item(0, {
+            color_price_per_lf_cents: 0,
+            combined_price_per_lf_cents: 500,
+            line_total_cents: 6_250,
+          }),
+        ],
+        total_cents: 6_250,
+      })
+    );
+    expect(printedText(current).join('\n')).not.toContain('(+');
+  });
+});

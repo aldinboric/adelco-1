@@ -256,12 +256,12 @@ export function validateAndBuildQuoteLines(
     if (basePriceCents === null) {
       throw new ValidationError(`Product "${product.name}" has no price to quote from.`);
     }
-    const combinedCents = basePriceCents + color.price_per_lf_cents;
     // The Line's money comes from the shared module, so the issued figure and the one the
-    // quote view shows are the same expression.
+    // quote view shows are the same expression. The Product carries it: a Color adds
+    // nothing (ADR-0007).
     const lineTotal = lineTotalCents({
       quantity: lf,
-      pricePerUnitCents: combinedCents,
+      pricePerUnitCents: basePriceCents,
       additionalCostsCents,
     });
     totalCents += lineTotal;
@@ -278,8 +278,10 @@ export function validateAndBuildQuoteLines(
       color_name: color.name,
       color_hex: color.hex_code,
       product_price_per_lf_cents: basePriceCents,
-      color_price_per_lf_cents: color.price_per_lf_cents,
-      combined_price_per_lf_cents: combinedCents,
+      // Zero on every Line written since Colors stopped carrying money; the column stays so
+      // the rows sold with a colour surcharge still read back through this one path.
+      color_price_per_lf_cents: 0,
+      combined_price_per_lf_cents: basePriceCents,
       linear_feet: lf,
       additional_costs_cents: additionalCostsCents,
       additional_costs_description: additionalCostsDescription,

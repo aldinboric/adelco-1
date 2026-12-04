@@ -293,14 +293,23 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       },
     ];
   };
-  const colorLines = (it: ExportQuotePayload['items'][number]): DocumentCell[] => [
-    { text: it.color_name, font: documentFonts.body, size: documentSizes.quoteLineName },
-    {
-      text: `(+${formatCAD(it.color_price_per_lf_cents)})`,
-      font: documentFonts.body,
-      size: documentSizes.quoteLineDetail,
-    },
-  ];
+  /**
+   * The surcharge a Line was sold with, printed under its Color. A Color carries no price any
+   * more, so a Line issued since records zero and prints nothing; a Line issued before keeps
+   * the amount it was sold at and still shows it (ADR-0007).
+   */
+  const colorSurchargeText = (it: ExportQuotePayload['items'][number]): string | null =>
+    it.color_price_per_lf_cents > 0 ? `(+${formatCAD(it.color_price_per_lf_cents)})` : null;
+
+  const colorLines = (it: ExportQuotePayload['items'][number]): DocumentCell[] => {
+    const surcharge = colorSurchargeText(it);
+    return [
+      { text: it.color_name, font: documentFonts.body, size: documentSizes.quoteLineName },
+      ...(surcharge
+        ? [{ text: surcharge, font: documentFonts.body, size: documentSizes.quoteLineDetail }]
+        : []),
+    ];
+  };
 
   const specs: DocumentColumnSpec[] = [
     {
@@ -514,9 +523,10 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail).fillColor(documentColours.textMuted);
     doc.text(prodPriceText, prodTextX, prodCursorY, { width: prodTextW, align: 'center' });
 
-    // Col 2: Color — the swatch and the name with its add-on price beneath it, one block on
-    // the column's shared left edge and centred in the row band, as the Product cell is.
-    const colorPriceText = `(+${formatCAD(item.color_price_per_lf_cents)})`;
+    // Col 2: Color — the swatch and the name with any surcharge it was sold with beneath it,
+    // one block on the column's shared left edge and centred in the row band, as the Product
+    // cell is.
+    const colorSurcharge = colorSurchargeText(item);
     drawSwatch(doc, colorCell.tileX, y + (rowH - swatch.height) / 2, item.color_hex);
 
     const colorTextX = colorCell.textX;
@@ -527,8 +537,10 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       19
     );
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail);
-    const colorPriceH = measureCellHeight(doc, colorPriceText, { width: colorTextW });
-    const colorStackH = colorNameH + 3 + colorPriceH;
+    const colorSurchargeH = colorSurcharge
+      ? measureCellHeight(doc, colorSurcharge, { width: colorTextW })
+      : 0;
+    const colorStackH = colorNameH + (colorSurcharge ? 3 + colorSurchargeH : 0);
     const colorStartY = y + Math.max(3, (rowH - colorStackH) / 2);
 
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineName).fillColor(documentColours.textDark);
@@ -538,11 +550,13 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       height: colorNameH + 2,
       ellipsis: true,
     });
-    doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail).fillColor(documentColours.textMuted);
-    doc.text(colorPriceText, colorTextX, colorStartY + colorNameH + 3, {
-      width: colorTextW,
-      align: 'center',
-    });
+    if (colorSurcharge) {
+      doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail).fillColor(documentColours.textMuted);
+      doc.text(colorSurcharge, colorTextX, colorStartY + colorNameH + 3, {
+        width: colorTextW,
+        align: 'center',
+      });
+    }
 
     // Col 3: Linear Feet.
     doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textDark);

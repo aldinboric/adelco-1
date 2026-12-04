@@ -93,7 +93,7 @@ async function login(username: string, password: string): Promise<string> {
   return res.cookie!;
 }
 
-/** A one-Size Product plus a Color, priced at $5.00 + $1.00 per lf. */
+/** A one-Size Product at $5.00 per lf, and a Color that carries no price at all. */
 async function quoteFixture(
   cookie: string,
   name: string
@@ -101,9 +101,11 @@ async function quoteFixture(
   const color = await api('/colors', {
     method: 'POST',
     cookie,
-    body: { name: `${name} Color`, hex_code: '#555555', price_per_lf_cents: 100 },
+    body: { name: `${name} Color`, hex_code: '#555555' },
   });
   expect(color.status).toBe(201);
+  // A Color carries no price: none is sent, and the column it used to fill stays zero.
+  expect(color.body.price_per_lf_cents).toBe(0);
 
   const form = new FormData();
   form.append('name', name);
@@ -337,8 +339,8 @@ describe('Down Payment on a Customer Quote', () => {
     expect(detail.status).toBe(200);
     expect(detail.body.quote.down_payment_pct).toBe(40);
 
-    // The Grand Total is untouched: 10 lf x ($5.00 + $1.00) = $60.00.
-    expect(detail.body.quote.total_cents).toBe(6000);
+    // The Grand Total is untouched: 10 lf x $5.00 = $50.00.
+    expect(detail.body.quote.total_cents).toBe(5000);
   });
 
   it('returns an unset Down Payment as absent, not as 0%', async () => {
@@ -495,8 +497,8 @@ describe('Senior Discount on a Customer Quote', () => {
     expect(detail.status).toBe(200);
     expect(detail.body.quote.senior_discount_pct).toBe(10);
 
-    // The stored Grand Total is untouched: 10 lf x ($5.00 + $1.00) = $60.00.
-    expect(detail.body.quote.total_cents).toBe(6000);
+    // The stored Grand Total is untouched: 10 lf x $5.00 = $50.00.
+    expect(detail.body.quote.total_cents).toBe(5000);
   });
 
   it('returns an unset Senior Discount as absent, not as 0%', async () => {
@@ -595,9 +597,9 @@ describe('Senior Discount on a Customer Quote', () => {
     expect(discountOnly.body.quote.down_payment_pct).toBeNull();
     expect(discountOnly.body.quote.senior_discount_pct).toBe(10);
 
-    // Neither choice rewrites the reported Grand Total (10 lf x $6.00 = $60.00).
+    // Neither choice rewrites the reported Grand Total (10 lf x $5.00 = $50.00).
     for (const quote of [both, downOnly, discountOnly]) {
-      expect(quote.body.quote.total_cents).toBe(6000);
+      expect(quote.body.quote.total_cents).toBe(5000);
     }
   });
 
@@ -678,5 +680,43 @@ describe('Senior Discount on a Customer Quote', () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.body).toEqual({ error: 'Senior Discount must be 10% or 20%, or left unset.' });
+  });
+});
+
+describe('an issued quote written before Colors stopped carrying money', () => {
+  it('reads back its colour amount and its Grand Total unchanged', async () => {
+    const cookie = await login('admin', 'admin');
+    const db = getDb();
+    const now = new Date().toISOString();
+
+    // A row as the old code path wrote it: the colour surcharge stored, counted into the
+    // combined price and the Line total. Nothing rewrites history — a quote issued before
+    // this change keeps the amount it was sold with, and it reads back through the same
+    // columns a new row does (ADR-0007).
+    const quoteId = Number(
+      db
+        .prepare(
+          'INSERT INTO issued_quotes (quote_number, quote_date, customer_name, seller_name, total_cents, created_by, created_at) VALUES (?, ?, ?, NULL, ?, NULL, ?)'
+        )
+        .run('2019-0001', '2019-04-01', 'Legacy Customer', 6000, now).lastInsertRowid
+    );
+    db.prepare(
+      `INSERT INTO issued_quote_items (
+         quote_id, source_product_id, source_color_id,
+         product_name, product_image_path, material_type, width_in, gauge, length_ft,
+         color_name, color_hex,
+         product_price_per_lf_cents, color_price_per_lf_cents, combined_price_per_lf_cents,
+         linear_feet, additional_costs_cents, additional_costs_description, note, line_total_cents
+       ) VALUES (?, NULL, NULL, ?, NULL, 'Aluminum', 5, '26', 5, 'Charcoal', '#333333', ?, ?, ?, ?, 0, NULL, NULL, ?)`
+    ).run(quoteId, 'Fascia', 500, 100, 600, 10, 6000);
+
+    const detail = await api(`/quotes/${quoteId}`, { cookie });
+    expect(detail.status).toBe(200);
+    const line = detail.body.items[0];
+    expect(line.product_price_per_lf_cents).toBe(500);
+    expect(line.color_price_per_lf_cents).toBe(100);
+    expect(line.combined_price_per_lf_cents).toBe(600);
+    expect(line.line_total_cents).toBe(6000);
+    expect(detail.body.quote.total_cents).toBe(6000);
   });
 });

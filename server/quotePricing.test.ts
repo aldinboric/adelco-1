@@ -27,12 +27,13 @@ beforeAll(async () => {
   db = dbModule.getDb();
 
   const now = new Date().toISOString();
+  // A Color carries no price, and the column is written as zero (ADR-0007).
   colorId = Number(
     db
       .prepare(
         'INSERT INTO metal_colors (name, hex_code, price_per_lf_cents, is_available, sort_order, created_at) VALUES (?, ?, ?, 1, 0, ?)'
       )
-      .run('Charcoal', '#333333', 100, now).lastInsertRowid
+      .run('Charcoal', '#333333', 0, now).lastInsertRowid
   );
 
   // Fascia with an Aluminum Material Type carrying two Sizes at different Prices.
@@ -117,7 +118,7 @@ describe('quoting a line with a Size selected', () => {
     expect(items[0].width_in).toBe(5);
     expect(items[0].gauge).toBe('26');
     expect(items[0].length_ft).toBe(5);
-    expect(items[0].line_total_cents).toBe(6000);
+    expect(items[0].line_total_cents).toBe(5000);
   });
 
   it("prices a second Size of the same Material Type at that Size's own Price", () => {
@@ -128,7 +129,7 @@ describe('quoting a line with a Size selected', () => {
 
     expect(items[0].product_price_per_lf_cents).toBe(700);
     expect(items[0].length_ft).toBe(10);
-    expect(items[0].line_total_cents).toBe(8000);
+    expect(items[0].line_total_cents).toBe(7000);
   });
 
   it('still resolves the Size price when exporting an unissued Customer Quote', () => {
@@ -186,7 +187,7 @@ describe('quoting a Material Type without Sizes', () => {
     expect(items[0].width_in).toBeNull();
     expect(items[0].gauge).toBeNull();
     expect(items[0].length_ft).toBeNull();
-    expect(items[0].line_total_cents).toBe(10000);
+    expect(items[0].line_total_cents).toBe(9000);
   });
 
   it('refuses a Size picked for a Material Type that has none', () => {
@@ -196,6 +197,40 @@ describe('quoting a Material Type without Sizes', () => {
         { requireAvailable: true }
       )
     ).toThrow(/no sizes/i);
+  });
+});
+
+describe('a Color that still carries a price', () => {
+  it('adds nothing to the Line, which records zero for the Color and the Product as its price', () => {
+    // A colour written before Colors stopped carrying money: no Line adds it any more, and
+    // the issued Line records zero for the colour and the Product's own figure as the
+    // combined price, so old and new rows read through one code path (ADR-0007).
+    const legacyColorId = Number(
+      db
+        .prepare(
+          'INSERT INTO metal_colors (name, hex_code, price_per_lf_cents, is_available, sort_order, created_at) VALUES (?, ?, ?, 1, 0, ?)'
+        )
+        .run('Legacy Slate', '#444444', 250, new Date().toISOString()).lastInsertRowid
+    );
+
+    const { items, totalCents } = validateAndBuildQuoteLines(
+      [
+        {
+          product_id: downpipesWithGeneralPriceId,
+          color_id: legacyColorId,
+          material_type: 'Metal',
+          size_id: null,
+          linear_feet: 10,
+        },
+      ],
+      { requireAvailable: true }
+    );
+
+    expect(items[0].color_price_per_lf_cents).toBe(0);
+    expect(items[0].product_price_per_lf_cents).toBe(900);
+    expect(items[0].combined_price_per_lf_cents).toBe(900);
+    expect(items[0].line_total_cents).toBe(9_000);
+    expect(totalCents).toBe(9_000);
   });
 });
 

@@ -11,12 +11,7 @@ import { useState } from 'react';
 import { useReorderableList } from '../hooks/useReorderableList';
 import type { MetalColor } from '../types';
 import { apiFetch } from '../utils/api';
-import {
-  centsToDollarsInput,
-  dollarsInputToCents,
-  formatCAD,
-  normalizeHexPreview,
-} from '../utils/format';
+import { normalizeHexPreview } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
 import { ExportPdfButton } from './ExportPdfButton';
 import { TableSkeleton } from './TableSkeleton';
@@ -44,7 +39,6 @@ export function MetalColorsView({
   const [editingColor, setEditingColor] = useState<MetalColor | null>(null);
   const [nameInput, setNameInput] = useState('');
   const [hexInput, setHexInput] = useState('');
-  const [priceInput, setPriceInput] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -68,7 +62,6 @@ export function MetalColorsView({
     setEditingColor(null);
     setNameInput('');
     setHexInput('');
-    setPriceInput('');
     setFormError(null);
     setAddModalOpen(true);
   };
@@ -78,7 +71,6 @@ export function MetalColorsView({
     setEditingColor(color);
     setNameInput(color.name);
     setHexInput(color.hex_code);
-    setPriceInput(centsToDollarsInput(color.price_per_lf_cents));
     setFormError(null);
   };
 
@@ -96,7 +88,6 @@ export function MetalColorsView({
 
     const trimmedName = nameInput.trim();
     const validHex = normalizeHexPreview(hexInput);
-    const cents = dollarsInputToCents(priceInput);
 
     if (!trimmedName) {
       setFormError('Please enter a color name.');
@@ -104,10 +95,6 @@ export function MetalColorsView({
     }
     if (!validHex) {
       setFormError('Please enter a valid 6-digit HEX code (e.g. #084091).');
-      return;
-    }
-    if (cents === null) {
-      setFormError('Please enter a valid price per linear foot (0.00 or higher).');
       return;
     }
 
@@ -118,11 +105,8 @@ export function MetalColorsView({
       const res = await apiFetch(endpoint, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: trimmedName,
-          hex_code: validHex,
-          price_per_lf_cents: cents,
-        }),
+        // A Color is a name and a HEX code, nothing else: no price to send (ADR-0007).
+        body: JSON.stringify({ name: trimmedName, hex_code: validHex }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -214,7 +198,7 @@ export function MetalColorsView({
             </div>
             <h3 className="text-sm font-semibold text-slate-900">No colors yet</h3>
             <p className="mt-1 max-w-sm text-xs text-slate-500">
-              Add your finish colors with HEX codes and linear-foot pricing to make them selectable on customer quotes.
+              Add colors with a name and a HEX code to make them selectable on customer quotes.
             </p>
             {canManage && (
               <button type="button" onClick={openAddModal} className="ui-btn-primary mt-4">
@@ -232,7 +216,6 @@ export function MetalColorsView({
                   <th className="px-4 py-3 w-16 text-left">#</th>
                   <th className="px-4 py-3 text-left">Color</th>
                   <th className="px-4 py-3 w-28 text-left">HEX</th>
-                  <th className="px-4 py-3 w-40 text-right">Price / linear ft</th>
                   <th className="px-4 py-3 w-32 text-left">Status</th>
                   {canManage && <th className="px-4 py-3 w-52 text-right">Actions</th>}
                 </tr>
@@ -304,9 +287,6 @@ export function MetalColorsView({
                       </td>
                       <td className="px-4 py-3 text-left font-mono text-xs tabular-nums text-slate-500">
                         {color.hex_code}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-900">
-                        {formatCAD(color.price_per_lf_cents)}
                       </td>
                       <td className="px-4 py-3 text-left">
                         {unavailable ? (
@@ -418,46 +398,25 @@ export function MetalColorsView({
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="ui-label">HEX Code</label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={hexInput}
-                        onChange={(e) => setHexInput(e.target.value)}
-                        placeholder="#084091"
-                        maxLength={7}
-                        className="ui-input font-mono uppercase"
-                        required
-                      />
-                      <input
-                        type="color"
-                        value={previewHex ?? '#D4D4D8'}
-                        onChange={(e) => setHexInput(e.target.value.toUpperCase())}
-                        className="h-10 w-10 shrink-0 cursor-pointer rounded-lg border border-slate-300/90 bg-white p-0.5"
-                        title="Pick color"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="ui-label">Price per linear ft</label>
-                    <div className="relative">
-                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-sm text-slate-400">
-                        $
-                      </span>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={priceInput}
-                        onChange={(e) => setPriceInput(e.target.value)}
-                        placeholder="1.45"
-                        className="ui-input pl-7 font-mono tabular-nums"
-                        required
-                      />
-                    </div>
+                <div>
+                  <label className="ui-label">HEX Code</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={hexInput}
+                      onChange={(e) => setHexInput(e.target.value)}
+                      placeholder="#084091"
+                      maxLength={7}
+                      className="ui-input font-mono uppercase"
+                      required
+                    />
+                    <input
+                      type="color"
+                      value={previewHex ?? '#D4D4D8'}
+                      onChange={(e) => setHexInput(e.target.value.toUpperCase())}
+                      className="h-10 w-10 shrink-0 cursor-pointer rounded-lg border border-slate-300/90 bg-white p-0.5"
+                      title="Pick color"
+                    />
                   </div>
                 </div>
 

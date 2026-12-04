@@ -161,20 +161,15 @@ async function sendExport(
 interface ColorInput {
   name: string;
   hex: string;
-  priceCents: number;
 }
 
 function parseColorInput(body: unknown): { ok: true; value: ColorInput } | { ok: false; error: string } {
   const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
   const name = typeof b.name === 'string' ? b.name.trim().slice(0, 120) : '';
   const hex = normalizeHex(b.hex_code);
-  const priceCents = parseCents(b.price_per_lf_cents);
   if (!name) return { ok: false, error: 'Color name is required.' };
   if (!hex) return { ok: false, error: 'Valid 6-digit HEX code (e.g. #084091) is required.' };
-  if (priceCents === null) {
-    return { ok: false, error: 'Valid non-negative price per linear ft is required.' };
-  }
-  return { ok: true, value: { name, hex, priceCents } };
+  return { ok: true, value: { name, hex } };
 }
 
 interface ProductInput {
@@ -295,18 +290,20 @@ export function createCatalogRouter(): Router {
       res.status(400).json({ error: parsed.error });
       return;
     }
-    const { name, hex, priceCents } = parsed.value;
+    const { name, hex } = parsed.value;
 
     const db = getDb();
     const now = new Date().toISOString();
     const maxSort = db.prepare('SELECT COALESCE(MAX(sort_order), -1) AS m FROM metal_colors').get() as {
       m: number;
     };
+    // A Color carries no price, so the column it used to fill is written as
+    // zero — the constraint on it stays, and no request can put a price back (ADR-0007).
     const info = db
       .prepare(
-        'INSERT INTO metal_colors (name, hex_code, price_per_lf_cents, is_available, sort_order, created_at) VALUES (?, ?, ?, 1, ?, ?)'
+        'INSERT INTO metal_colors (name, hex_code, price_per_lf_cents, is_available, sort_order, created_at) VALUES (?, ?, 0, 1, ?, ?)'
       )
-      .run(name, hex, priceCents, maxSort.m + 1, now);
+      .run(name, hex, maxSort.m + 1, now);
     const created = db.prepare('SELECT * FROM metal_colors WHERE id = ?').get(info.lastInsertRowid);
     res.status(201).json(created);
   });
@@ -322,7 +319,7 @@ export function createCatalogRouter(): Router {
       res.status(400).json({ error: parsed.error });
       return;
     }
-    const { name, hex, priceCents } = parsed.value;
+    const { name, hex } = parsed.value;
 
     const db = getDb();
     const existing = db.prepare('SELECT * FROM metal_colors WHERE id = ?').get(id);
@@ -331,10 +328,10 @@ export function createCatalogRouter(): Router {
       return;
     }
 
-    db.prepare('UPDATE metal_colors SET name = ?, hex_code = ?, price_per_lf_cents = ? WHERE id = ?').run(
+    // An edit writes the name and HEX and leaves the price column at zero (ADR-0007).
+    db.prepare('UPDATE metal_colors SET name = ?, hex_code = ?, price_per_lf_cents = 0 WHERE id = ?').run(
       name,
       hex,
-      priceCents,
       id
     );
     res.json(db.prepare('SELECT * FROM metal_colors WHERE id = ?').get(id));

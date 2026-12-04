@@ -398,14 +398,23 @@ describe('the Customer Quote / Invoice', () => {
   });
 
   it('prints a Line billed in pieces as a count, and totals feet and pieces apart', async () => {
+    // Two Lines with their own Prices: one sold by the foot, one by the piece. A Price is one
+    // figure read per the Unit its Line bills in, so the suffix follows that Unit (ADR-0008).
     const pdf = await buildSingleQuotePdf(
       quote({
-        items: [item(0, { linear_feet: 12, unit: 'lf' }), item(1, { linear_feet: 3, unit: 'qty' })],
+        items: [
+          item(0, { linear_feet: 12, unit: 'lf' }),
+          item(1, { linear_feet: 3, unit: 'qty', product_price_per_lf_cents: 320 }),
+        ],
       })
     );
     const page = printedText(pdf).join('\n');
     expect(page).toContain('12 lf');
     expect(page).toContain('3 pcs');
+    expect(page).toContain('($5.00/lf)');
+    expect(page).toContain('($3.20/pc)');
+    // The piece-billed Line is never priced by the foot.
+    expect(page).not.toContain('($3.20/lf)');
     // The bar closes the table with both totals, never their sum: 12 lf + 3 pieces is not 15.
     expect(page).toContain('2 item(s)');
     expect(page).toContain('12 lf · 3 pcs');
@@ -535,6 +544,48 @@ describe('the Customer Quote / Invoice', () => {
     expect(at('GRAND TOTAL')!.y).toBeGreaterThan(email!.y);
     expect(email!.y).toBeGreaterThan(heading!.y);
     for (const label of labels) expect(heading!.y).toBeGreaterThan(label.y);
+  });
+
+  it('prints a Component under its Product, charging it only when it is In Total', async () => {
+    const pdf = await buildSingleQuotePdf(
+      quote({
+        items: [
+          item(0, { product_name: 'Fascia', line_total_cents: 5_000 }),
+          item(1, {
+            product_name: 'Brackets',
+            component: true,
+            in_total: 0,
+            line_total_cents: 1_250,
+          }),
+          item(2, { product_name: 'End Caps', component: true, in_total: 1, line_total_cents: 640 }),
+        ],
+        total_cents: 5_640,
+      })
+    );
+    const page = printedText(pdf).join('\n');
+
+    // Both parts print, whichever their billing state: a part supplied is a part supplied.
+    expect(page).toContain('Brackets');
+    expect(page).toContain('End Caps');
+
+    // Each takes its Product's number and one of its own, so a part never reads as a Line.
+    expect(page).toContain('1.1');
+    expect(page).toContain('1.2');
+
+    // The billing state is what the money shows: the part In Total keeps its amount, the one
+    // that came inside its Product's price reads no charge — and prints no amount at all.
+    expect(page).toContain('$6.40');
+    expect(page).not.toContain('$12.50');
+    // Its figure in the Total Price column is a muted $0.00, so the column still reads as
+    // money without claiming a charge (the Additional Costs column prints its own, darker).
+    const mutedZero = textRuns(pdf)
+      .flat()
+      .filter((run) => run.text === '0.00' && run.ink === documentColours.textMuted);
+    expect(mutedZero).toHaveLength(1);
+
+    // The bar counts Products, and its Grand Total is the quote's own: parts never inflate it.
+    expect(page).toContain('1 item(s)');
+    expect(page).toContain('GRAND TOTAL:$56.40');
   });
 
   it('keeps a Line note longer than a page out of the footer note’s block', async () => {

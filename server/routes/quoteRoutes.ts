@@ -120,6 +120,21 @@ function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuoteP
   );
   const { items, totalCents } = validateAndBuildQuoteLines(body.items, { requireAvailable: false });
 
+  // The draft document prints the same two-level table the issued one does: each Line's
+  // Components follow it, whichever their In Total state, and only their charge differs.
+  const rows: ExportQuotePayload['items'] = items.flatMap(({ components, ...line }) => [
+    { ...line, component: false, in_total: 1 },
+    ...components.map((component) => ({
+      ...component,
+      // A Component's Line carries neither Additional Costs nor a note (GLOSSARY).
+      additional_costs_cents: 0,
+      additional_costs_description: null,
+      note: null,
+      component: true,
+      in_total: component.in_total ? 1 : 0,
+    })),
+  ]);
+
   return {
     quote_number: 'DRAFT',
     quote_date: quoteDate,
@@ -128,7 +143,7 @@ function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuoteP
     down_payment_pct: downPaymentPct,
     senior_discount_pct: seniorDiscountPct,
     total_cents: totalCents,
-    items,
+    items: rows,
   };
 }
 
@@ -464,7 +479,9 @@ export function createQuoteRouter(): Router {
         down_payment_pct: quote.down_payment_pct ?? null,
         senior_discount_pct: quote.senior_discount_pct ?? null,
         total_cents: quote.total_cents,
-        items,
+        // The snapshot keeps every Component beneath the Line that carried it, charged or not;
+        // the document prints the tree it stored (ADR-0006).
+        items: items.map((row) => ({ ...row, component: row.parent_item_id !== null })),
       };
       void sendExport(res, 'application/pdf', `AdelCo-Quote-${quote.quote_number}.pdf`, () =>
         buildSingleQuotePdf(payload)

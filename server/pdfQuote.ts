@@ -16,7 +16,7 @@ import { formatCAD, splitCAD, todayIsoDate } from '../shared/format.ts';
 import { formatDownPaymentPct } from '../shared/downPayment.ts';
 import { type GrandTotalLine, seniorDiscountLines } from '../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../shared/size.ts';
-import { formatLineQuantity, formatQuantityTotals, type LineUnit } from '../shared/unit.ts';
+import { formatLineQuantity, formatQuantityTotals, UNIT_WORDS, type LineUnit } from '../shared/unit.ts';
 import {
   contentWidth,
   documentColours,
@@ -146,6 +146,10 @@ export interface ExportQuotePayload {
     additional_costs_description?: string | null;
     note?: string | null;
     line_total_cents: number;
+    /** True when this row is a Component of the Line above it; its number reads `1.1`. */
+    component?: boolean;
+    /** 1 when a Component's price counted toward the Grand Total, 0 when it did not. */
+    in_total?: number;
   }>;
 }
 
@@ -264,6 +268,35 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
 
   const money: Omit<DocumentCell, 'text'> = { font: documentFonts.mono, size: documentSizes.money };
 
+  /** Whether a row is a Component, sitting under the Product it came with. */
+  const isComponent = (it: ExportQuotePayload['items'][number]): boolean => it.component === true;
+
+  /**
+   * What a row adds to the Grand Total. A Component prints its amount only when it was In
+   * Total; otherwise the part came inside its Product's price, so the row reads $0.00 and the
+   * column still sums to the total beneath it (GLOSSARY: In Total). The row itself prints in
+   * both states — a part nobody paid for is still a part the customer receives.
+   */
+  const chargedCents = (it: ExportQuotePayload['items'][number]): number =>
+    isComponent(it) && it.in_total === 0 ? 0 : it.line_total_cents;
+
+  // Products are numbered 1, 2, 3 … and a Component is numbered after the Product it came
+  // with — `1.1`, `1.2` — so a part reads as belonging to that Product, never as a Line of
+  // its own (GLOSSARY: Line).
+  const rowNumbers: string[] = [];
+  let productNumber = 0;
+  let partNumber = 0;
+  for (const it of quote.items) {
+    if (isComponent(it)) {
+      partNumber += 1;
+      rowNumbers.push(productNumber === 0 ? String(partNumber) : `${productNumber}.${partNumber}`);
+    } else {
+      productNumber += 1;
+      partNumber = 0;
+      rowNumbers.push(String(productNumber));
+    }
+  }
+
   // The Senior Discount's lines close the table in the bar, and their amounts land in the Total
   // Price column: the column is fitted to them and every figure below aligns to them.
   const seniorDiscountPct =
@@ -272,9 +305,17 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   // Every figure that prints in the Total Price column — a Line's own total and the bar's
   // totals beneath the table — so the column is fitted to the widest of them and they align.
   const totalPriceFigures = [
-    ...quote.items.map((it) => it.line_total_cents),
+    ...quote.items.map(chargedCents),
     ...grandTotalLines.map((line) => line.amountCents),
   ];
+
+  /**
+   * A Line's Price as the document states it: one figure, read per the Unit that Line bills
+   * in, so a piece count is never priced by the foot (ADR-0008). The cell's fitting and the
+   * page read the same string.
+   */
+  const pricePerUnitText = (it: ExportQuotePayload['items'][number]): string =>
+    `(${formatCAD(it.product_price_per_lf_cents)}${UNIT_WORDS[it.unit].priceSuffix})`;
 
   /**
    * The lines a Line's Product cell sets beside its thumbnail, and a Color cell beside its
@@ -290,7 +331,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
         ? [{ text: detailLine, font: documentFonts.body, size: documentSizes.quoteLineDetail }]
         : []),
       {
-        text: `(${formatCAD(it.product_price_per_lf_cents)}/lf)`,
+        text: pricePerUnitText(it),
         font: documentFonts.body,
         size: documentSizes.quoteLineDetail,
       },
@@ -326,7 +367,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       padX: PAD_X,
       headerFont,
       headerSize,
-      cells: quote.items.map((_, i) => ({ ...money, text: String(i + 1) })),
+      cells: rowNumbers.map((text) => ({ ...money, text })),
     },
     {
       label: 'Product',
@@ -478,9 +519,10 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       y = drawHead(documentContentTop);
     }
 
-    // Col 0: the Line's number, in the monospaced face a reader compares digit by digit.
+    // Col 0: the Line's number, in the monospaced face a reader compares digit by digit. A
+    // Component prints its Product's number and its own — `1.1` — beneath it.
     doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textMuted);
-    drawCellText(doc, String(i + 1), cols[0].x + documentInsets.cellDense, y, rowH, {
+    drawCellText(doc, rowNumbers[i], cols[0].x + documentInsets.cellDense, y, rowH, {
       width: cols[0].w - PAD_X,
       align: 'center',
       height: rowH - 6,
@@ -491,7 +533,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     // and the per-lf price beneath it. The tile and its three lines are one block: on the
     // column's shared left edge, and centred in the row band.
     const detailLine = formatMaterialSizeLine(item.material_type, item);
-    const prodPriceText = `(${formatCAD(item.product_price_per_lf_cents)}/lf)`;
+    const prodPriceText = pricePerUnitText(item);
     drawThumbnail(doc, prodCell.tileX, y + (rowH - thumbnail.height) / 2, imageBuffers[i]);
 
     const prodTextX = prodCell.textX;
@@ -616,9 +658,15 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     }
 
     // Col 6: the Line total — every figure in the column ends on the column's one right edge,
-    // the currency symbol a hair off its digits.
-    doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.brandGreen);
-    const { symbol, digits } = splitCAD(formatCAD(item.line_total_cents));
+    // the currency symbol a hair off its digits. A Component that was not In Total reads
+    // $0.00 in the muted face: the part prints, the charge does not.
+    const charged = chargedCents(item);
+    const notCharged = isComponent(item) && item.in_total === 0;
+    doc
+      .font(documentFonts.mono)
+      .fontSize(documentSizes.money)
+      .fillColor(notCharged ? documentColours.textMuted : documentColours.brandGreen);
+    const { symbol, digits } = splitCAD(formatCAD(charged));
     const symbolW = doc.widthOfString(symbol);
     const digitsW = doc.widthOfString(digits);
     const figureX = totalFigureRight - (symbolW + MONEY_SYMBOL_GAP + digitsW);
@@ -643,8 +691,9 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   // block — the room above was reserved with the last Line, so it is drawn here, whole.
   // ------------------------------------------------------------------
   const bar: DocumentTotalsBar = {
-    // Linear feet and pieces close the table side by side, never summed into one figure.
-    summary: `${quote.items.length} item(s)  ·  ${formatQuantityTotals(
+    // The count is of Products: a Component is a part of the Line above it, not an item. The
+    // footage and piece totals still take every row, since a part is supplied like any other.
+    summary: `${productNumber} item(s)  ·  ${formatQuantityTotals(
       quote.items.map((it) => ({ quantity: it.linear_feet, unit: it.unit }))
     )}`,
     lines: grandTotalLines,

@@ -23,6 +23,7 @@ const { createQuoteRouter } = await import('./quoteRoutes.ts');
 const { ensureInitialAdminUser } = await import('../auth.ts');
 const { closeDb, getDb } = await import('../db.ts');
 const { formatMaterialSizeLine } = await import('../../shared/size.ts');
+const { printedText } = await import('../testPdfText.ts');
 
 let server: Server;
 let baseUrl: string;
@@ -827,6 +828,24 @@ describe('issuing a quote that carries Components', () => {
     expect(refused.body.error).toContain(
       '"Kitted Fascia" does not declare "Loose Elbows" as a Component'
     );
+
+    // The draft document prints the part as well, whichever its In Total state: a Component
+    // is what the customer receives, and only its charge follows the flag.
+    for (const inTotal of [false, true]) {
+      const draft = await fetch(`${baseUrl}/api/quotes/draft/export/pdf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({
+          quote_date: quoteDate,
+          items: [{ ...fasciaLine, components: [bracketLine(inTotal)] }],
+        }),
+      });
+      expect(draft.status).toBe(200);
+      const printed = printedText(Buffer.from(await draft.arrayBuffer())).join('\n');
+      expect(printed, `In Total: ${inTotal}`).toContain('Brackets');
+      // Numbered after its Product, which is the row above it.
+      expect(printed, `In Total: ${inTotal}`).toContain('1.1');
+    }
   });
 });
 

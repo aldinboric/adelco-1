@@ -1,5 +1,6 @@
 import type { Response } from 'express';
 import { normalizeHexStrict } from '../shared/hex.ts';
+import { lineTotalCents } from '../shared/lineTotal.ts';
 import { isPreview } from '../shared/preview.ts';
 import { resolvePricePerLfCents } from '../shared/size.ts';
 import { getDb, type MetalColorRow, type MetalProductRow } from './db.ts';
@@ -256,8 +257,14 @@ export function validateAndBuildQuoteLines(
       throw new ValidationError(`Product "${product.name}" has no price to quote from.`);
     }
     const combinedCents = basePriceCents + color.price_per_lf_cents;
-    const lineTotalCents = Math.round(lf * combinedCents) + additionalCostsCents;
-    totalCents += lineTotalCents;
+    // The Line's money comes from the shared module, so the issued figure and the one the
+    // quote view shows are the same expression.
+    const lineTotal = lineTotalCents({
+      quantity: lf,
+      pricePerUnitCents: combinedCents,
+      additionalCostsCents,
+    });
+    totalCents += lineTotal;
 
     items.push({
       source_product_id: product.id,
@@ -277,7 +284,7 @@ export function validateAndBuildQuoteLines(
       additional_costs_cents: additionalCostsCents,
       additional_costs_description: additionalCostsDescription,
       note,
-      line_total_cents: lineTotalCents,
+      line_total_cents: lineTotal,
     });
   }
 

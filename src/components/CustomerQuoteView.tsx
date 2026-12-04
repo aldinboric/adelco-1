@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { Fragment, useMemo, useState } from 'react';
 import { DOWN_PAYMENT_PCTS, formatDownPaymentPct } from '../../shared/downPayment.ts';
+import { lineTotalCents } from '../../shared/lineTotal.ts';
 import { isPreview } from '../../shared/preview.ts';
 import {
   SENIOR_DISCOUNT_PCTS,
@@ -181,10 +182,12 @@ export function CustomerQuoteView({
     const hasInvalidAddCosts = parsedAddCostsCents === null;
     const validAddCostsCents = parsedAddCostsCents ?? 0;
 
-    const lineTotalCents =
-      combinedPriceCents !== null && validLf > 0
-        ? Math.round(validLf * combinedPriceCents) + validAddCostsCents
-        : 0;
+    // The Line's money comes from the shared module the server bills from.
+    const lineTotal = lineTotalCents({
+      quantity: validLf,
+      pricePerUnitCents: combinedPriceCents,
+      additionalCostsCents: validAddCostsCents,
+    });
 
     return {
       item,
@@ -208,7 +211,7 @@ export function CustomerQuoteView({
       validLf,
       hasInvalidAddCosts,
       validAddCostsCents,
-      lineTotalCents,
+      lineTotalCents: lineTotal,
     };
   }), [draft.items, productById, colorById]);
 

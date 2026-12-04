@@ -247,3 +247,84 @@ describe('quoting a Preview product', () => {
     ).toThrow(/no material types/i);
   });
 });
+
+describe('a Line billed in pieces', () => {
+  it('prices a piece count per piece from the same catalog Price, Additional Costs included', () => {
+    const { items, totalCents } = validateAndBuildQuoteLines(
+      [
+        quoteLine(fasciaWithMaterialId, {
+          material_type: 'Aluminum',
+          size_id: size5x5Id,
+          linear_feet: 3,
+          unit: 'qty',
+          additional_costs_cents: 2_500,
+        }),
+      ],
+      { requireAvailable: true }
+    );
+
+    // One catalog Price, read per piece: 3 pieces at $5.00 is $15.00, and the Additional
+    // Costs add $25.00 on top.
+    expect(items[0].unit).toBe('qty');
+    expect(items[0].linear_feet).toBe(3);
+    expect(items[0].product_price_per_lf_cents).toBe(500);
+    expect(items[0].line_total_cents).toBe(4_000);
+    expect(totalCents).toBe(4_000);
+  });
+
+  it('bills a payload that names no Unit in linear feet, exactly as before', () => {
+    const { items, totalCents } = validateAndBuildQuoteLines(
+      [quoteLine(fasciaWithMaterialId, { material_type: 'Aluminum', size_id: size5x5Id })],
+      { requireAvailable: true }
+    );
+
+    // 10 lf at $5.00 is $50.00, and the Line says so.
+    expect(items[0].unit).toBe('lf');
+    expect(items[0].linear_feet).toBe(10);
+    expect(items[0].line_total_cents).toBe(5_000);
+    expect(totalCents).toBe(5_000);
+  });
+
+  it('refuses a Unit the app does not bill in, rather than pricing it as feet', () => {
+    expect(() =>
+      validateAndBuildQuoteLines(
+        [
+          quoteLine(fasciaWithMaterialId, {
+            material_type: 'Aluminum',
+            size_id: size5x5Id,
+            unit: 'inches',
+          }),
+        ],
+        { requireAvailable: true }
+      )
+    ).toThrow('Every quote line must bill in linear feet or in pieces.');
+  });
+});
+
+describe('a piece count is a count', () => {
+  it('refuses a fraction of a piece, which is not something anyone buys', () => {
+    expect(() =>
+      validateAndBuildQuoteLines(
+        [
+          quoteLine(fasciaWithMaterialId, {
+            material_type: 'Aluminum',
+            size_id: size5x5Id,
+            linear_feet: 2.5,
+            unit: 'qty',
+          }),
+        ],
+        { requireAvailable: true }
+      )
+    ).toThrow('Every quote line billed in pieces must have a whole number of pieces.');
+  });
+
+  it('still bills a fraction of a foot, which is what a measuring tape reads', () => {
+    const { items } = validateAndBuildQuoteLines(
+      [quoteLine(fasciaWithMaterialId, { material_type: 'Aluminum', size_id: size5x5Id, linear_feet: 2.5 })],
+      { requireAvailable: true }
+    );
+    expect(items[0].unit).toBe('lf');
+    expect(items[0].linear_feet).toBe(2.5);
+    expect(items[0].line_total_cents).toBe(1_250);
+  });
+});

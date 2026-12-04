@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
+import type { LineUnit } from '../shared/unit.ts';
 
 export const DATA_DIR = process.env.ADELCO_DATA_DIR?.trim()
   ? path.resolve(process.env.ADELCO_DATA_DIR.trim())
@@ -104,6 +105,8 @@ export interface IssuedQuoteItemRow {
   product_price_per_lf_cents: number;
   color_price_per_lf_cents: number;
   combined_price_per_lf_cents: number;
+  /** The Unit the Line was sold in; `linear_feet` holds footage or a piece count by it. */
+  unit: LineUnit;
   linear_feet: number;
   additional_costs_cents: number;
   additional_costs_description: string | null;
@@ -235,6 +238,7 @@ export function initSchema(db: Database.Database): void {
       color_price_per_lf_cents INTEGER NOT NULL,
       combined_price_per_lf_cents INTEGER NOT NULL,
       linear_feet REAL NOT NULL,
+      unit TEXT NOT NULL DEFAULT 'lf' CHECK (unit IN ('lf', 'qty')),
       additional_costs_cents INTEGER NOT NULL DEFAULT 0,
       additional_costs_description TEXT,
       line_total_cents INTEGER NOT NULL,
@@ -320,6 +324,14 @@ export function initSchema(db: Database.Database): void {
   ensureColumn(db, 'issued_quote_items', 'width_in', 'width_in REAL');
   ensureColumn(db, 'issued_quote_items', 'gauge', 'gauge TEXT');
   ensureColumn(db, 'issued_quote_items', 'length_ft', 'length_ft REAL');
+  // Every Line issued before a Unit could be chosen was footage, which is what the column
+  // default makes of its rows: a stored quantity says nothing without the Unit beside it.
+  ensureColumn(
+    db,
+    'issued_quote_items',
+    'unit',
+    "unit TEXT NOT NULL DEFAULT 'lf' CHECK (unit IN ('lf', 'qty'))"
+  );
 
   // sort_order migrations for drag & drop reordering (backfill preserves id order)
   ensureColumn(db, 'metal_colors', 'sort_order', 'sort_order INTEGER NOT NULL DEFAULT 0', () => {

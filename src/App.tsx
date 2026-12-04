@@ -40,6 +40,7 @@ const VIEW_FALLBACK = (
 );
 import { roleHasPermission, type PermissionKey } from '../shared/permissions.ts';
 import type { CopiedSizeResolution } from '../shared/size.ts';
+import type { LineUnit } from '../shared/unit.ts';
 import type {
   AppTab,
   AuthUser,
@@ -84,6 +85,7 @@ interface CopyQuoteApiResponse {
     material_type: string;
     sizeResolution: CopiedSizeResolution;
     color_id: number | null;
+    unit: LineUnit;
     linear_feet: number;
     additional_costs_cents: number;
     additional_costs_description: string;
@@ -341,6 +343,8 @@ export default function App() {
         material_type: item.material_type ?? '',
         sizeResolution: item.sizeResolution,
         color_id: item.color_id,
+        // The Unit comes across with the quantity it was sold in (ADR-0008).
+        unit: item.unit,
         linear_feet_input: String(item.linear_feet),
         additional_costs_input:
           item.additional_costs_cents > 0 ? centsToDollarsInput(item.additional_costs_cents) : '',

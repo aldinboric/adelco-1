@@ -42,6 +42,7 @@ function item(index: number, over: Partial<ExportQuotePayload['items'][number]> 
     product_price_per_lf_cents: 500,
     color_price_per_lf_cents: 100,
     combined_price_per_lf_cents: 600,
+    unit: 'lf',
     linear_feet: 12.5,
     additional_costs_cents: 0,
     additional_costs_description: null,
@@ -128,11 +129,11 @@ describe('the Customer Quote / Invoice', () => {
     const pages = printedText(pdf);
     expect(pageCount(pdf)).toBe(pages.length);
     expect(pages.length).toBeGreaterThan(1);
-    // The bar is present on the page the quote ends on.
+    // The bar is present on the page the quote ends on, with the footage it added up.
     expect(pages[pages.length - 1]).toContain('GRAND TOTAL');
-    expect(pages[pages.length - 1]).toContain('lf total');
+    expect(pages[pages.length - 1]).toContain('200 lf');
     // Continuation pages repeat the table's head and carry the footer.
-    expect(pages[1]).toContain('Linear');
+    expect(pages[1]).toContain('Quantity');
     expect(pages[1]).toMatch(/Page 2 of \d+/);
     // Every page opens with the same header, so a continuation page reads as the quote and
     // not as a table that lost its letterhead.
@@ -388,13 +389,28 @@ describe('the Customer Quote / Invoice', () => {
     // it spills out of the band: each declared line has to survive as its own word.
     const pdf = await buildSingleQuotePdf(quote());
     const words = textRuns(pdf)[0].map((run) => run.text);
-    expect(words).toContain('Linear');
-    expect(words).toContain('Feet');
+    expect(words).toContain('Quantity');
     expect(words).toContain('Additional');
     expect(words).toContain('Costs');
     // A fragment would mean the fit was measured without the tracking the head prints in.
-    expect(words).not.toContain('Line');
+    expect(words).not.toContain('Quantity ');
     expect(words).not.toContain('Additio');
+  });
+
+  it('prints a Line billed in pieces as a count, and totals feet and pieces apart', async () => {
+    const pdf = await buildSingleQuotePdf(
+      quote({
+        items: [item(0, { linear_feet: 12, unit: 'lf' }), item(1, { linear_feet: 3, unit: 'qty' })],
+      })
+    );
+    const page = printedText(pdf).join('\n');
+    expect(page).toContain('12 lf');
+    expect(page).toContain('3 pcs');
+    // The bar closes the table with both totals, never their sum: 12 lf + 3 pieces is not 15.
+    expect(page).toContain('2 item(s)');
+    expect(page).toContain('12 lf · 3 pcs');
+    expect(page).not.toContain('15 lf');
+    expect(page).not.toContain('15 pcs');
   });
 
   it('lines the thumbnails and the swatches up down the table, the text still centred', async () => {

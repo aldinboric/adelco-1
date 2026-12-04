@@ -218,8 +218,8 @@ export function createQuoteRouter(): Router {
               product_name, product_image_path, material_type, width_in, gauge, length_ft,
               color_name, color_hex,
               product_price_per_lf_cents, color_price_per_lf_cents, combined_price_per_lf_cents,
-              linear_feet, additional_costs_cents, additional_costs_description, note, line_total_cents
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              unit, linear_feet, additional_costs_cents, additional_costs_description, note, line_total_cents
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `);
 
           for (const item of validatedItems) {
@@ -239,6 +239,7 @@ export function createQuoteRouter(): Router {
               item.product_price_per_lf_cents,
               item.color_price_per_lf_cents,
               item.combined_price_per_lf_cents,
+              item.unit,
               item.linear_feet,
               item.additional_costs_cents,
               item.additional_costs_description,
@@ -329,6 +330,8 @@ export function createQuoteRouter(): Router {
           material_type: old.material_type ?? '',
           sizeResolution: size,
           color_id: colorOk && color ? color.id : null,
+          // The Unit travels with the quantity: a piece count must not come back as a length.
+          unit: old.unit,
           linear_feet: old.linear_feet,
           additional_costs_cents: old.additional_costs_cents ?? 0,
           additional_costs_description: old.additional_costs_description ?? '',

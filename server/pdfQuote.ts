@@ -16,6 +16,7 @@ import { formatCAD, splitCAD, todayIsoDate } from '../shared/format.ts';
 import { formatDownPaymentPct } from '../shared/downPayment.ts';
 import { type GrandTotalLine, seniorDiscountLines } from '../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../shared/size.ts';
+import { formatLineQuantity, formatQuantityTotals, type LineUnit } from '../shared/unit.ts';
 import {
   contentWidth,
   documentColours,
@@ -138,6 +139,8 @@ export interface ExportQuotePayload {
     product_price_per_lf_cents: number;
     color_price_per_lf_cents: number;
     combined_price_per_lf_cents: number;
+    /** The Unit the Line bills in; the quantity beside it is footage or a piece count. */
+    unit: LineUnit;
     linear_feet: number;
     additional_costs_cents: number;
     additional_costs_description?: string | null;
@@ -311,6 +314,10 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     ];
   };
 
+  /** A Line's quantity as the table prints it, in the Unit it bills in. */
+  const quantityText = (it: ExportQuotePayload['items'][number]): string =>
+    formatLineQuantity(it.linear_feet, it.unit);
+
   const specs: DocumentColumnSpec[] = [
     {
       label: '#',
@@ -340,13 +347,14 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       cells: quote.items.flatMap(colorLines),
     },
     {
-      label: 'Linear\nFeet',
+      // Each cell says which Unit it counts in, so a piece count never reads as a length.
+      label: 'Quantity',
       align: 'center',
-      minW: 40,
+      minW: 52,
       padX: PAD_X,
       headerFont,
       headerSize,
-      cells: quote.items.map((it) => ({ ...money, text: String(it.linear_feet) })),
+      cells: quote.items.map((it) => ({ ...money, text: quantityText(it) })),
     },
     {
       label: 'Additional\nCosts',
@@ -417,8 +425,6 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const drawHead = (topY: number) => drawTableHead(doc, topY, cols, documentInsets.cellDense);
   y = drawHead(y);
 
-  let totalLinearFeet = 0;
-
   // Pre-load all Line thumbnails in parallel (sharp is async).
   const imageBuffers = await Promise.all(
     quote.items.map((it) => loadImageBuffer(it.product_image_path))
@@ -446,13 +452,12 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   );
 
   // The bar closes the table, so its height is reserved together with the last Line: a break
-  // never separates the two. Its summary needs the footage the loop adds up, but its height
-  // depends only on the lines it prints, so it can be reserved before the rows are drawn.
+  // never separates the two. Its height depends only on the lines it prints, not on the
+  // summary above them, so it can be reserved before the rows are drawn.
   const barHeight = totalsBarHeight({ summary: '', lines: grandTotalLines });
 
   for (let i = 0; i < quote.items.length; i++) {
     const item = quote.items[i];
-    totalLinearFeet += item.linear_feet;
 
     // A row whose note wraps onto more lines grows so the full note fits. The Notes column
     // width is fitted from a capped prefix, so only the row height adapts.
@@ -558,9 +563,9 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       });
     }
 
-    // Col 3: Linear Feet.
+    // Col 3: the quantity in its Unit.
     doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textDark);
-    drawCellText(doc, String(item.linear_feet), cols[3].x + documentInsets.cellDense, y, rowH, {
+    drawCellText(doc, quantityText(item), cols[3].x + documentInsets.cellDense, y, rowH, {
       width: cols[3].w - PAD_X,
       align: 'center',
       height: rowH - 6,
@@ -638,9 +643,10 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   // block — the room above was reserved with the last Line, so it is drawn here, whole.
   // ------------------------------------------------------------------
   const bar: DocumentTotalsBar = {
-    summary: `${quote.items.length} item(s)  ·  ${totalLinearFeet.toLocaleString('en-CA', {
-      maximumFractionDigits: 2,
-    })} lf total`,
+    // Linear feet and pieces close the table side by side, never summed into one figure.
+    summary: `${quote.items.length} item(s)  ·  ${formatQuantityTotals(
+      quote.items.map((it) => ({ quantity: it.linear_feet, unit: it.unit }))
+    )}`,
     lines: grandTotalLines,
   };
   const totals = drawTotalsBar(doc, bar, y, contentBottom, { amountRight: totalFigureRight });

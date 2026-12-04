@@ -16,6 +16,13 @@ import {
   seniorDiscountLines,
 } from '../../shared/seniorDiscount.ts';
 import { formatSizeLabel, noSizeResolution, resolvePricePerLfCents } from '../../shared/size.ts';
+import {
+  DEFAULT_LINE_UNIT,
+  formatQuantityTotals,
+  LINE_UNITS,
+  parseLineUnit,
+  UNIT_WORDS,
+} from '../../shared/unit.ts';
 import type {
   IssuedQuoteDetail,
   MetalColor,
@@ -93,6 +100,7 @@ export function CustomerQuoteView({
       material_type: '',
       sizeResolution: noSizeResolution(),
       color_id: null,
+      unit: DEFAULT_LINE_UNIT,
       linear_feet_input: '',
       additional_costs_input: '',
       additional_costs_description: '',
@@ -170,8 +178,10 @@ export function CustomerQuoteView({
     const pricePerUnitCents =
       productUsable && colorAvailable && basePriceCents !== null ? basePriceCents : null;
 
-    const parsedLf = Number(item.linear_feet_input);
-    const validLf = Number.isFinite(parsedLf) && parsedLf > 0 ? parsedLf : 0;
+    // The quantity is read in the row's own Unit: footage in feet, a count in pieces.
+    const parsedQuantity = Number(item.linear_feet_input);
+    const validQuantity =
+      Number.isFinite(parsedQuantity) && parsedQuantity > 0 ? parsedQuantity : 0;
 
     const trimmedAddCosts = item.additional_costs_input.trim();
     const parsedAddCostsCents =
@@ -181,7 +191,7 @@ export function CustomerQuoteView({
 
     // The Line's money comes from the shared module the server bills from.
     const lineTotal = lineTotalCents({
-      quantity: validLf,
+      quantity: validQuantity,
       pricePerUnitCents,
       additionalCostsCents: validAddCostsCents,
     });
@@ -204,7 +214,8 @@ export function CustomerQuoteView({
       colorAvailable,
       hasProductIssue,
       hasColorIssue,
-      validLf,
+      unit: item.unit,
+      validQuantity,
       hasInvalidAddCosts,
       validAddCostsCents,
       lineTotalCents: lineTotal,
@@ -215,7 +226,10 @@ export function CustomerQuoteView({
   // The green block's lines, from the module the PDF and the print sheet also read: the
   // Grand Total alone, or followed by the Senior Discount percentage and the reduced amount.
   const grandTotalLines = seniorDiscountLines(grandTotalCents, draft.senior_discount_pct ?? null);
-  const totalLinearFeet = computedRows.reduce((acc, r) => acc + r.validLf, 0);
+  // Linear feet and pieces are totalled side by side: 12 lf + 3 pieces is not 15 of anything.
+  const quantityTotals = formatQuantityTotals(
+    computedRows.map((r) => ({ quantity: r.validQuantity, unit: r.unit }))
+  );
   const hasAnySelectionError = computedRows.some(
     (r) => r.hasProductIssue || r.hasSizeIssue || r.hasColorIssue
   );
@@ -339,8 +353,15 @@ export function CustomerQuoteView({
         setValidationError(`Line #${i + 1}: Please select an available color.`);
         return null;
       }
-      if (r.validLf <= 0) {
-        setValidationError(`Line #${i + 1}: Please enter Linear Feet greater than 0.`);
+      if (r.validQuantity <= 0) {
+        setValidationError(
+          `Line #${i + 1}: Please enter ${UNIT_WORDS[r.unit].quantityLabel} greater than 0.`
+        );
+        return null;
+      }
+      // The server refuses half a piece too; asking here saves the round trip.
+      if (UNIT_WORDS[r.unit].whole && !Number.isInteger(r.validQuantity)) {
+        setValidationError(`Line #${i + 1}: Please enter a whole number of pieces.`);
         return null;
       }
       if (r.hasInvalidAddCosts) {
@@ -354,7 +375,8 @@ export function CustomerQuoteView({
         material_type: r.item.material_type.trim() || null,
         size_id: r.item.sizeResolution.size_id,
         color_id: r.item.color_id,
-        linear_feet: r.validLf,
+        unit: r.unit,
+        linear_feet: r.validQuantity,
         additional_costs_cents: r.validAddCostsCents,
         additional_costs_description: r.item.additional_costs_description.trim() || null,
         note: r.item.note_input.trim() ? r.item.note_input.trim().slice(0, 500) : null,
@@ -548,7 +570,7 @@ export function CustomerQuoteView({
           <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
             <h3 className="text-xl font-semibold text-slate-900">Start a Customer Quote</h3>
             <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500">
-              Add one or more products from your catalog. For each item, choose the product, then its material type, size, and color, and finally enter the linear feet to calculate the total price
+              Add one or more products from your catalog. For each item, choose the product, then its material type, size, and color, and finally enter the quantity — in linear feet or in pieces — to calculate the total price
             </p>
             <button
               type="button"
@@ -578,7 +600,7 @@ export function CustomerQuoteView({
                     <th className="px-4 py-3 min-w-[210px] text-left">Color</th>
                     {anyRowHasColorSelected && (
                       <>
-                        <th className="px-4 py-3 w-36 text-right">Linear Feet</th>
+                        <th className="px-4 py-3 w-56 text-right">Linear Feet / Qty</th>
                         <th className="px-4 py-3 w-48 text-right">Additional Costs</th>
                       </>
                     )}
@@ -596,6 +618,8 @@ export function CustomerQuoteView({
                     const showColorStage = showProductDetails || row.hasProductIssue;
                     const showPricingAndLfStage =
                       (showProductDetails && colorAvailable && color) || row.hasColorIssue;
+                    // The Line's Unit, as it is written on this row.
+                    const unitWords = UNIT_WORDS[item.unit];
 
                     return (
                       <tr
@@ -677,7 +701,7 @@ export function CustomerQuoteView({
                                 </span>
                                 {row.basePriceCents !== null && (
                                   <span className="font-mono text-[11px] text-slate-500">
-                                    ({formatCAD(row.basePriceCents)}/lf)
+                                    ({formatCAD(row.basePriceCents)}{unitWords.priceSuffix})
                                   </span>
                                 )}
                               </div>
@@ -779,7 +803,7 @@ export function CustomerQuoteView({
                                           {formatSizeLabel(row.selectedSize)}
                                         </span>
                                         <span className="font-mono text-[11px] text-slate-500">
-                                          ({formatCAD(row.selectedSize.price_per_lf_cents)}/lf)
+                                          ({formatCAD(row.selectedSize.price_per_lf_cents)}{unitWords.priceSuffix})
                                         </span>
                                       </div>
                                     )}
@@ -965,22 +989,42 @@ export function CustomerQuoteView({
                           )}
                         </td>
 
-                        {/* Step 3: Linear Feet input, Additional Costs */}
+                        {/* Step 3: Unit + quantity input, Additional Costs */}
                         {anyRowHasColorSelected && (
                           <>
                             <td className="px-4 py-3 align-top text-right">
                               {showPricingAndLfStage ? (
-                                <input
-                                  type="number"
-                                  step="0.01"
-                                  min="0.01"
-                                  value={item.linear_feet_input}
-                                  onChange={(e) =>
-                                    updateRow(item.rowKey, { linear_feet_input: e.target.value })
-                                  }
-                                  placeholder="0.00"
-                                  className="ml-auto block w-28 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none"
-                                />
+                                <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
+                                  <select
+                                    value={row.unit}
+                                    onChange={(e) =>
+                                      updateRow(item.rowKey, {
+                                        unit: parseLineUnit(e.target.value) ?? DEFAULT_LINE_UNIT,
+                                      })
+                                    }
+                                    aria-label="Unit"
+                                    title="What this line counts in"
+                                    className="h-[30px] rounded-md border border-slate-300 bg-white px-1.5 text-left text-xs font-medium text-slate-800 focus:border-[#084091] focus:outline-none"
+                                  >
+                                    {LINE_UNITS.map((unit) => (
+                                      <option key={unit} value={unit}>
+                                        {UNIT_WORDS[unit].choice}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <input
+                                    type="number"
+                                    step={unitWords.whole ? '1' : '0.01'}
+                                    min={unitWords.whole ? '1' : '0.01'}
+                                    value={item.linear_feet_input}
+                                    onChange={(e) =>
+                                      updateRow(item.rowKey, { linear_feet_input: e.target.value })
+                                    }
+                                    placeholder={unitWords.whole ? '0' : '0.00'}
+                                    aria-label={`Quantity (${unitWords.quantitySuffix})`}
+                                    className="block w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none"
+                                  />
+                                </div>
                               ) : (
                                 <span className="block text-xs text-slate-300">—</span>
                               )}
@@ -1141,10 +1185,12 @@ export function CustomerQuoteView({
                               1px line and its two 12px gaps used to occupy. */}
                           <div className="flex items-center gap-2 text-xs text-slate-500 sm:ml-[13px]">
                             <span>{draft.items.length} item(s)</span>
-                            <span className="text-slate-300" aria-hidden="true">·</span>
-                            <span className="font-mono tabular-nums">
-                              {totalLinearFeet.toLocaleString('en-CA', { maximumFractionDigits: 2 })} lf total
-                            </span>
+                            {quantityTotals && (
+                              <>
+                                <span className="text-slate-300" aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums">{quantityTotals}</span>
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>

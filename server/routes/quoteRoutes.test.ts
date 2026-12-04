@@ -717,6 +717,74 @@ describe('an issued quote written before Colors stopped carrying money', () => {
     expect(line.color_price_per_lf_cents).toBe(100);
     expect(line.combined_price_per_lf_cents).toBe(600);
     expect(line.line_total_cents).toBe(6000);
+    // A row written before a Line could choose its Unit reads back as footage, which is
+    // what it was.
+    expect(line.unit).toBe('lf');
     expect(detail.body.quote.total_cents).toBe(6000);
+  });
+});
+
+describe("a Line's Unit through issue and copy", () => {
+  it('stores the Unit on every issued Line and reads it back, so a piece count never reads as footage', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Bracket');
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        quote_date: new Date().toISOString().slice(0, 10),
+        customer_name: 'Pieces Customer',
+        items: [
+          // A counted part: 6 pieces at $5.00 plus $10.00 of Additional Costs.
+          {
+            product_id: productId,
+            material_type: 'Aluminum',
+            size_id: sizeId,
+            color_id: colorId,
+            linear_feet: 6,
+            unit: 'qty',
+            additional_costs_cents: 1_000,
+          },
+          // A measured run that names no Unit at all.
+          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 12 },
+        ],
+      },
+    });
+    expect(issued.status).toBe(201);
+    expect(issued.body.quote.total_cents).toBe(10_000);
+    expect(issued.body.items[0]).toMatchObject({ unit: 'qty', linear_feet: 6, line_total_cents: 4_000 });
+    // A Line that named no Unit is issued as linear feet, exactly as before the Unit existed.
+    expect(issued.body.items[1]).toMatchObject({ unit: 'lf', linear_feet: 12, line_total_cents: 6_000 });
+
+    const detail = await api(`/quotes/${issued.body.quote.id}`, { cookie });
+    expect(detail.status).toBe(200);
+    expect(detail.body.items[0]).toMatchObject({ unit: 'qty', linear_feet: 6 });
+    expect(detail.body.items[1]).toMatchObject({ unit: 'lf', linear_feet: 12 });
+  });
+
+  it("carries each Line's Unit into the draft a Copy to New Quote builds", async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Elbow');
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        quote_date: new Date().toISOString().slice(0, 10),
+        customer_name: 'Copied Pieces Customer',
+        items: [
+          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 4, unit: 'qty' },
+          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 12, unit: 'lf' },
+        ],
+      },
+    });
+    expect(issued.status).toBe(201);
+
+    const copy = await api(`/quotes/${issued.body.quote.id}/copy`, { method: 'POST', cookie });
+    expect(copy.status).toBe(200);
+    // The piece count comes back as a count, not as four feet.
+    expect(copy.body.items[0]).toMatchObject({ unit: 'qty', linear_feet: 4 });
+    expect(copy.body.items[1]).toMatchObject({ unit: 'lf', linear_feet: 12 });
   });
 });

@@ -3,6 +3,7 @@ import { Fragment } from 'react';
 import { formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { seniorDiscountLines } from '../../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../../shared/size.ts';
+import { formatLineQuantity } from '../../shared/unit.ts';
 import type { IssuedQuoteDetail } from '../types';
 import { downloadProtectedFile } from '../utils/api';
 import { formatCAD, splitCAD } from '../utils/format';
@@ -161,8 +162,8 @@ export function QuoteViewModal({
                   <th className="px-4 py-3 w-14 text-left">Preview</th>
                   <th className="px-4 py-3 text-left">Product</th>
                   <th className="px-4 py-3 text-left">Color</th>
-                  <th className="px-4 py-3 text-right">Product/LF + Color</th>
-                  <th className="px-4 py-3 text-right">Linear ft</th>
+                  <th className="px-4 py-3 text-right">Price</th>
+                  <th className="px-4 py-3 text-right">Quantity</th>
                   <th className="px-4 py-3 text-right">Additional Costs</th>
                   <th className="px-4 py-3 text-right">Total Price</th>
                 </tr>
@@ -198,7 +199,7 @@ export function QuoteViewModal({
                       {formatCAD(item.combined_price_per_lf_cents)}
                     </td>
                     <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
-                      {item.linear_feet}
+                      {formatLineQuantity(item.linear_feet, item.unit)}
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums text-slate-900">
                       {item.additional_costs_description && (

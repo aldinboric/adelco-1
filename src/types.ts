@@ -3,6 +3,7 @@ export type AppTab = 'quote' | 'issued' | 'products' | 'colors' | 'admin';
 // Role & permission types come from the shared module (single source of truth with the backend).
 import type { UserPermissions, UserRole } from '../shared/permissions.ts';
 import type { CopiedSizeResolution } from '../shared/size.ts';
+import type { LineUnit } from '../shared/unit.ts';
 export type { PermissionKey, UserPermissions, UserRole } from '../shared/permissions.ts';
 
 export interface AuthUser {
@@ -85,6 +86,9 @@ export interface QuoteDraftItem {
   /** The row's Size selection and any resolution flag, as one object (shared with the server's copy). */
   sizeResolution: CopiedSizeResolution;
   color_id: number | null;
+  /** The Unit this row bills in (ADR-0008); the quantity below is read by it. */
+  unit: LineUnit;
+  /** The quantity as typed: footage when the row bills in linear feet, a count in pieces. */
   linear_feet_input: string;
   additional_costs_input: string;
   additional_costs_description: string;
@@ -114,6 +118,8 @@ export interface QuotePayloadItem {
   material_type: string | null;
   size_id: number | null;
   color_id: number;
+  /** The Unit the Line bills in; a payload that omits it bills in linear feet. */
+  unit: LineUnit;
   linear_feet: number;
   additional_costs_cents: number;
   additional_costs_description: string | null;
@@ -151,6 +157,8 @@ export interface IssuedQuoteItem {
   product_price_per_lf_cents: number;
   color_price_per_lf_cents: number;
   combined_price_per_lf_cents: number;
+  /** The Unit the Line was sold in; `linear_feet` is footage or a piece count by it. */
+  unit: LineUnit;
   linear_feet: number;
   additional_costs_cents: number;
   additional_costs_description: string | null;

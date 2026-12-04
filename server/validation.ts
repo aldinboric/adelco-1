@@ -3,6 +3,7 @@ import { normalizeHexStrict } from '../shared/hex.ts';
 import { lineTotalCents } from '../shared/lineTotal.ts';
 import { isPreview } from '../shared/preview.ts';
 import { resolvePricePerLfCents } from '../shared/size.ts';
+import { type LineUnit, parseLineUnit, UNIT_WORDS } from '../shared/unit.ts';
 import { getDb, type MetalColorRow, type MetalProductRow } from './db.ts';
 
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -11,7 +12,7 @@ const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 export class ValidationError extends Error {}
 
 export const MAX_PRICE_CENTS = 100_000_000; // $1,000,000.00 max
-export const MAX_LINEAR_FEET = 1_000_000;
+export const MAX_LINE_QUANTITY = 1_000_000;
 export const MAX_QUOTE_ITEMS = 200;
 
 export function paramAsString(raw: string | string[] | undefined): string {
@@ -104,6 +105,8 @@ export interface ValidatedQuoteLine {
   product_price_per_lf_cents: number;
   color_price_per_lf_cents: number;
   combined_price_per_lf_cents: number;
+  /** The Unit the Line bills in; the quantity beside it is footage or a piece count. */
+  unit: LineUnit;
   linear_feet: number;
   additional_costs_cents: number;
   additional_costs_description: string | null;
@@ -142,9 +145,23 @@ export function validateAndBuildQuoteLines(
       throw new ValidationError('Every quote line must have both a product and a color selected.');
     }
 
-    const lf = Number(item.linear_feet);
-    if (!Number.isFinite(lf) || lf <= 0 || lf > MAX_LINEAR_FEET) {
-      throw new ValidationError(`Every quote line must have Linear Feet between 0 and ${MAX_LINEAR_FEET}.`);
+    // A payload that names no Unit bills in linear feet, so everything written before a
+    // Line could choose keeps quoting unchanged; a Unit it does not bill in is refused.
+    const unit = parseLineUnit(item.unit);
+    if (!unit) {
+      throw new ValidationError('Every quote line must bill in linear feet or in pieces.');
+    }
+
+    // The quantity is read in the Line's Unit: footage in feet, a count in pieces.
+    const quantity = Number(item.linear_feet);
+    if (!Number.isFinite(quantity) || quantity <= 0 || quantity > MAX_LINE_QUANTITY) {
+      throw new ValidationError(
+        `Every quote line must have ${UNIT_WORDS[unit].quantityLabel} between 0 and ${MAX_LINE_QUANTITY}.`
+      );
+    }
+    // A piece is a whole thing: half a bracket is a length someone typed into the wrong Unit.
+    if (UNIT_WORDS[unit].whole && !Number.isInteger(quantity)) {
+      throw new ValidationError('Every quote line billed in pieces must have a whole number of pieces.');
     }
 
     let additionalCostsCents = 0;
@@ -260,7 +277,7 @@ export function validateAndBuildQuoteLines(
     // quote view shows are the same expression. The Product carries it: a Color adds
     // nothing (ADR-0007).
     const lineTotal = lineTotalCents({
-      quantity: lf,
+      quantity,
       pricePerUnitCents: basePriceCents,
       additionalCostsCents,
     });
@@ -282,7 +299,8 @@ export function validateAndBuildQuoteLines(
       // the rows sold with a colour surcharge still read back through this one path.
       color_price_per_lf_cents: 0,
       combined_price_per_lf_cents: basePriceCents,
-      linear_feet: lf,
+      unit,
+      linear_feet: quantity,
       additional_costs_cents: additionalCostsCents,
       additional_costs_description: additionalCostsDescription,
       note,

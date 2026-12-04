@@ -1140,12 +1140,10 @@ export function CustomerQuoteView({
                             </select>
                           </label>
 
-                          <span
-                            className="hidden h-6 w-px shrink-0 bg-slate-200 sm:block"
-                            aria-hidden="true"
-                          />
-
-                          <div className="flex items-center gap-2 text-xs text-slate-500">
+                          {/* The divider that used to sit here is gone; the extra
+                              sm:ml-[13px] below keeps the same 25px of space the
+                              1px line and its two 12px gaps used to occupy. */}
+                          <div className="flex items-center gap-2 text-xs text-slate-500 sm:ml-[13px]">
                             <span>{draft.items.length} item(s)</span>
                             <span className="text-slate-300" aria-hidden="true">·</span>
                             <span className="font-mono tabular-nums">

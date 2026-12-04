@@ -16,6 +16,7 @@ import { generalPriceAfterSizeRemoval, materialTypePriceCents } from '../../shar
 import { useReorderableList } from '../hooks/useReorderableList';
 import type { MetalProduct, SizeFormInput } from '../types';
 import { apiFetch } from '../utils/api';
+import { componentCountLabel, selectableComponents } from '../utils/components';
 import {
   centsToDollarsInput,
   dollarsInputToCents,
@@ -148,6 +149,10 @@ export function MetalProductsView({
   const [editingProduct, setEditingProduct] = useState<MetalProduct | null>(null);
   const [nameInput, setNameInput] = useState('');
   const [materialRows, setMaterialRows] = useState<MaterialRowDraft[]>([]);
+  // The two facts a Product's Components need: whether this one may be included elsewhere, and
+  // which Products it includes. Both are saved whole, so removing one is a save like any other.
+  const [isComponent, setIsComponent] = useState(false);
+  const [componentIds, setComponentIds] = useState<number[]>([]);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [removeImage, setRemoveImage] = useState(false);
@@ -156,6 +161,9 @@ export function MetalProductsView({
 
   const [deleteTarget, setDeleteTarget] = useState<MetalProduct | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // The Product whose flag-clear would withdraw it from other declarations, awaiting confirmation.
+  const [flagClear, setFlagClear] = useState<MetalProduct | null>(null);
 
   // The Material Type whose removal would demote the Product, awaiting confirmation.
   const [materialRemoval, setMaterialRemoval] = useState<MaterialRowDraft | null>(null);
@@ -194,6 +202,8 @@ export function MetalProductsView({
     setEditingProduct(null);
     setNameInput('');
     setMaterialRows([newMaterialRow()]);
+    setIsComponent(false);
+    setComponentIds([]);
     setImageFile(null);
     setImagePreviewUrl(null);
     setRemoveImage(false);
@@ -234,6 +244,8 @@ export function MetalProductsView({
               expanded: false,
             }));
     setMaterialRows(rows.length > 0 ? rows : [newMaterialRow()]);
+    setIsComponent(product.is_component === 1);
+    setComponentIds([...(product.component_ids ?? [])]);
     setImageFile(null);
     setImagePreviewUrl(getImageUrl(product.image_path));
     setRemoveImage(false);
@@ -245,7 +257,10 @@ export function MetalProductsView({
     setEditingProduct(null);
     setNameInput('');
     setMaterialRows([]);
+    setIsComponent(false);
+    setComponentIds([]);
     setMaterialRemoval(null);
+    setFlagClear(null);
     setImageFile(null);
     setImagePreviewUrl(null);
     setRemoveImage(false);
@@ -334,6 +349,49 @@ export function MetalProductsView({
     );
   };
 
+  /** How many other Products declare this one — what deleting it or clearing its flag takes away. */
+  const dependentCount = (productId: number): number =>
+    products.filter((p) => (p.component_ids ?? []).includes(productId)).length;
+
+  /** Says which Products stopped including one that was deleted or unflagged, in the plural it needs. */
+  const notifyWithdrawn = (productName: string, withdrawn: number) => {
+    if (withdrawn === 0) return;
+    const many = withdrawn > 1;
+    onNotify(
+      'success',
+      `${withdrawn} product${many ? 's' : ''} no longer ${many ? 'include' : 'includes'} ${productName} as a component.`
+    );
+  };
+
+
+  /** The Components this save may add: flagged Products, minus itself and what it declares. */
+  const componentChoices = selectableComponents(
+    products,
+    editingProduct?.id ?? null,
+    componentIds
+  );
+
+  const componentName = (id: number): string =>
+    products.find((p) => p.id === id)?.name ?? `Removed product #${id}`;
+
+  const addComponent = (id: number) => {
+    setComponentIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  };
+
+  const removeComponent = (id: number) => {
+    setComponentIds((prev) => prev.filter((c) => c !== id));
+  };
+
+  // Clearing the flag withholds this Product from every declaration naming it, so the count is
+  // said before it happens — the same warning deleting it carries (ADR-0005).
+  const requestSetIsComponent = (next: boolean) => {
+    if (!next && editingProduct && dependentCount(editingProduct.id) > 0) {
+      setFlagClear(editingProduct);
+      return;
+    }
+    setIsComponent(next);
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -389,6 +447,9 @@ export function MetalProductsView({
       const formData = new FormData();
       formData.append('name', trimmedName);
       formData.append('materials', JSON.stringify(materialsPayload));
+      // Both facts are sent whole on every save, so unchecking or removing one is recorded.
+      formData.append('is_component', isComponent ? 'true' : 'false');
+      formData.append('components', JSON.stringify(componentIds));
       // #5: the server only accepts a product with no material types when the Preview
       // choice is explicit (ADR-0002), so the Preview save sends the flag.
       if (willSaveAsPreview) {
@@ -418,6 +479,8 @@ export function MetalProductsView({
             ? 'Product updated.'
             : 'Product added.'
       );
+      // Clearing the flag withdrew this Product from the declarations naming it: say how many.
+      notifyWithdrawn(trimmedName, Number(data.removed_declarations ?? 0));
       closeModal();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to save product.');
@@ -454,6 +517,7 @@ export function MetalProductsView({
       if (!res.ok) throw new Error(data.error || 'Failed to delete product.');
       await onRefresh();
       onNotify('success', `${deleteTarget.name} permanently deleted.`);
+      notifyWithdrawn(deleteTarget.name, Number(data.removed_declarations ?? 0));
       setDeleteTarget(null);
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Delete failed.');
@@ -463,6 +527,9 @@ export function MetalProductsView({
   };
 
   const previewCount = products.filter((p) => isPreview(p.materials)).length;
+  // How many Products each confirmation takes a declaration out of, counted before it happens.
+  const deleteDependents = deleteTarget ? dependentCount(deleteTarget.id) : 0;
+  const flagClearDependents = flagClear ? dependentCount(flagClear.id) : 0;
   const availableCount = products.filter(
     (p) => p.is_available === 1 && !isPreview(p.materials)
   ).length;
@@ -588,13 +655,27 @@ export function MetalProductsView({
                           <div className={`shrink-0 ${unavailable ? 'opacity-50' : ''}`}>
                             <ProductThumbnail imagePath={product.image_path} alt={product.name} />
                           </div>
-                          <span
-                            className={`font-medium ${
-                              unavailable ? 'text-slate-400 line-through' : 'text-slate-900'
-                            }`}
-                          >
-                            {product.name}
-                          </span>
+                          <div className="min-w-0">
+                            <span
+                              className={`font-medium ${
+                                unavailable ? 'text-slate-400 line-through' : 'text-slate-900'
+                              }`}
+                            >
+                              {product.name}
+                            </span>
+                            {/* What it may be included in, then what it includes — both beside the
+                                name, so Status keeps its own column. */}
+                            <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                              {product.is_component === 1 && (
+                                <span className="inline-flex items-center rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                                  Component
+                                </span>
+                              )}
+                              <span className="inline-flex items-center rounded-full border border-[#084091]/15 bg-[#084091]/8 px-2 py-0.5 text-[10px] font-semibold text-[#084091]">
+                                {componentCountLabel((product.component_ids ?? []).length)}
+                              </span>
+                            </span>
+                          </div>
                         </div>
                       </td>
                       <td
@@ -910,6 +991,81 @@ export function MetalProductsView({
                     </p>
                   </div>
 
+                  {/* Components: what this Product is made of, chosen from the Products other
+                      Products may include. Same card idiom as Material Types above: a header with
+                      the add control, one row per declared Component, then the empty placeholder. */}
+                  <div>
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Components <span className="font-normal text-slate-400">(optional)</span>
+                      </label>
+                      <select
+                        value=""
+                        onChange={(e) => addComponent(Number(e.target.value))}
+                        disabled={componentChoices.length === 0}
+                        aria-label="Add a component"
+                        className="ui-input-sm max-w-[15rem] shrink-0 text-xs"
+                      >
+                        <option value="" disabled>
+                          {componentChoices.length === 0
+                            ? 'No products marked as Components'
+                            : '+ Add component…'}
+                        </option>
+                        {componentChoices.map((choice) => (
+                          <option key={choice.id} value={choice.id}>
+                            {choice.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-2">
+                      {componentIds.map((id, idx) => (
+                        <div
+                          key={id}
+                          className="flex items-center gap-2 rounded-xl border border-slate-200/90 bg-slate-50/80 px-3 py-2"
+                        >
+                          <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-900">
+                            {componentName(id)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => removeComponent(id)}
+                            className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            title="Remove component"
+                            aria-label={`Remove component #${idx + 1}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                      {componentIds.length === 0 && (
+                        <p className="rounded-xl border border-dashed border-slate-300/80 px-3 py-2.5 text-[11px] text-slate-500">
+                          No components — add one to say what comes with this product.
+                        </p>
+                      )}
+                    </div>
+
+                    <label className="mt-2 flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={isComponent}
+                        onChange={(e) => requestSetIsComponent(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-[#084091]"
+                      />
+                      This product is a Component — other products may include it.
+                    </label>
+
+                    {/* ADR-0006: nesting is legal but invisible downstream, so the editor says so
+                        rather than letting the feature silently do nothing. */}
+                    {isComponent && (
+                      <p className="mt-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                        This product is a Component itself, so any components it declares here never
+                        reach a quote: a quote adds only the components a product declares for itself.
+                      </p>
+                    )}
+                  </div>
+
                   <div>
                     <label className="ui-label">Product Thumbnail Image</label>
                     <div className="flex items-center gap-4 rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5">
@@ -995,9 +1151,32 @@ export function MetalProductsView({
       />
 
       <ConfirmModal
+        open={flagClear !== null}
+        title="Stop being a Component?"
+        message={`"${flagClear?.name ?? 'This product'}" is declared as a Component by ${flagClearDependents} other product${
+          flagClearDependents === 1 ? '' : 's'
+        }. Clearing the flag removes those declarations, so they stop including it. It stays a product you can quote on its own.`}
+        confirmLabel="Clear Component Flag"
+        tone="danger"
+        onConfirm={() => {
+          setIsComponent(false);
+          setFlagClear(null);
+        }}
+        onCancel={() => setFlagClear(null)}
+      />
+
+      <ConfirmModal
         open={deleteTarget !== null}
         title="Delete Product?"
-        message={`Are you sure you want to permanently delete "${deleteTarget?.name ?? ''}"? Past issued quotes keep their own saved copy of the name, price, and image.`}
+        message={`Are you sure you want to permanently delete "${
+          deleteTarget?.name ?? ''
+        }"? Past issued quotes keep their own saved copy of the name, price, and image.${
+          deleteDependents > 0
+            ? ` ${deleteDependents} other product${
+                deleteDependents === 1 ? ' declares' : 's declare'
+              } it as a Component, and those declarations are removed with it.`
+            : ''
+        }`}
         confirmLabel="Delete Permanently"
         tone="danger"
         busy={deleting}

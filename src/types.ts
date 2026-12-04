@@ -61,9 +61,13 @@ export interface MetalProduct {
   material_type: string | null;
   price_per_lf_cents: number;
   is_available: number;
+  /** 1 when other Products may declare this one as a Component; it is still quotable on its own. */
+  is_component: number;
   sort_order: number;
   created_at: string;
   materials: ProductMaterial[];
+  /** The ids of the Products this one declares as Components, in declaration order. */
+  component_ids: number[];
 }
 
 /** The editable fields of one Size row in the catalog editor and the in-quote add-size form. */

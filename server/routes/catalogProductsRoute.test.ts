@@ -76,6 +76,186 @@ async function login(username: string, password: string): Promise<string> {
   return res.cookie!;
 }
 
+describe('Components declared on a Product', () => {
+  /** Creates a product through the multipart endpoint the editor uses, returning its id. */
+  async function createProduct(
+    cookie: string,
+    fields: Record<string, string>
+  ): Promise<{ status: number; body: any }> {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) form.append(key, value);
+    return api('/products', { method: 'POST', form, cookie });
+  }
+
+  it('saves the Component flag and the declared ids, reads them back, and refuses a cycle', async () => {
+    const adminCookie = await login('admin', 'admin');
+
+    // Three Products marked as Components, and the kit that will contain two of them.
+    const brackets = await createProduct(adminCookie, {
+      name: 'Brackets',
+      materials: JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 400 }]),
+      is_component: 'true',
+    });
+    const straps = await createProduct(adminCookie, {
+      name: 'Straps',
+      materials: JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 250 }]),
+      is_component: 'true',
+    });
+    const elbows = await createProduct(adminCookie, {
+      name: 'Elbows',
+      materials: JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 600 }]),
+      is_component: 'true',
+    });
+    const fascia = await createProduct(adminCookie, {
+      name: 'Fascia',
+      materials: JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 1200 }]),
+      is_component: 'true',
+      components: JSON.stringify([brackets.body.id, straps.body.id]),
+    });
+
+    expect(fascia.status).toBe(201);
+    expect(fascia.body.is_component).toBe(1);
+    expect(fascia.body.component_ids).toEqual([brackets.body.id, straps.body.id]);
+    expect(brackets.body.is_component).toBe(1);
+    expect(brackets.body.component_ids).toEqual([]);
+
+    // The read the Products table and the picker share carries both facts on every row.
+    const listed = await api('/products', { cookie: adminCookie });
+    expect(listed.status).toBe(200);
+    const rows = listed.body as Array<{ id: number; is_component: number; component_ids: number[] }>;
+    expect(rows.find((p) => p.id === brackets.body.id)?.is_component).toBe(1);
+    expect(rows.find((p) => p.id === fascia.body.id)?.component_ids).toEqual([
+      brackets.body.id,
+      straps.body.id,
+    ]);
+
+    // Brackets already holds Elbows; letting Fascia's own component hold Fascia closes the
+    // loop, so the save is refused and the message names the chain.
+    const bracketsHoldsElbows = new FormData();
+    bracketsHoldsElbows.append('name', 'Brackets');
+    bracketsHoldsElbows.append('materials', JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 400 }]));
+    bracketsHoldsElbows.append('is_component', 'true');
+    bracketsHoldsElbows.append('components', JSON.stringify([elbows.body.id]));
+    expect(
+      (await api(`/products/${brackets.body.id}`, { method: 'PUT', form: bracketsHoldsElbows, cookie: adminCookie }))
+        .status
+    ).toBe(200);
+
+    const cycle = new FormData();
+    cycle.append('name', 'Elbows');
+    cycle.append('materials', JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 600 }]));
+    cycle.append('is_component', 'true');
+    cycle.append('components', JSON.stringify([fascia.body.id]));
+    const refused = await api(`/products/${elbows.body.id}`, { method: 'PUT', form: cycle, cookie: adminCookie });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toContain('Elbows → Fascia → Brackets → Elbows');
+
+    // A declaration naming the Product itself is refused too.
+    const self = new FormData();
+    self.append('name', 'Fascia');
+    self.append('materials', JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 1200 }]));
+    self.append('components', JSON.stringify([fascia.body.id]));
+    const refusedSelf = await api(`/products/${fascia.body.id}`, { method: 'PUT', form: self, cookie: adminCookie });
+    expect(refusedSelf.status).toBe(400);
+    expect(refusedSelf.body.error).toMatch(/itself/i);
+  });
+
+  it('reports how many Products a deleted or unflagged Component leaves behind', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const straps = await createProduct(adminCookie, {
+      name: 'Straps',
+      materials: JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 250 }]),
+      is_component: 'true',
+    });
+    const fascia = await createProduct(adminCookie, {
+      name: 'Fascia',
+      materials: JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 1200 }]),
+      components: JSON.stringify([straps.body.id]),
+    });
+    const soffit = await createProduct(adminCookie, {
+      name: 'Soffit',
+      materials: JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 900 }]),
+      components: JSON.stringify([straps.body.id]),
+    });
+
+    // Clearing the flag is the same act as deleting: both report the Products that used it.
+    const unflagged = new FormData();
+    unflagged.append('name', 'Straps');
+    unflagged.append('materials', JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 250 }]));
+    unflagged.append('is_component', 'false');
+    const cleared = await api(`/products/${straps.body.id}`, {
+      method: 'PUT',
+      form: unflagged,
+      cookie: adminCookie,
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.is_component).toBe(0);
+    expect(cleared.body.removed_declarations).toBe(2);
+
+    const after = await api('/products', { cookie: adminCookie });
+    const rows = after.body as Array<{ id: number; component_ids: number[] }>;
+    expect(rows.find((p) => p.id === fascia.body.id)?.component_ids).toEqual([]);
+    expect(rows.find((p) => p.id === soffit.body.id)?.component_ids).toEqual([]);
+
+    // Deleting reports the same figure, and the declarations go with it.
+    const bracketed = await createProduct(adminCookie, {
+      name: 'Brackets',
+      materials: JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 400 }]),
+      is_component: 'true',
+    });
+    const kit = new FormData();
+    kit.append('name', 'Fascia');
+    kit.append('materials', JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 1200 }]));
+    kit.append('components', JSON.stringify([bracketed.body.id]));
+    expect(
+      (await api(`/products/${fascia.body.id}`, { method: 'PUT', form: kit, cookie: adminCookie })).status
+    ).toBe(200);
+
+    const deleted = await api(`/products/${bracketed.body.id}`, { method: 'DELETE', cookie: adminCookie });
+    expect(deleted.status).toBe(200);
+    expect(deleted.body.removed_declarations).toBe(1);
+
+    const finalRows = (await api('/products', { cookie: adminCookie })).body as Array<{
+      id: number;
+      component_ids: number[];
+    }>;
+    expect(finalRows.find((p) => p.id === fascia.body.id)?.component_ids).toEqual([]);
+  });
+
+  it('lets one save clear the flag and declare the Product that used it, since the cascade frees it', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const brackets = await createProduct(adminCookie, {
+      name: 'Brackets',
+      materials: JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 400 }]),
+      is_component: 'true',
+    });
+    const fascia = await createProduct(adminCookie, {
+      name: 'Fascia',
+      materials: JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 1200 }]),
+      is_component: 'true',
+      components: JSON.stringify([brackets.body.id]),
+    });
+
+    // Clearing Brackets' flag withdraws Fascia's declaration of it, so Brackets may declare
+    // Fascia in the same save: the chain the old graph held is gone by the time the rule runs.
+    const cleared = new FormData();
+    cleared.append('name', 'Brackets');
+    cleared.append('materials', JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 400 }]));
+    cleared.append('is_component', 'false');
+    cleared.append('components', JSON.stringify([fascia.body.id]));
+    const saved = await api(`/products/${brackets.body.id}`, {
+      method: 'PUT',
+      form: cleared,
+      cookie: adminCookie,
+    });
+
+    expect(saved.status).toBe(200);
+    expect(saved.body.is_component).toBe(0);
+    expect(saved.body.component_ids).toEqual([fascia.body.id]);
+    expect(saved.body.removed_declarations).toBe(1);
+  });
+});
+
 describe('Preview guard on POST/PUT /api/products (#5)', () => {
   it('rejects empty materials with 400 unless saveAsPreview is explicit — on create and on edit', async () => {
     const adminCookie = await login('admin', 'admin');

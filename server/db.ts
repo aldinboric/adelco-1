@@ -29,6 +29,17 @@ export interface MetalProductRow {
   material_type: string | null;
   price_per_lf_cents: number;
   is_available: number;
+  /** 1 when other Products may declare this one as a Component; it is still quotable on its own. */
+  is_component: number;
+  sort_order: number;
+  created_at: string;
+}
+
+/** One Product's declaration that another Product is one of its Components. */
+export interface ProductComponentRow {
+  id: number;
+  parent_product_id: number;
+  component_product_id: number;
   sort_order: number;
   created_at: string;
 }
@@ -179,8 +190,21 @@ export function initSchema(db: Database.Database): void {
       material_type TEXT,
       price_per_lf_cents INTEGER NOT NULL CHECK (price_per_lf_cents >= 0),
       is_available INTEGER NOT NULL DEFAULT 1,
+      is_component INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS product_components (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      parent_product_id INTEGER NOT NULL,
+      component_product_id INTEGER NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      UNIQUE (parent_product_id, component_product_id),
+      CHECK (parent_product_id <> component_product_id),
+      FOREIGN KEY (parent_product_id) REFERENCES metal_products(id) ON DELETE CASCADE,
+      FOREIGN KEY (component_product_id) REFERENCES metal_products(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS issued_quotes (
@@ -282,6 +306,8 @@ export function initSchema(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_issued_quotes_date ON issued_quotes(quote_date);
     CREATE INDEX IF NOT EXISTS idx_product_materials_product ON product_materials(product_id);
     CREATE INDEX IF NOT EXISTS idx_product_material_sizes_material ON product_material_sizes(material_id);
+    CREATE INDEX IF NOT EXISTS idx_product_components_parent ON product_components(parent_product_id);
+    CREATE INDEX IF NOT EXISTS idx_product_components_component ON product_components(component_product_id);
   `);
 
   ensureColumn(db, 'issued_quotes', 'seller_name', 'seller_name TEXT');
@@ -302,6 +328,9 @@ export function initSchema(db: Database.Database): void {
     );
   });
   ensureColumn(db, 'metal_products', 'material_type', 'material_type TEXT');
+  // Additive and defaulting to 0: every Product recorded before Components existed stays
+  // unflagged, so none of them is silently offered as a part of another.
+  ensureColumn(db, 'metal_products', 'is_component', 'is_component INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'metal_products', 'sort_order', 'sort_order INTEGER NOT NULL DEFAULT 0', () => {
     db.exec(
       'UPDATE metal_products SET sort_order = (SELECT COUNT(*) FROM metal_products AS p2 WHERE p2.id < metal_products.id);'
@@ -523,6 +552,38 @@ export function attachMaterials<T extends { id: number }>(
 ): Array<T & { materials: MaterialTypeWithSizes[] }> {
   const byProduct = getMaterialsByProductId(db);
   return products.map((p) => ({ ...p, materials: byProduct.get(p.id) ?? [] }));
+}
+
+/**
+ * Every Product's declared Component ids, grouped by the Product declaring them, in the
+ * order they were declared. The catalog read carries these ids rather than copies of the
+ * Products, so the Products table and the Component picker resolve names and Statuses
+ * against the one payload the client already holds.
+ */
+export function getComponentIdsByProductId(db: Database.Database): Map<number, number[]> {
+  const rows = db
+    .prepare('SELECT * FROM product_components ORDER BY parent_product_id ASC, sort_order ASC, id ASC')
+    .all() as ProductComponentRow[];
+
+  const idsByProduct = new Map<number, number[]>();
+  for (const row of rows) {
+    const ids = idsByProduct.get(row.parent_product_id);
+    if (ids) {
+      ids.push(row.component_product_id);
+    } else {
+      idsByProduct.set(row.parent_product_id, [row.component_product_id]);
+    }
+  }
+  return idsByProduct;
+}
+
+/** Attach the declared Component ids to product rows (empty array when it declares none). */
+export function attachComponents<T extends { id: number }>(
+  db: Database.Database,
+  products: T[]
+): Array<T & { component_ids: number[] }> {
+  const byProduct = getComponentIdsByProductId(db);
+  return products.map((p) => ({ ...p, component_ids: byProduct.get(p.id) ?? [] }));
 }
 
 async function createProfileThumbnail(filename: string, svgMarkup: string): Promise<string> {

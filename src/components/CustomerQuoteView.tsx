@@ -9,7 +9,13 @@ import {
 import { Fragment, useMemo, useState } from 'react';
 import { DOWN_PAYMENT_PCTS, formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { lineTotalCents } from '../../shared/lineTotal.ts';
-import { isPreview } from '../../shared/preview.ts';
+import { isPreview, productStatus, productStatusLabel, type ProductStatus } from '../../shared/preview.ts';
+import {
+  REPEATED_COMPONENT_REASON,
+  componentRowReason,
+  repeatedComponentRowIndex,
+  withComponentMaterialType,
+} from '../../shared/quoteComponents.ts';
 import {
   SENIOR_DISCOUNT_PCTS,
   formatSeniorDiscountPct,
@@ -18,7 +24,6 @@ import {
 import { formatSizeLabel, noSizeResolution, resolvePricePerLfCents } from '../../shared/size.ts';
 import {
   DEFAULT_LINE_UNIT,
-  formatLineQuantity,
   formatQuantityTotals,
   LINE_UNITS,
   parseLineUnit,
@@ -30,6 +35,7 @@ import type {
   MetalProduct,
   ProductMaterial,
   ProductMaterialSize,
+  QuoteDraftComponent,
   QuoteDraftItem,
   QuoteDraftState,
   QuotePayloadItem,
@@ -37,6 +43,7 @@ import type {
 } from '../types';
 import { apiFetch } from '../utils/api';
 import {
+  inTotalPillLabel,
   quoteComponentsAddedLabel,
   quoteComponentsColumnState,
 } from '../utils/components';
@@ -59,6 +66,17 @@ function resolveChosenSize(
   const size = sizeId !== null ? sizes.find((s) => s.id === sizeId) ?? null : null;
   return { material, size, sizes };
 }
+
+/**
+ * Why a Component's own Product keeps it out of the quote, in the refusal's words. A Preview
+ * outranks Unavailable, exactly as the Products tab reads it.
+ */
+const COMPONENT_STATUS_REFUSAL: Record<Exclude<ProductStatus, 'available'> | 'deleted', string> = {
+  deleted: 'is no longer in the catalog — remove it in Components.',
+  preview:
+    'is a Preview, with no Material Types to price it from — complete it in Products, or remove it in Components.',
+  unavailable: 'is Unavailable — make it available again in Products, or remove it in Components.',
+};
 
 interface CustomerQuoteViewProps {
   draft: QuoteDraftState;
@@ -142,6 +160,30 @@ export function CustomerQuoteView({
     onChangeDraft({
       ...draft,
       items: draft.items.map((item) => (item.rowKey === rowKey ? { ...item, ...patch } : item)),
+    });
+  };
+
+  // A Component is adjusted on the row it sits on — Material Type, Size, Color, quantity,
+  // Unit and In Total — so the Product Line carrying it is the thing patched. Adding and
+  // removing Components stays in the window (ADR-0005).
+  const updateComponent = (
+    rowKey: string,
+    index: number,
+    patch: Partial<QuoteDraftComponent>
+  ) => {
+    setValidationError(null);
+    onChangeDraft({
+      ...draft,
+      items: draft.items.map((item) =>
+        item.rowKey === rowKey
+          ? {
+              ...item,
+              components: item.components.map((component, position) =>
+                position === index ? { ...component, ...patch } : component
+              ),
+            }
+          : item
+      ),
     });
   };
 
@@ -236,11 +278,17 @@ export function CustomerQuoteView({
         materialTypes: componentMaterials,
       });
 
-      // A declared part that has gone Unavailable, become a Preview, or lost the Size it was
-      // sold with can no longer be priced; the quote says so rather than billing a guess.
+      // Where the Component's own Product stands: a Component that is Unavailable, a Preview
+      // or gone from the catalog cannot be priced however its own choices are set, so its row
+      // says so and stops offering edits that could not help.
+      const componentStatus: ProductStatus | 'deleted' = componentProduct
+        ? productStatus(componentMaterials, componentProduct.is_available === 1)
+        : 'deleted';
+
+      // A declared Component that has gone Unavailable, become a Preview, or lost the Size it
+      // was sold with can no longer be priced; the quote says so rather than billing a guess.
       const componentPriceable =
-        Boolean(componentProduct && componentProduct.is_available === 1) &&
-        !isPreview(componentMaterials) &&
+        componentStatus === 'available' &&
         Boolean(componentColor && componentColor.is_available === 1) &&
         componentBasePriceCents !== null &&
         (componentSizes.length === 0 || componentSize !== null);
@@ -260,6 +308,7 @@ export function CustomerQuoteView({
         color: componentColor,
         material: componentMaterial,
         size: componentSize,
+        status: componentStatus,
         unit: component.unit,
         quantity: componentQuantity,
         inTotal: component.in_total,
@@ -308,6 +357,8 @@ export function CustomerQuoteView({
   // Grand Total alone, or followed by the Senior Discount percentage and the reduced amount.
   const grandTotalLines = seniorDiscountLines(grandTotalCents, draft.senior_discount_pct ?? null);
   // Linear feet and pieces are totalled side by side: 12 lf + 3 pieces is not 15 of anything.
+  // Only the Product rows count: a Component's quantity is already inside the Product that
+  // carries it, so the feet and piece totals never count a Component twice.
   const quantityTotals = formatQuantityTotals(
     computedRows.map((r) => ({ quantity: r.validQuantity, unit: r.unit }))
   );
@@ -451,12 +502,58 @@ export function CustomerQuoteView({
         );
         return null;
       }
-      // A part that can no longer be priced would silently vanish from the quote, so the
-      // quote refuses to issue and names it instead.
-      const unpriceable = r.components.find((c) => !c.priceable);
-      if (unpriceable) {
+      // Every Component is checked the way the window checks one before closing, because its
+      // row is editable on the quote itself: a Component of a Product that cannot be sold, one
+      // left half-chosen, and one that now matches another row would each bill wrong money or
+      // vanish silently. Each refusal names the Line and the Component, never a row number the
+      // table does not show.
+      for (const componentRow of r.components) {
+        const { component: chosen, product: componentProduct, material, color } = componentRow;
+        const componentName = componentProduct?.name ?? `Product #${chosen.product_id}`;
+
+        if (componentRow.status !== 'available') {
+          setValidationError(
+            `Line #${i + 1}: Component "${componentName}" ${COMPONENT_STATUS_REFUSAL[componentRow.status]}`
+          );
+          return null;
+        }
+        if (!componentRow.priceable) {
+          setValidationError(
+            `Line #${i + 1}: Component "${componentName}" cannot be priced from its Material Type, Size and Color — correct its row, or remove it in Components.`
+          );
+          return null;
+        }
+        const reason = componentRowReason({
+          // A Material Type the catalog no longer offers reads as unchosen, so the row asks
+          // for it rather than pretending the old one still prices it.
+          materialType: material ? chosen.material_type : '',
+          sizeCount: material?.sizes.length ?? 0,
+          sizeId: chosen.size_id,
+          colorId: color && color.is_available === 1 ? chosen.color_id : null,
+          quantity: componentRow.quantity,
+          unit: componentRow.unit,
+        });
+        if (reason !== null) {
+          setValidationError(`Line #${i + 1}: Component "${componentName}": ${reason}`);
+          return null;
+        }
+      }
+      // The same Component may appear twice only as another variant; with the rows editable,
+      // two of them can now be made identical without the window ever seeing it.
+      const repeated = repeatedComponentRowIndex(
+        r.components.map((componentRow) => ({
+          productId: componentRow.component.product_id,
+          materialType: componentRow.component.material_type,
+          sizeId: componentRow.component.size_id,
+          colorId: componentRow.component.color_id,
+        }))
+      );
+      if (repeated !== null) {
+        const repeatedRow = r.components[repeated];
+        const repeatedName =
+          repeatedRow.product?.name ?? `Product #${repeatedRow.component.product_id}`;
         setValidationError(
-          `Line #${i + 1}: Component "${unpriceable.product?.name ?? `#${unpriceable.component.product_id}`}" is no longer available — open Components and remove it or choose a replacement.`
+          `Line #${i + 1}: Component "${repeatedName}" repeats an earlier row — ${REPEATED_COMPONENT_REASON}`
         );
         return null;
       }
@@ -736,7 +833,7 @@ export function CustomerQuoteView({
                     <th className="px-4 py-3 w-14 text-right" aria-label="Remove row" />
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody>
                   {computedRows.map((row, idx) => {
                     const { item, product, color, productMaterials, colorAvailable } = row;
                     const showProductDetails = Boolean(product && row.productUsable);
@@ -754,6 +851,14 @@ export function CustomerQuoteView({
 
                     return (
                       <Fragment key={item.rowKey}>
+                      {/* Every Product group after the first opens with a clear gap, so the
+                          eye can tell where one Product's Components end and the next
+                          Product begins without reading the names. */}
+                      {idx > 0 && (
+                        <tr aria-hidden="true" className="h-2">
+                          <td colSpan={anyRowHasColorSelected ? 11 : 8} className="p-0" />
+                        </tr>
+                      )}
                       <tr
                         className="bg-white transition-colors hover:bg-slate-50/60"
                       >
@@ -1286,70 +1391,230 @@ export function CustomerQuoteView({
                         </td>
                       </tr>
 
-                      {/* The Components this Product carries, one row each beneath it. They
-                          are added and removed in the window, so a row here is read-only. */}
-                      {row.components.map((component, index) => (
-                        <tr key={`${item.rowKey}-component-${index}`} className="bg-slate-50/60 text-slate-600">
-                          <td className="px-4 py-2 align-top text-left" />
-                          <td className="px-4 py-2 align-top text-left text-xs font-medium">
-                            {component.product?.name ?? `#${component.component.product_id}`}
-                          </td>
-                          <td className="px-4 py-2 align-top text-left text-xs">
-                            {component.material?.name ?? component.component.material_type}
-                          </td>
-                          <td className="px-4 py-2 align-top text-left text-xs">
-                            {component.size
-                              ? formatSizeLabel(component.size)
-                              : component.material
-                                ? 'No sizes'
-                                : '—'}
-                          </td>
-                          <td className="px-4 py-2 align-top text-left text-xs text-slate-400">
-                            —
-                          </td>
-                          <td className="px-4 py-2 align-top text-left">
-                            {component.color ? (
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className="inline-block h-4 w-6 shrink-0 rounded border border-slate-200"
-                                  style={{ backgroundColor: component.color.hex_code }}
-                                />
-                                <span className="text-xs font-medium text-slate-700">
-                                  {component.color.name}
+                      {/* The Components this Product carries, one row each beneath it. A
+                          Component reads as part of the Product above it: indented, tinted,
+                          and marked with a left accent. It is adjusted on its own row — the
+                          window is how Components are added and removed, not the only way to
+                          change one — and it carries neither Additional Costs nor a note
+                          (GLOSSARY), so those two cells show a muted dash and take no typing. */}
+                      {row.components.map((component, index) => {
+                        const componentProduct = component.product;
+                        const componentMaterials = componentProduct?.materials ?? [];
+                        const componentMaterial = component.material;
+                        const componentSizes = componentMaterial?.sizes ?? [];
+                        const componentUnitWords = UNIT_WORDS[component.unit];
+                        const componentName =
+                          componentProduct?.name ?? `Product #${component.component.product_id}`;
+                        const canChooseMaterial =
+                          componentProduct !== null && componentMaterials.length > 0;
+                        // A Component whose own Product cannot be sold — Unavailable, a Preview
+                        // or gone — offers no edit that could make it priceable, so its row
+                        // says why and closes, exactly as the window does with such a row.
+                        const editable = component.status === 'available';
+
+                        return (
+                          <tr
+                            key={`${item.rowKey}-component-${index}`}
+                            className="bg-slate-50/80 text-slate-600"
+                          >
+                            {/* Unnumbered: the first column counts Products, as the footer does. */}
+                            <td className="border-l-[3px] border-l-[#084091]/35 px-4 py-2 align-top text-left" />
+
+                            <td className="px-4 py-2 pl-8 align-top text-left">
+                              <div className="space-y-1">
+                                <span className="block text-xs font-medium text-slate-800">
+                                  {componentName}
                                 </span>
+                                {component.status !== 'available' && (
+                                  <span className="block text-[10px] font-semibold text-red-700">
+                                    {component.status === 'deleted'
+                                      ? 'No longer in the catalog'
+                                      : productStatusLabel(component.status)}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={!editable}
+                                  onClick={() =>
+                                    updateComponent(item.rowKey, index, {
+                                      in_total: !component.inTotal,
+                                    })
+                                  }
+                                  aria-pressed={component.inTotal}
+                                  title="Whether this Component is charged on top of its Product"
+                                  className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                                    component.inTotal
+                                      ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b]'
+                                      : 'border-slate-300 bg-white text-slate-500 hover:border-slate-400'
+                                  }`}
+                                >
+                                  {inTotalPillLabel(component.inTotal)}
+                                </button>
                               </div>
-                            ) : (
-                              <span className="text-xs text-slate-400">—</span>
+                            </td>
+
+                            <td className="px-4 py-2 align-top text-left">
+                              {canChooseMaterial ? (
+                                <select
+                                  value={componentMaterial ? component.component.material_type : ''}
+                                  disabled={!editable}
+                                  onChange={(e) =>
+                                    updateComponent(
+                                      item.rowKey,
+                                      index,
+                                      withComponentMaterialType(component.component, e.target.value)
+                                    )
+                                  }
+                                  aria-label={`Material Type for ${componentName}`}
+                                  className="w-full rounded-md border border-slate-300/90 bg-white px-2 py-1 text-left text-xs font-medium text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                                >
+                                  <option value="">-- Select material type --</option>
+                                  {componentMaterials.map((material) => (
+                                    <option key={material.id} value={material.name}>
+                                      {material.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="block text-xs text-slate-400">—</span>
+                              )}
+                            </td>
+
+                            <td className="px-4 py-2 align-top text-left">
+                              {componentMaterial && componentSizes.length > 0 ? (
+                                <select
+                                  value={component.component.size_id ?? ''}
+                                  disabled={!editable}
+                                  onChange={(e) =>
+                                    updateComponent(item.rowKey, index, {
+                                      size_id: e.target.value ? Number(e.target.value) : null,
+                                    })
+                                  }
+                                  aria-label={`Size for ${componentName}`}
+                                  className="w-full rounded-md border border-slate-300/90 bg-white px-2 py-1 text-left text-xs font-medium text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                                >
+                                  <option value="">-- Select size --</option>
+                                  {componentSizes.map((size) => (
+                                    <option key={size.id} value={size.id}>
+                                      {formatSizeLabel(size) ?? `#${size.id}`}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="block text-xs text-slate-400">
+                                  {componentMaterial ? 'No sizes' : '—'}
+                                </span>
+                              )}
+                            </td>
+
+                            <td
+                              className="px-4 py-2 align-top text-left text-xs text-slate-400"
+                              title="A quote is one level deep: a Component's own Components stay out of it"
+                            >
+                              —
+                            </td>
+
+                            <td className="px-4 py-2 align-top text-left">
+                              {componentProduct ? (
+                                <select
+                                  value={component.component.color_id ?? ''}
+                                  disabled={!editable}
+                                  onChange={(e) =>
+                                    updateComponent(item.rowKey, index, {
+                                      color_id: e.target.value ? Number(e.target.value) : null,
+                                    })
+                                  }
+                                  aria-label={`Color for ${componentName}`}
+                                  className="w-full rounded-md border border-slate-300/90 bg-white px-2 py-1 text-left text-xs font-medium text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                                >
+                                  <option value="">-- Select color --</option>
+                                  {availableColors.map((color) => (
+                                    <option key={color.id} value={color.id}>
+                                      {color.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="block text-xs text-slate-400">—</span>
+                              )}
+                              {component.color && component.color.is_available !== 1 && (
+                                <span className="mt-1 block text-[10px] font-semibold text-red-700">
+                                  {component.color.name} no longer available
+                                </span>
+                              )}
+                            </td>
+
+                            {anyRowHasColorSelected && (
+                              <>
+                                <td className="px-4 py-2 align-top text-right">
+                                  <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
+                                    <select
+                                      value={component.unit}
+                                      disabled={!editable}
+                                      onChange={(e) =>
+                                        updateComponent(item.rowKey, index, {
+                                          unit: parseLineUnit(e.target.value) ?? DEFAULT_LINE_UNIT,
+                                        })
+                                      }
+                                      aria-label={`Unit for ${componentName}`}
+                                      title="What this Component counts in"
+                                      className="h-[28px] rounded-md border border-slate-300 bg-white px-1.5 text-left text-[11px] font-medium text-slate-800 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                                    >
+                                      {LINE_UNITS.map((unit) => (
+                                        <option key={unit} value={unit}>
+                                          {UNIT_WORDS[unit].choice}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <input
+                                      type="number"
+                                      step={componentUnitWords.whole ? '1' : '0.01'}
+                                      min={componentUnitWords.whole ? '1' : '0.01'}
+                                      value={component.component.linear_feet_input}
+                                      disabled={!editable}
+                                      onChange={(e) =>
+                                        updateComponent(item.rowKey, index, {
+                                          linear_feet_input: e.target.value,
+                                        })
+                                      }
+                                      placeholder={componentUnitWords.whole ? '0' : '0.00'}
+                                      aria-label={`Quantity for ${componentName}`}
+                                      className="block w-20 rounded-md border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                                    />
+                                  </div>
+                                </td>
+                                <td
+                                  className="px-4 py-2 align-top text-right text-xs text-slate-400"
+                                  title="A Component carries no Additional Costs"
+                                >
+                                  —
+                                </td>
+                              </>
                             )}
-                          </td>
-                          {anyRowHasColorSelected && (
-                            <>
-                              <td className="px-4 py-2 align-top text-right font-mono text-xs tabular-nums">
-                                {formatLineQuantity(component.quantity, component.unit)}
-                              </td>
-                              <td className="px-4 py-2 align-top text-right text-xs text-slate-400">
-                                —
-                              </td>
-                            </>
-                          )}
-                          <td className="px-4 py-2 align-top text-left text-xs text-slate-400">
-                            —
-                          </td>
-                          {anyRowHasColorSelected && (
-                            <td className="px-4 py-2 align-top text-right">
-                              <div className="font-mono text-xs tabular-nums">
-                                <span className={component.inTotal ? 'text-[#2a6f3b]' : 'text-slate-400'}>
+
+                            <td
+                              className="px-4 py-2 align-top text-left text-xs text-slate-400"
+                              title="A Component carries no note"
+                            >
+                              —
+                            </td>
+
+                            {anyRowHasColorSelected && (
+                              <td className="px-4 py-2 align-top text-right">
+                                <span
+                                  className={`font-mono text-xs tabular-nums ${
+                                    component.inTotal ? 'text-[#2a6f3b]' : 'text-slate-400'
+                                  }`}
+                                >
                                   {formatCAD(component.totalCents)}
                                 </span>
-                              </div>
-                              <span className="block text-[10px] font-medium text-slate-400">
-                                {component.inTotal ? 'in total' : 'not in total'}
-                              </span>
-                            </td>
-                          )}
-                          <td className="px-4 py-2 align-top text-right" />
-                        </tr>
-                      ))}
+                              </td>
+                            )}
+
+                            <td className="px-4 py-2 align-top text-right" />
+                          </tr>
+                        );
+                      })}
                       </Fragment>
                     );
                   })}

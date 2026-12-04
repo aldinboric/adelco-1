@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   componentRowProblem,
+  componentRowReason,
   repeatedComponentMessage,
   repeatedComponentRowIndex,
+  withComponentMaterialType,
   type ComponentVariant,
 } from './quoteComponents.ts';
 
@@ -93,5 +95,40 @@ describe('a Component row in the window, read as one sentence', () => {
       'Component row 1 (Brackets): enter a whole number of pieces.'
     );
     expect(componentRowProblem({ ...complete, quantity: 2.5, unit: 'lf' })).toBeNull();
+  });
+
+  it('gives the reason on its own, so a Line can name its Component instead of a row', () => {
+    const gaps = {
+      materialType: 'Steel',
+      sizeCount: 1,
+      sizeId: 11,
+      colorId: 2,
+      quantity: 4,
+      unit: 'qty' as const,
+    };
+
+    expect(componentRowReason({ ...gaps, colorId: null })).toBe('choose a Color.');
+    expect(componentRowReason({ ...gaps, quantity: 0 })).toBe('enter a quantity greater than 0.');
+    expect(componentRowReason(gaps)).toBeNull();
+  });
+});
+
+describe('a Component row edited on the quote itself', () => {
+  const brackets = {
+    product_id: 7,
+    material_type: 'Steel',
+    size_id: 11,
+    color_id: 2,
+    unit: 'qty' as const,
+    linear_feet_input: '4',
+    in_total: true,
+  };
+
+  it('drops its Size when its Material Type changes, since a Size belongs to one type', () => {
+    expect(withComponentMaterialType(brackets, 'Aluminum')).toEqual({
+      ...brackets,
+      material_type: 'Aluminum',
+      size_id: null,
+    });
   });
 });

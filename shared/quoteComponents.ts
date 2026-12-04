@@ -46,11 +46,18 @@ export function componentRowName(rowNumber: number, componentName: string): stri
 }
 
 /**
+ * The repeat rule's reason, before the row is named: one wording, so a seller who meets this
+ * rule in the table, in the window or at issue time reads the same sentence each time.
+ */
+export const REPEATED_COMPONENT_REASON =
+  'the same Component billed twice needs a different Material Type, Size or Color.';
+
+/**
  * The refusal for a repeated row, in the one wording the window and the server both use, so
  * a seller is told the same thing wherever the rule bites.
  */
 export function repeatedComponentMessage(rowNumber: number, componentName: string): string {
-  return `${componentRowName(rowNumber, componentName)} repeats an earlier row: the same Component billed twice needs a different Material Type, Size or Color.`;
+  return `${componentRowName(rowNumber, componentName)} repeats an earlier row: ${REPEATED_COMPONENT_REASON}`;
 }
 
 /** One row of the Components window, as the window checks it before closing. */
@@ -73,15 +80,40 @@ export interface ComponentRowChoices {
  * would be priced from a guess.
  */
 export function componentRowProblem(row: ComponentRowChoices): string | null {
-  const rowName = componentRowName(row.rowNumber, row.componentName);
-  if (row.materialType.trim() === '') return `${rowName}: choose a Material Type.`;
-  if (row.sizeCount > 0 && row.sizeId === null) return `${rowName}: choose a Size.`;
-  if (row.colorId === null) return `${rowName}: choose a Color.`;
+  const reason = componentRowReason(row);
+  return reason === null ? null : `${componentRowName(row.rowNumber, row.componentName)}: ${reason}`;
+}
+
+/**
+ * The choices a Component row is checked on, without the name it is refused by — the quote's
+ * own table cannot use a row number, because a Component carries none there.
+ */
+export type ComponentRowGaps = Omit<ComponentRowChoices, 'rowNumber' | 'componentName'>;
+
+/**
+ * What the row is still missing, before the row has a name to be refused by, so the table —
+ * which names a Component rather than numbering it — refuses it in the window's words.
+ */
+export function componentRowReason(row: ComponentRowGaps): string | null {
+  if (row.materialType.trim() === '') return 'choose a Material Type.';
+  if (row.sizeCount > 0 && row.sizeId === null) return 'choose a Size.';
+  if (row.colorId === null) return 'choose a Color.';
   if (!Number.isFinite(row.quantity) || row.quantity <= 0) {
-    return `${rowName}: enter a quantity greater than 0.`;
+    return 'enter a quantity greater than 0.';
   }
   if (UNIT_WORDS[row.unit].whole && !Number.isInteger(row.quantity)) {
-    return `${rowName}: enter a whole number of pieces.`;
+    return 'enter a whole number of pieces.';
   }
   return null;
+}
+
+/**
+ * The Component row after its Material Type is changed on the quote itself. A Size belongs to
+ * one Material Type, so the old Size does not travel: keeping it would price the Component
+ * from a Size its type never offered, which is the misprice this rule exists to prevent.
+ */
+export function withComponentMaterialType<
+  T extends { material_type: string; size_id: number | null },
+>(component: T, materialType: string): T {
+  return { ...component, material_type: materialType, size_id: null };
 }

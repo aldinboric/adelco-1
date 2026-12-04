@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   componentCountLabel,
+  inTotalPillLabel,
   quoteComponentsAddedLabel,
   quoteComponentsColumnState,
   selectableComponents,
@@ -53,5 +54,12 @@ describe('the quote table\'s Components column', () => {
     expect(quoteComponentsColumnState(2, 1)).toBe('added');
     expect(quoteComponentsAddedLabel(1)).toBe('1 component added');
     expect(quoteComponentsAddedLabel(3)).toBe('3 components added');
+  });
+});
+
+describe('the In Total pill on a Component row', () => {
+  it('says whether the Component is charged, in the words the glossary gives it', () => {
+    expect(inTotalPillLabel(true)).toBe('In total');
+    expect(inTotalPillLabel(false)).toBe('Not in total');
   });
 });

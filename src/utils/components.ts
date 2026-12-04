@@ -50,3 +50,13 @@ export function quoteComponentsColumnState(
 export function quoteComponentsAddedLabel(addedCount: number): string {
   return addedCount === 1 ? '1 component added' : `${addedCount} components added`;
 }
+
+/**
+ * What the pill on a Component row says: whether the Component is charged on top of its
+ * Product, or its cost is already inside the Product's Price. Both states are stated, so a
+ * Component left out of the total never reads as one the seller forgot to fill in
+ * (GLOSSARY: In Total).
+ */
+export function inTotalPillLabel(inTotal: boolean): string {
+  return inTotal ? 'In total' : 'Not in total';
+}

@@ -16,9 +16,11 @@ import { resolveSafeImagePath } from './db.ts';
 import { formatCAD, splitCAD } from '../shared/format.ts';
 import { hexToRgb, normalizeHexDisplay } from '../shared/hex.ts';
 import {
+  componentBlockHeight,
   contentWidth,
   documentColours,
   documentContentTop,
+  documentComponentBlock,
   documentFontFaces,
   documentFonts,
   documentHeader,
@@ -639,6 +641,55 @@ export function measureCellHeight(
   return visualTextHeight(doc, text, options);
 }
 
+/** One run of a line that changes ink partway: a name, and the spec that follows it. */
+export interface InlineRun {
+  text: string;
+  font: string;
+  size: number;
+  ink: string;
+}
+
+/**
+ * One line made of several runs in different inks, centred in a row band exactly as a single
+ * cell's text is, so a name and the spec beside it sit on the band as one line rather than as
+ * two stacked cells.
+ *
+ * The runs are set left to right from `x`, `gap` apart. Only the last one is given a width,
+ * which it ellipsises inside: a caller that hands a spec too little room passes the name alone
+ * instead, so a line never spills into the column beside it.
+ */
+export function drawInlineRuns(
+  doc: PDFKit.PDFDocument,
+  runs: ReadonlyArray<InlineRun>,
+  x: number,
+  rowTop: number,
+  rowHeight: number,
+  width: number,
+  gap: number
+): void {
+  if (runs.length === 0 || width <= 0) return;
+
+  // The first run sets the line box the band is measured against; the rest of the line is
+  // drawn on that one baseline.
+  doc.font(runs[0].font).fontSize(runs[0].size);
+  const lineHeight = doc.currentLineHeight(false);
+  const top = bandTextTop(rowTop, rowHeight, lineHeight);
+
+  let cursor = x;
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i];
+    const room = width - (cursor - x);
+    if (room <= 0) return;
+    doc.font(run.font).fontSize(run.size).fillColor(run.ink);
+    if (i === runs.length - 1) {
+      doc.text(run.text, cursor, top, { width: room, height: lineHeight + 1, ellipsis: true });
+    } else {
+      doc.text(run.text, cursor, top, { lineBreak: false });
+      cursor += doc.widthOfString(run.text) + gap;
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Cell images
 // ---------------------------------------------------------------------------
@@ -730,22 +781,27 @@ export async function loadImageBuffer(relPath: string | null | undefined): Promi
 /**
  * A Product's thumbnail: the image drawn inside the shared tile when there is one, and
  * the neutral placeholder tile when there is not. Both carry the same thin edge.
+ *
+ * `size` is the tile's side: the table prints it at the token's width, and a Component —
+ * which is the same Product shown as a part of another — at the block's smaller icon. The
+ * raster is the one shared file either way, so the two never print the same product at two
+ * qualities.
  */
 export function drawThumbnail(
   doc: PDFKit.PDFDocument,
   x: number,
   y: number,
-  image: Buffer | null
+  image: Buffer | null,
+  size: number = documentTable.thumbnail.width
 ): void {
-  const thumbnail = documentTable.thumbnail;
   if (image) {
-    doc.image(image, x, y, { width: thumbnail.width, height: thumbnail.height });
+    doc.image(image, x, y, { width: size, height: size });
   } else {
-    doc.rect(x, y, thumbnail.width, thumbnail.height).fill(documentColours.neutralFill);
+    doc.rect(x, y, size, size).fill(documentColours.neutralFill);
   }
   doc.save();
   doc.lineWidth(documentRules.swatch).strokeColor(documentColours.swatchEdge);
-  doc.rect(x, y, thumbnail.width, thumbnail.height).stroke();
+  doc.rect(x, y, size, size).stroke();
   doc.restore();
 }
 
@@ -760,6 +816,27 @@ export function drawSwatch(doc: PDFKit.PDFDocument, x: number, y: number, colour
   doc
     .rect(x, y, swatch.width, swatch.height)
     .fillAndStroke(normalizeHexDisplay(colourHex), documentColours.swatchEdge);
+  doc.restore();
+}
+
+/**
+ * A Component's Color, where a Line prints a swatch: a dot of the colour, centred on the
+ * swatch's own centre in the column, so the Color column keeps one left edge and one middle
+ * whether it prints a full swatch or the smaller mark of a part.
+ */
+export function drawColourDot(
+  doc: PDFKit.PDFDocument,
+  swatchX: number,
+  lineTop: number,
+  lineHeight: number,
+  colourHex: string
+): void {
+  const dot = documentComponentBlock.dotSize;
+  const cx = swatchX + documentTable.swatch.width / 2;
+  const cy = lineTop + lineHeight / 2;
+  doc.save();
+  doc.lineWidth(documentRules.swatch).strokeColor(documentColours.swatchEdge);
+  doc.circle(cx, cy, dot / 2).fillAndStroke(normalizeHexDisplay(colourHex), documentColours.swatchEdge);
   doc.restore();
 }
 
@@ -1108,6 +1185,49 @@ export function drawRowBand(
     .strokeColor(documentColours.hairline)
     .stroke();
   doc.restore();
+}
+
+/**
+ * The block a Product's Components share, drawn directly beneath its row: the tint across the
+ * table's width, the brand rule down its left edge, the frame's two sides and one hairline
+ * closing it underneath.
+ *
+ * No column dividers inside it. Those mark cells of a row; this block is not a run of rows but
+ * one piece of equipment with its parts, and the parts keep the table's columns by sitting in
+ * them, not by being ruled off from each other.
+ *
+ * Returns the height it took, so the caller advances past it.
+ */
+export function drawComponentBlock(
+  doc: PDFKit.PDFDocument,
+  topY: number,
+  lines: number
+): number {
+  const height = componentBlockHeight(lines);
+  if (height === 0) return 0;
+
+  const left = documentPage.margin;
+  const right = documentPage.width - documentPage.margin;
+  const bottom = topY + height;
+
+  doc.save();
+  doc.rect(left, topY, contentWidth(), height).fill(documentColours.componentTint);
+  doc
+    .rect(left, topY, documentComponentBlock.accentWidth, height)
+    .fill(documentColours.brandBlue);
+  // The frame's sides and the rule that closes the block, stroked as one joined path so the
+  // corners meet in the right angles the rest of the table keeps.
+  doc
+    .moveTo(left, topY)
+    .lineTo(left, bottom)
+    .lineTo(right, bottom)
+    .lineTo(right, topY)
+    .lineWidth(documentRules.hairline)
+    .strokeColor(documentColours.hairline)
+    .stroke();
+  doc.restore();
+
+  return height;
 }
 
 /**

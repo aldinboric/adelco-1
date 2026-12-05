@@ -843,8 +843,11 @@ describe('issuing a quote that carries Components', () => {
       expect(draft.status).toBe(200);
       const printed = printedText(Buffer.from(await draft.arrayBuffer())).join('\n');
       expect(printed, `In Total: ${inTotal}`).toContain('Brackets');
-      // Numbered after its Product, which is the row above it.
-      expect(printed, `In Total: ${inTotal}`).toContain('1.1');
+      // A part is a line inside its Product's block, not a numbered row of its own; the flag
+      // is what the amount says — `incl.` when it came inside the Product's price, its own
+      // figure when it is In Total.
+      expect(printed, `In Total: ${inTotal}`).not.toContain('1.1');
+      expect(printed, `In Total: ${inTotal}`).toContain(inTotal ? '$5.00' : 'incl.');
     }
   });
 });

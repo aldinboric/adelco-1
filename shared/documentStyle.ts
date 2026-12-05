@@ -89,7 +89,10 @@ export const documentSizes = {
   metadataIdentifier: 11,
   /** A quote Line's Product or Color name. */
   quoteLineName: 8.3,
-  /** The smaller lines under a name: material, size, per-lf price, colour add-on. */
+  /**
+   * The smaller lines under a name: material, size, per-lf price, colour add-on — and every
+   * word of a Component's line, which is set one size below the Product it belongs to.
+   */
   quoteLineDetail: 7.6,
   /** A Line's note. */
   quoteLineNote: 7.5,
@@ -119,6 +122,12 @@ export const documentColours = {
   signatureRule: '#64748B',
   /** The fill behind a cell's placeholder tile. */
   neutralFill: '#F7F7F7',
+  /**
+   * The field behind a Product's Components, and the one brand rule down its left edge. The
+   * pair is what tells a reader the parts below belong to the Product above rather than
+   * sitting in the table as Lines of their own — the same two marks the quote draws on screen.
+   */
+  componentTint: '#F1F5FB',
 } as const;
 
 /**
@@ -236,6 +245,43 @@ export const documentTable = {
 export const documentMoney = {
   symbolGap: 2,
 } as const;
+
+/**
+ * The block a Product's Components share, under its row: the same columns as the table, one
+ * line per Component instead of a row of its own. Three lines come to 54pt where three rows
+ * took 168 — the parts read as one piece of equipment with its own parts, which is what they
+ * are on the paper the customer keeps.
+ *
+ * Every value here is the block's own. Nothing in it may be borrowed from the table's row
+ * geometry: a Component line is deliberately shorter than the shortest row.
+ */
+export const documentComponentBlock = {
+  /** One Component's line: its icon, its name and its spec all sit inside this height. */
+  rowHeight: 15,
+  /** Air above the first line and under the last, so the block closes as one piece. */
+  padY: 4.5,
+  /** The brand rule down the block's left edge, where the table's own frame would be. */
+  accentWidth: 2,
+  /** The Component's thumbnail, drawn small beside its name. */
+  iconSize: 10.5,
+  /** The dot that stands for a Component's Color, where a Product's swatch would print. */
+  dotSize: 6,
+  /** Between the icon and the name, and between the name and the spec that follows it. */
+  gap: 4,
+  /**
+   * The least room a spec is given before the name takes the line on its own: a spec cut to
+   * less than this says nothing a reader could use, so the name is ellipsised instead.
+   */
+  specMinWidth: 30,
+} as const;
+
+/**
+ * The block's height for the Components it prints: nothing when a Product carries none, so a
+ * quote of bare Products keeps the rows it has always had.
+ */
+export function componentBlockHeight(lines: number): number {
+  return lines === 0 ? 0 : documentComponentBlock.padY * 2 + lines * documentComponentBlock.rowHeight;
+}
 
 /**
  * The tallest a row can be on a fresh page: from the content top — the header every page

@@ -18,8 +18,10 @@ import { type GrandTotalLine, seniorDiscountLines } from '../shared/seniorDiscou
 import { formatMaterialSizeLine } from '../shared/size.ts';
 import { formatLineQuantity, formatQuantityTotals, UNIT_WORDS, type LineUnit } from '../shared/unit.ts';
 import {
+  componentBlockHeight,
   contentWidth,
   documentColours,
+  documentComponentBlock,
   documentContentTop,
   documentFonts,
   documentInsets,
@@ -39,7 +41,10 @@ import {
   createDocument,
   centredTileColumn,
   drawCellText,
+  drawColourDot,
+  drawComponentBlock,
   drawEyebrow,
+  drawInlineRuns,
   drawNote,
   drawRowBand,
   drawSwatch,
@@ -272,27 +277,32 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const isComponent = (it: ExportQuotePayload['items'][number]): boolean => it.component === true;
 
   /**
-   * What a row adds to the Grand Total. A Component prints its amount only when it was In
-   * Total; otherwise the part came inside its Product's price, so the row reads $0.00 and the
-   * column still sums to the total beneath it (GLOSSARY: In Total). The row itself prints in
-   * both states — a part nobody paid for is still a part the customer receives.
+   * What a row adds to the Grand Total. A Component prints its own amount only when it was In
+   * Total; otherwise the part came inside its Product's price and the block says so in
+   * `IN_TOTAL_ABSENT`'s word, so the column still sums to the total beneath it (GLOSSARY: In
+   * Total). The row itself prints in both states — a part nobody paid for is still a part the
+   * customer receives.
    */
   const chargedCents = (it: ExportQuotePayload['items'][number]): number =>
     isComponent(it) && it.in_total === 0 ? 0 : it.line_total_cents;
 
-  // Products are numbered 1, 2, 3 … and a Component is numbered after the Product it came
-  // with — `1.1`, `1.2` — so a part reads as belonging to that Product, never as a Line of
-  // its own (GLOSSARY: Line).
-  const rowNumbers: string[] = [];
+  /** What a Component's Total Price cell reads when its cost came inside its Product's price. */
+  const IN_TOTAL_ABSENT = 'incl.';
+
+  /** A Component's amount as its line prints it: its figure, or the word that stands in it. */
+  const componentAmountText = (it: ExportQuotePayload['items'][number]): string =>
+    isComponent(it) && it.in_total === 0 ? IN_TOTAL_ABSENT : formatCAD(it.line_total_cents);
+
+  // Products are numbered 1, 2, 3 … A Component carries no number of its own: it is drawn in
+  // the block beneath its Product, so it reads as a part of that Product and never as a Line
+  // of its own (GLOSSARY: Line).
+  const rowNumbers: Array<string | null> = [];
   let productNumber = 0;
-  let partNumber = 0;
   for (const it of quote.items) {
     if (isComponent(it)) {
-      partNumber += 1;
-      rowNumbers.push(productNumber === 0 ? String(partNumber) : `${productNumber}.${partNumber}`);
+      rowNumbers.push(null);
     } else {
       productNumber += 1;
-      partNumber = 0;
       rowNumbers.push(String(productNumber));
     }
   }
@@ -338,6 +348,20 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     ];
   };
   /**
+   * What a Component prints in the Product column: its name, with the Material Type and Size
+   * beside it on the same line. Only the name fits the column: the table's widths are the ones
+   * its Products set, and a spec that does not fit inside the block is ellipsised there rather
+   * than widening every column on the page for the sake of a part.
+   */
+  const componentNameCell = (it: ExportQuotePayload['items'][number]): DocumentCell[] => [
+    {
+      text: it.product_name,
+      font: documentFonts.bodySemibold,
+      size: documentSizes.quoteLineDetail,
+    },
+  ];
+
+  /**
    * The surcharge a Line was sold with, printed under its Color. A Color carries no price any
    * more, so a Line issued since records zero and prints nothing; a Line issued before keeps
    * the amount it was sold at and still shows it (ADR-0007).
@@ -367,7 +391,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       padX: PAD_X,
       headerFont,
       headerSize,
-      cells: rowNumbers.map((text) => ({ ...money, text })),
+      cells: rowNumbers.flatMap((text) => (text === null ? [] : [{ ...money, text }])),
     },
     {
       label: 'Product',
@@ -376,7 +400,9 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       padX: THUMBNAIL_PAD,
       headerFont,
       headerSize,
-      cells: quote.items.flatMap(productLines),
+      cells: quote.items.flatMap((it) =>
+        isComponent(it) ? componentNameCell(it) : productLines(it)
+      ),
     },
     {
       label: 'Color',
@@ -385,7 +411,8 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       padX: SWATCH_PAD,
       headerFont,
       headerSize,
-      cells: quote.items.flatMap(colorLines),
+      // A Component's Color is a dot and nothing else, so it fits no column width.
+      cells: quote.items.flatMap((it) => (isComponent(it) ? [] : colorLines(it))),
     },
     {
       // Each cell says which Unit it counts in, so a piece count never reads as a length.
@@ -474,22 +501,24 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const thumbnail = documentTable.thumbnail;
   const swatch = documentTable.swatch;
 
-  // One geometry per tile column, measured from every Line: the thumbnails and the swatches
-  // line up on one left edge down the table instead of each centreing in a block as wide as
-  // its own name. The text beside them keeps its centring in that one block.
+  // One geometry per tile column, measured from every Line that prints a tile and a name: the
+  // thumbnails and the swatches line up on one left edge down the table instead of each
+  // centreing in a block as wide as its own name. The text beside them keeps its centring in
+  // that one block. Components are left out: a part draws a smaller icon and a dot, both on
+  // these same two left edges, and its name runs its own line inside the column.
   const prodCell = centredTileColumn(
     doc,
     cols[1],
     documentInsets.cellDense,
     thumbnail,
-    quote.items.map(productLines)
+    quote.items.flatMap((it) => (isComponent(it) ? [] : [productLines(it)]))
   );
   const colorCell = centredTileColumn(
     doc,
     cols[2],
     documentInsets.cellDense,
     swatch,
-    quote.items.map(colorLines)
+    quote.items.flatMap((it) => (isComponent(it) ? [] : [colorLines(it)]))
   );
 
   // The bar closes the table, so its height is reserved together with the last Line: a break
@@ -497,8 +526,134 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   // summary above them, so it can be reserved before the rows are drawn.
   const barHeight = totalsBarHeight({ summary: '', lines: grandTotalLines });
 
+  /**
+   * A figure in the Total Price column, ending on the column's one right edge: the currency
+   * symbol a hair off its digits, both on the same x positions as every other figure. The
+   * Product rows and the Component lines beneath them both draw through it, so a part's
+   * amount cannot end anywhere but under the amount of the Product it belongs to.
+   */
+  const drawFigure = (text: string, top: number, height: number, ink: string): void => {
+    doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(ink);
+    const { symbol, digits } = splitCAD(text);
+    const symbolW = doc.widthOfString(symbol);
+    const digitsW = doc.widthOfString(digits);
+    const figureX = totalFigureRight - (symbolW + MONEY_SYMBOL_GAP + digitsW);
+    // The room the run is given keeps the band's own breath, so a line as short as a
+    // Component's never reaches the renderer as an overflow it would clip.
+    const room = height - documentInsets.cellText;
+    drawCellText(doc, symbol, figureX, top, height, {
+      width: symbolW + 0.6,
+      align: 'left',
+      height: room,
+    });
+    drawCellText(doc, digits, figureX + symbolW + MONEY_SYMBOL_GAP, top, height, {
+      width: digitsW + 0.6,
+      align: 'left',
+      height: room,
+    });
+  };
+
+  /**
+   * A word where an amount would be — `incl.` — ending on that same right edge, so the column
+   * keeps one edge whether it prints a figure or says there is none.
+   */
+  const drawAmountWord = (text: string, top: number, height: number, ink: string): void => {
+    doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(ink);
+    const width = doc.widthOfString(text);
+    drawCellText(doc, text, totalFigureRight - width, top, height, {
+      width: width + 0.6,
+      align: 'left',
+      height: height - documentInsets.cellText,
+    });
+  };
+
+  /**
+   * One Component's line inside its Product's block: the same columns as the table, one line
+   * instead of a row. The part's own thumbnail, shrunk to the block's icon and standing on the
+   * Product column's shared tile edge; its name with the Material Type and Size beside it; its
+   * Color as the dot that column prints for a part; its quantity under the Quantity head; and
+   * its amount on the column's one right edge — or `incl.`, when the part came inside its
+   * Product's price (GLOSSARY: In Total).
+   */
+  const drawComponentLine = (index: number, top: number): void => {
+    const item = quote.items[index];
+    const lineHeight = documentComponentBlock.rowHeight;
+    const icon = documentComponentBlock.iconSize;
+
+    drawThumbnail(doc, prodCell.tileX, top + (lineHeight - icon) / 2, imageBuffers[index], icon);
+
+    // The name, then its spec one gap later — one line, so a part reads as a line of the
+    // equipment above it. When the spec would be cut too short to say anything, the name
+    // takes the line on its own and is ellipsised instead.
+    const nameX = prodCell.tileX + icon + documentComponentBlock.gap;
+    const nameW = cols[1].x + cols[1].w - documentInsets.cellDense - nameX;
+    const spec = formatMaterialSizeLine(item.material_type, item);
+    doc.font(documentFonts.bodySemibold).fontSize(documentSizes.quoteLineDetail);
+    const specFits =
+      spec !== null &&
+      nameW - doc.widthOfString(item.product_name) - documentComponentBlock.gap >=
+        documentComponentBlock.specMinWidth;
+
+    drawInlineRuns(
+      doc,
+      [
+        {
+          text: item.product_name,
+          font: documentFonts.bodySemibold,
+          size: documentSizes.quoteLineDetail,
+          ink: documentColours.textDark,
+        },
+        ...(specFits
+          ? [
+              {
+                text: spec,
+                font: documentFonts.body,
+                size: documentSizes.quoteLineDetail,
+                ink: documentColours.brandBlue,
+              },
+            ]
+          : []),
+      ],
+      nameX,
+      top,
+      lineHeight,
+      nameW,
+      documentComponentBlock.gap
+    );
+
+    // The Color column prints the part's colour as a dot, on the swatch's own centre above it.
+    drawColourDot(doc, colorCell.tileX, top, lineHeight, item.color_hex);
+
+    // The quantity, under the head it prints under on a Line.
+    doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textDark);
+    drawCellText(doc, quantityText(item), cols[3].x + documentInsets.cellDense, top, lineHeight, {
+      width: cols[3].w - PAD_X,
+      align: 'center',
+      height: lineHeight - documentInsets.cellText,
+      ellipsis: true,
+    });
+
+    // The amount, on the column's one right edge — or the word that stands in for it.
+    const amount = componentAmountText(item);
+    if (amount === IN_TOTAL_ABSENT) {
+      drawAmountWord(amount, top, lineHeight, documentColours.textMuted);
+    } else {
+      drawFigure(amount, top, lineHeight, documentColours.brandGreen);
+    }
+  };
+
   for (let i = 0; i < quote.items.length; i++) {
     const item = quote.items[i];
+
+    // A Component is not a row: it is drawn in the block beneath the Product it came with.
+    if (isComponent(item)) continue;
+
+    /** The Components that follow this Product, in the order the quote lists them. */
+    const componentIndexes: number[] = [];
+    for (let j = i + 1; j < quote.items.length && isComponent(quote.items[j]); j++) {
+      componentIndexes.push(j);
+    }
+    const blockH = componentBlockHeight(componentIndexes.length);
 
     // A row whose note wraps onto more lines grows so the full note fits. The Notes column
     // width is fitted from a capped prefix, so only the row height adapts.
@@ -511,18 +666,19 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     // inside the band rather than drawn off the bottom of the page.
     const rowH = rowHeightFor(Math.ceil(noteH) + NOTE_ROW_PADDING, MIN_ROW_H, contentBottom);
 
-    // The last Line carries the bar below it, so it asks for both: the table and its total
-    // stay on one page rather than the bar leaving the table for a page of its own.
-    const isLastLine = i === quote.items.length - 1;
-    if (!rowFitsOnPage(y, rowH + (isLastLine ? barHeight : 0), contentBottom)) {
+    // The last Product carries the bar below it, and every Product carries the block of its
+    // Components: all three stay on one page. A part is never left on a page of its own above
+    // the Product it belongs to, nor the total on a page away from the table it sums.
+    const isLastLine = quote.items.slice(i + 1).every(isComponent);
+    if (!rowFitsOnPage(y, rowH + blockH + (isLastLine ? barHeight : 0), contentBottom)) {
       doc.addPage();
       y = drawHead(documentContentTop);
     }
 
     // Col 0: the Line's number, in the monospaced face a reader compares digit by digit. A
-    // Component prints its Product's number and its own — `1.1` — beneath it.
+    // Component carries none — it prints in the block beneath its Product.
     doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textMuted);
-    drawCellText(doc, rowNumbers[i], cols[0].x + documentInsets.cellDense, y, rowH, {
+    drawCellText(doc, rowNumbers[i] ?? '', cols[0].x + documentInsets.cellDense, y, rowH, {
       width: cols[0].w - PAD_X,
       align: 'center',
       height: rowH - 6,
@@ -657,32 +813,26 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       });
     }
 
-    // Col 6: the Line total — every figure in the column ends on the column's one right edge,
-    // the currency symbol a hair off its digits. A Component that was not In Total reads
-    // $0.00 in the muted face: the part prints, the charge does not.
-    const charged = chargedCents(item);
-    const notCharged = isComponent(item) && item.in_total === 0;
-    doc
-      .font(documentFonts.mono)
-      .fontSize(documentSizes.money)
-      .fillColor(notCharged ? documentColours.textMuted : documentColours.brandGreen);
-    const { symbol, digits } = splitCAD(formatCAD(charged));
-    const symbolW = doc.widthOfString(symbol);
-    const digitsW = doc.widthOfString(digits);
-    const figureX = totalFigureRight - (symbolW + MONEY_SYMBOL_GAP + digitsW);
-    drawCellText(doc, symbol, figureX, y, rowH, {
-      width: symbolW + 0.6,
-      align: 'left',
-      height: rowH - 6,
-    });
-    drawCellText(doc, digits, figureX + symbolW + MONEY_SYMBOL_GAP, y, rowH, {
-      width: digitsW + 0.6,
-      align: 'left',
-      height: rowH - 6,
-    });
+    // Col 6: the Line total, on the column's one right edge — the Product's figure in the
+    // brand green, since it is what the Line adds to the Grand Total.
+    drawFigure(formatCAD(chargedCents(item)), y, rowH, documentColours.brandGreen);
 
     drawRowBand(doc, y, rowH, cols);
     y += rowH;
+
+    // The block of Components this Product came with, directly under its row: the tint, the
+    // brand accent down its left edge and one line per part, so the parts read as one piece of
+    // equipment with the Product rather than as rows of the table (see documentComponentBlock).
+    if (blockH > 0) {
+      drawComponentBlock(doc, y, componentIndexes.length);
+      componentIndexes.forEach((index, line) =>
+        drawComponentLine(
+          index,
+          y + documentComponentBlock.padY + line * documentComponentBlock.rowHeight
+        )
+      );
+      y += blockH;
+    }
   }
 
   // ------------------------------------------------------------------

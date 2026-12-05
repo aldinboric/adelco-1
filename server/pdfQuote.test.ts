@@ -5,8 +5,10 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  componentBlockHeight,
   contentWidth,
   documentColours,
+  documentComponentBlock,
   documentFonts,
   documentPage,
   documentSizes,
@@ -546,7 +548,7 @@ describe('the Customer Quote / Invoice', () => {
     for (const label of labels) expect(heading!.y).toBeGreaterThan(label.y);
   });
 
-  it('prints a Component under its Product, charging it only when it is In Total', async () => {
+  it('draws a Product’s Components as one block beneath it, charging only the parts In Total', async () => {
     const pdf = await buildSingleQuotePdf(
       quote({
         items: [
@@ -557,35 +559,100 @@ describe('the Customer Quote / Invoice', () => {
             in_total: 0,
             line_total_cents: 1_250,
           }),
-          item(2, { product_name: 'End Caps', component: true, in_total: 1, line_total_cents: 640 }),
+          // The same amount as the Product above, so the two figures' right edges can be
+          // compared digit for digit rather than estimated.
+          item(2, { product_name: 'End Caps', component: true, in_total: 1, line_total_cents: 5_000 }),
         ],
-        total_cents: 5_640,
+        total_cents: 10_000,
       })
     );
     const page = printedText(pdf).join('\n');
+    const runs = textRuns(pdf).flat();
 
     // Both parts print, whichever their billing state: a part supplied is a part supplied.
     expect(page).toContain('Brackets');
     expect(page).toContain('End Caps');
 
-    // Each takes its Product's number and one of its own, so a part never reads as a Line.
-    expect(page).toContain('1.1');
-    expect(page).toContain('1.2');
+    // Neither is numbered: a Component is a line inside its Product's block, not a Line of its
+    // own, so the number column holds the Product's own `1` and nothing beneath it. (The
+    // column prints in the muted ink; a figure in a money column is a different run.)
+    expect(
+      runs
+        .filter(
+          (run) =>
+            run.ink === documentColours.textMuted.toUpperCase() && /^\d+(\.\d+)?$/.test(run.text)
+        )
+        .map((run) => run.text)
+    ).toEqual(['1']);
+    expect(page).not.toContain('1.1');
 
     // The billing state is what the money shows: the part In Total keeps its amount, the one
-    // that came inside its Product's price reads no charge — and prints no amount at all.
-    expect(page).toContain('$6.40');
+    // that came inside its Product's price says so in a word and prints no figure at all.
+    expect(page).toContain('$50.00');
+    expect(page).toContain('incl.');
     expect(page).not.toContain('$12.50');
-    // Its figure in the Total Price column is a muted $0.00, so the column still reads as
-    // money without claiming a charge (the Additional Costs column prints its own, darker).
-    const mutedZero = textRuns(pdf)
-      .flat()
-      .filter((run) => run.text === '0.00' && run.ink === documentColours.textMuted);
-    expect(mutedZero).toHaveLength(1);
+    const incl = runs.find((run) => run.text === 'incl.');
+    expect(incl?.ink).toBe(documentColours.textMuted.toUpperCase());
+    // No muted `$0.00` stands where a part's charge would be: the only zero left is the
+    // Additional Costs cell, which prints in its own darker ink.
+    expect(runs.filter((run) => run.text === '0.00' && run.ink === documentColours.textMuted)).toEqual(
+      []
+    );
+
+    // The part In Total ends on the Product's own right edge, digit for digit.
+    const sameSum = runs.filter((run) => run.text === '50.00');
+    expect(sameSum).toHaveLength(2);
+    expect(new Set(sameSum.map((run) => run.x)).size).toBe(1);
+
+    // The block itself: one field across the table's width, the brand rule down its left edge,
+    // and both parts inside one height — 39pt where their two rows took 112.
+    const blockHeight = componentBlockHeight(2);
+    expect(blockHeight).toBe(39);
+    const fields = paintedRects(pdf)[0].filter(
+      (rect) => Math.abs(rect.w - contentWidth()) < 0.01 && Math.abs(rect.h - blockHeight) < 0.01
+    );
+    expect(fields).toHaveLength(1);
+    const accent = paintedRects(pdf)[0].filter(
+      (rect) =>
+        Math.abs(rect.w - documentComponentBlock.accentWidth) < 0.01 &&
+        Math.abs(rect.h - blockHeight) < 0.01
+    );
+    expect(accent).toHaveLength(1);
+    expect(accent[0].x).toBeCloseTo(documentPage.margin, 2);
+    expect(rectFills(pdf)[0]).toContain(documentColours.componentTint.toUpperCase());
+
+    // One line per part, one row height apart.
+    const names = runs.filter((run) => run.text === 'Brackets' || run.text === 'End Caps');
+    expect(names).toHaveLength(2);
+    expect(Math.abs(names[0].y - names[1].y)).toBeCloseTo(documentComponentBlock.rowHeight, 2);
 
     // The bar counts Products, and its Grand Total is the quote's own: parts never inflate it.
     expect(page).toContain('1 item(s)');
-    expect(page).toContain('GRAND TOTAL:$56.40');
+    expect(page).toContain('GRAND TOTAL:$100.00');
+  });
+
+  it('keeps a Product’s Components on the page its Product prints on', async () => {
+    // Ten Products, each with two parts: the blocks push the table past one page, and no part
+    // may be stranded above the Product it belongs to.
+    const items: ExportQuotePayload['items'] = [];
+    for (let line = 0; line < 10; line++) {
+      const name = String.fromCharCode(65 + line);
+      items.push(item(line * 3, { product_name: `Product ${name}` }));
+      items.push(item(line * 3 + 1, { product_name: `Part ${name}.1`, component: true, in_total: 0 }));
+      items.push(item(line * 3 + 2, { product_name: `Part ${name}.2`, component: true, in_total: 0 }));
+    }
+    const pdf = await buildSingleQuotePdf(quote({ items, total_cents: 75_000 }));
+
+    const pages = printedText(pdf);
+    expect(pages.length).toBeGreaterThan(1);
+    pages.forEach((text, index) => {
+      for (let line = 0; line < 10; line++) {
+        const name = String.fromCharCode(65 + line);
+        if (!text.includes(`Product ${name}`)) continue;
+        expect(text, `page ${index + 1} holding Product ${name}`).toContain(`Part ${name}.1`);
+        expect(text, `page ${index + 1} holding Product ${name}`).toContain(`Part ${name}.2`);
+      }
+    });
   });
 
   it('keeps a Line note longer than a page out of the footer note’s block', async () => {

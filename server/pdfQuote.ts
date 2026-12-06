@@ -41,7 +41,6 @@ import {
   createDocument,
   centredTileColumn,
   drawCellText,
-  drawColourDot,
   drawComponentBlock,
   drawEyebrow,
   drawInlineRuns,
@@ -504,8 +503,8 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   // One geometry per tile column, measured from every Line that prints a tile and a name: the
   // thumbnails and the swatches line up on one left edge down the table instead of each
   // centreing in a block as wide as its own name. The text beside them keeps its centring in
-  // that one block. Components are left out: a part draws a smaller icon and a dot, both on
-  // these same two left edges, and its name runs its own line inside the column.
+  // that one block. Components are left out: a part draws a smaller icon and a square of its
+  // colour, both on these same two left edges, and its name runs its own line in the column.
   const prodCell = centredTileColumn(
     doc,
     cols[1],
@@ -530,10 +529,17 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
    * A figure in the Total Price column, ending on the column's one right edge: the currency
    * symbol a hair off its digits, both on the same x positions as every other figure. The
    * Product rows and the Component lines beneath them both draw through it, so a part's
-   * amount cannot end anywhere but under the amount of the Product it belongs to.
+   * amount cannot end anywhere but under the amount of the Product it belongs to — set at the
+   * row's size, or at the smaller one a Component's own figures print in.
    */
-  const drawFigure = (text: string, top: number, height: number, ink: string): void => {
-    doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(ink);
+  const drawFigure = (
+    text: string,
+    top: number,
+    height: number,
+    ink: string,
+    size: number = documentSizes.money
+  ): void => {
+    doc.font(documentFonts.mono).fontSize(size).fillColor(ink);
     const { symbol, digits } = splitCAD(text);
     const symbolW = doc.widthOfString(symbol);
     const digitsW = doc.widthOfString(digits);
@@ -555,10 +561,14 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
 
   /**
    * A word where an amount would be — `incl.` — ending on that same right edge, so the column
-   * keeps one edge whether it prints a figure or says there is none.
+   * keeps one edge whether it prints a figure or says there is none. Only a Component says it,
+   * so the word is set at a Component's own size.
    */
   const drawAmountWord = (text: string, top: number, height: number, ink: string): void => {
-    doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(ink);
+    doc
+      .font(documentFonts.mono)
+      .fontSize(documentSizes.componentLineMoney)
+      .fillColor(ink);
     const width = doc.widthOfString(text);
     drawCellText(doc, text, totalFigureRight - width, top, height, {
       width: width + 0.6,
@@ -571,9 +581,9 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
    * One Component's line inside its Product's block: the same columns as the table, one line
    * instead of a row. The part's own thumbnail, shrunk to the block's icon and standing on the
    * Product column's shared tile edge; its name with the Material Type and Size beside it; its
-   * Color as the dot that column prints for a part; its quantity under the Quantity head; and
-   * its amount on the column's one right edge — or `incl.`, when the part came inside its
-   * Product's price (GLOSSARY: In Total).
+   * Color as a square of the colour with its name beside it; its quantity under the Quantity
+   * head; and its amount on the column's one right edge — or `incl.`, when the part came inside
+   * its Product's price (GLOSSARY: In Total).
    */
   const drawComponentLine = (index: number, top: number): void => {
     const item = quote.items[index];
@@ -621,11 +631,31 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       documentComponentBlock.gap
     );
 
-    // The Color column prints the part's colour as a dot, on the swatch's own centre above it.
-    drawColourDot(doc, colorCell.tileX, top, lineHeight, item.color_hex);
+    // The Color column prints the part's colour as the block's small square, left-aligned on
+    // the swatch's own edge above it, with the colour's name beside it.
+    const swatchSize = documentComponentBlock.swatchSize;
+    drawSwatch(doc, colorCell.tileX, top + (lineHeight - swatchSize) / 2, item.color_hex, {
+      width: swatchSize,
+      height: swatchSize,
+    });
+    const colorNameX = colorCell.tileX + swatchSize + documentComponentBlock.gap;
+    const colorNameW = cols[2].x + cols[2].w - documentInsets.cellDense - colorNameX;
+    doc
+      .font(documentFonts.body)
+      .fontSize(documentSizes.quoteLineDetail)
+      .fillColor(documentColours.textDark);
+    drawCellText(doc, item.color_name, colorNameX, top, lineHeight, {
+      width: colorNameW,
+      height: lineHeight - documentInsets.cellText,
+      align: 'left',
+      ellipsis: true,
+    });
 
-    // The quantity, under the head it prints under on a Line.
-    doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textDark);
+    // The quantity, under the head it prints under on a Line, at a Component's own size.
+    doc
+      .font(documentFonts.mono)
+      .fontSize(documentSizes.componentLineMoney)
+      .fillColor(documentColours.textDark);
     drawCellText(doc, quantityText(item), cols[3].x + documentInsets.cellDense, top, lineHeight, {
       width: cols[3].w - PAD_X,
       align: 'center',
@@ -638,7 +668,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     if (amount === IN_TOTAL_ABSENT) {
       drawAmountWord(amount, top, lineHeight, documentColours.textMuted);
     } else {
-      drawFigure(amount, top, lineHeight, documentColours.brandGreen);
+      drawFigure(amount, top, lineHeight, documentColours.brandGreen, documentSizes.componentLineMoney);
     }
   };
 

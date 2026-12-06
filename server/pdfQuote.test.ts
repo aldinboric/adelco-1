@@ -599,10 +599,29 @@ describe('the Customer Quote / Invoice', () => {
       []
     );
 
-    // The part In Total ends on the Product's own right edge, digit for digit.
+    // The part In Total ends on the Product's own right edge, digit for digit. It is set half a
+    // point smaller than the row above it, so the two figures meet on the right and not on the
+    // left — the size is what tells a part's amount from a Line's.
     const sameSum = runs.filter((run) => run.text === '50.00');
     expect(sameSum).toHaveLength(2);
-    expect(new Set(sameSum.map((run) => run.x)).size).toBe(1);
+    expect(sameSum.map((run) => run.size)).toEqual([
+      documentSizes.money,
+      documentSizes.componentLineMoney,
+    ]);
+    const probe = createDocument();
+    const rightOf = (run: (typeof runs)[number]) => {
+      probe.font(run.family).fontSize(run.size);
+      return run.x + probe.widthOfString(run.text);
+    };
+    expect(rightOf(sameSum[1])).toBeCloseTo(rightOf(sameSum[0]), 2);
+
+    // The quantity steps down with it: the two parts' counts under the Product's own.
+    const quantities = runs.filter((run) => run.text === '12.5 lf');
+    expect(quantities.map((run) => run.size)).toEqual([
+      documentSizes.money,
+      documentSizes.componentLineMoney,
+      documentSizes.componentLineMoney,
+    ]);
 
     // The block itself: one field across the table's width, the brand rule down its left edge,
     // and both parts inside one height — 39pt where their two rows took 112.
@@ -625,6 +644,34 @@ describe('the Customer Quote / Invoice', () => {
     const names = runs.filter((run) => run.text === 'Brackets' || run.text === 'End Caps');
     expect(names).toHaveLength(2);
     expect(Math.abs(names[0].y - names[1].y)).toBeCloseTo(documentComponentBlock.rowHeight, 2);
+
+    // Each part's Color is the block's own square, on the swatch's left edge above it, with the
+    // colour's name beside it at the block's text size — not the swatch's own size.
+    const swatch = paintedRects(pdf)[0].filter(
+      (rect) =>
+        rect.stroked &&
+        Math.abs(rect.w - documentTable.swatch.width) < 0.01 &&
+        Math.abs(rect.h - documentTable.swatch.height) < 0.01
+    );
+    expect(swatch).toHaveLength(1);
+    const squares = paintedRects(pdf)[0].filter(
+      (rect) =>
+        rect.stroked &&
+        Math.abs(rect.w - documentComponentBlock.swatchSize) < 0.01 &&
+        Math.abs(rect.h - documentComponentBlock.swatchSize) < 0.01
+    );
+    expect(squares).toHaveLength(2);
+    for (const square of squares) expect(square.x).toBeCloseTo(swatch[0].x, 2);
+    const colours = runs.filter((run) => run.text === 'Charcoal');
+    expect(colours.map((run) => run.size)).toEqual([
+      documentSizes.quoteLineName,
+      documentSizes.quoteLineDetail,
+      documentSizes.quoteLineDetail,
+    ]);
+    // The name reads off the square's right edge, both on the line's own centre.
+    for (const [index, box] of squares.entries()) {
+      expect(colours[index + 1].x).toBeGreaterThan(box.x + box.w);
+    }
 
     // The bar counts Products, and its Grand Total is the quote's own: parts never inflate it.
     expect(page).toContain('1 item(s)');

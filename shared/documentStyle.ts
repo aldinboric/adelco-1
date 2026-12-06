@@ -66,6 +66,12 @@ const MONO_COMPENSATION = 0.95;
 const tableBodySize = 9;
 const moneySize = Math.round(tableBodySize * MONO_COMPENSATION * 100) / 100;
 
+/**
+ * A Component's own figures — the quantity and the amount on its line — set half a point below
+ * the table's money size, so the part reads as a line of its Product rather than as a row.
+ */
+const componentMoneySize = Math.round((moneySize - 0.5) * 100) / 100;
+
 export const documentSizes = {
   companyName: 16,
   contact: 8,
@@ -76,6 +82,8 @@ export const documentSizes = {
   tableHeadLabel: 8.5,
   tableBody: tableBodySize,
   money: moneySize,
+  /** A Component's quantity and Total Price, half a point under the table's money size. */
+  componentLineMoney: componentMoneySize,
   pageFooter: 8,
   /**
    * The notes above the footer rule and under the table. This sentence measures about 640pt
@@ -127,7 +135,7 @@ export const documentColours = {
    * pair is what tells a reader the parts below belong to the Product above rather than
    * sitting in the table as Lines of their own — the same two marks the quote draws on screen.
    */
-  componentTint: '#F1F5FB',
+  componentTint: '#F5F8FD',
 } as const;
 
 /**
@@ -262,10 +270,16 @@ export const documentComponentBlock = {
   padY: 4.5,
   /** The brand rule down the block's left edge, where the table's own frame would be. */
   accentWidth: 2,
-  /** The Component's thumbnail, drawn small beside its name. */
-  iconSize: 10.5,
-  /** The dot that stands for a Component's Color, where a Product's swatch would print. */
-  dotSize: 6,
+  /**
+   * The Component's thumbnail, drawn small beside its name: a sixth larger than the cut it
+   * first printed at, so a part's picture holds its own beside the name that follows it.
+   */
+  iconSize: 12.075,
+  /**
+   * A Component's Color, where a Product prints its swatch: a small square of the colour on
+   * the tile's own left edge, with the colour's name set beside it.
+   */
+  swatchSize: 6,
   /** Between the icon and the name, and between the name and the spec that follows it. */
   gap: 4,
   /**

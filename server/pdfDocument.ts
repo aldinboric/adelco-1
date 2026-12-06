@@ -807,36 +807,21 @@ export function drawThumbnail(
 
 /**
  * A Color's swatch: the colour it names, inside the shared tile, edged in the shared rule.
- * The Colors catalog and the quote both print one, so both draw it here.
+ * The Colors catalog and the quote both print one, so both draw it here — and a Component's
+ * line prints the same mark, shrunk to the block's square on the tile's own left edge.
  */
-export function drawSwatch(doc: PDFKit.PDFDocument, x: number, y: number, colourHex: string): void {
-  const swatch = documentTable.swatch;
+export function drawSwatch(
+  doc: PDFKit.PDFDocument,
+  x: number,
+  y: number,
+  colourHex: string,
+  tile: { width: number; height: number } = documentTable.swatch
+): void {
   doc.save();
   doc.lineWidth(documentRules.swatch).strokeColor(documentColours.swatchEdge);
   doc
-    .rect(x, y, swatch.width, swatch.height)
+    .rect(x, y, tile.width, tile.height)
     .fillAndStroke(normalizeHexDisplay(colourHex), documentColours.swatchEdge);
-  doc.restore();
-}
-
-/**
- * A Component's Color, where a Line prints a swatch: a dot of the colour, centred on the
- * swatch's own centre in the column, so the Color column keeps one left edge and one middle
- * whether it prints a full swatch or the smaller mark of a part.
- */
-export function drawColourDot(
-  doc: PDFKit.PDFDocument,
-  swatchX: number,
-  lineTop: number,
-  lineHeight: number,
-  colourHex: string
-): void {
-  const dot = documentComponentBlock.dotSize;
-  const cx = swatchX + documentTable.swatch.width / 2;
-  const cy = lineTop + lineHeight / 2;
-  doc.save();
-  doc.lineWidth(documentRules.swatch).strokeColor(documentColours.swatchEdge);
-  doc.circle(cx, cy, dot / 2).fillAndStroke(normalizeHexDisplay(colourHex), documentColours.swatchEdge);
   doc.restore();
 }
 

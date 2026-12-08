@@ -966,6 +966,115 @@ describe("a Line's Unit through issue and copy", () => {
   });
 });
 
+// --- Fixed Price through issue and copy ----------------------------------------------
+// A Product that declares no Unit is charged its Price once. Issuing stores no Unit and no
+// quantity, the printed quote states neither, and a copy of it opens with no quantity either
+// — including when the Product has become Fixed Price since the quote went out (ADR-0011).
+
+describe('a Fixed Price Line through issue and copy', () => {
+  it('stores no Unit and no quantity, prints no suffix, and copies with no quantity', async () => {
+    const cookie = await login('admin', 'admin');
+    const color = await api('/colors', {
+      method: 'POST',
+      cookie,
+      body: { name: 'Fixed Graphite', hex_code: '#444444' },
+    });
+    expect(color.status).toBe(201);
+    const colorId = color.body.id as number;
+
+    const installation = await saveProduct(cookie, {
+      name: 'Fixed Installation',
+      unit: 'none',
+      materials: [{ name: 'Standard', sizes: [{ price_per_lf_cents: 12_000, width_in: 1 }] }],
+    });
+
+    const quoteDate = new Date().toISOString().slice(0, 10);
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        quote_date: quoteDate,
+        customer_name: 'Fixed Price Customer',
+        items: [
+          {
+            product_id: installation.id,
+            material_type: 'Standard',
+            size_id: installation.materials[0].sizes[0].id,
+            color_id: colorId,
+            // A screen that still sends a quantity for it is ignored, never stored.
+            quantity: 3,
+          },
+        ],
+      },
+    });
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+    // $120.00 read once: nothing multiplies it, and the archive records no quantity.
+    expect(issued.body.quote.total_cents).toBe(12_000);
+    expect(issued.body.items[0]).toMatchObject({
+      unit: null,
+      quantity: null,
+      line_total_cents: 12_000,
+    });
+
+    const detail = await api(`/quotes/${issued.body.quote.id}`, { cookie });
+    expect(detail.body.items[0]).toMatchObject({ unit: null, quantity: null });
+
+    // The printed quote states the amount whole: a flat Price is not per anything.
+    const pdf = await fetch(`${baseUrl}/api/quotes/${issued.body.quote.id}/export/pdf`, {
+      headers: { Cookie: cookie },
+    });
+    expect(pdf.status).toBe(200);
+    const printed = printedText(Buffer.from(await pdf.arrayBuffer())).join('\n');
+    expect(printed).toContain('$120.00');
+    expect(printed).not.toContain('$120.00/');
+
+    const copy = await api(`/quotes/${issued.body.quote.id}/copy`, { method: 'POST', cookie });
+    expect(copy.status).toBe(200);
+    expect(copy.body.items[0]).toMatchObject({ product_id: installation.id, quantity: null });
+  });
+
+  it('copies a quote whose Product has since become Fixed Price, its Line carrying no quantity', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Now Fixed', 'lf');
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        quote_date: new Date().toISOString().slice(0, 10),
+        customer_name: 'Became Fixed Customer',
+        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 12 }],
+      },
+    });
+    expect(issued.status).toBe(201);
+    expect(issued.body.items[0]).toMatchObject({ unit: 'lf', quantity: 12 });
+
+    // The Product stops selling by the foot and starts charging a flat amount.
+    const form = new FormData();
+    form.append('name', 'Now Fixed');
+    form.append('unit', 'none');
+    form.append(
+      'materials',
+      JSON.stringify([
+        { name: 'Aluminum', sizes: [{ price_per_lf_cents: 500, gauge: '26', width_in: 5, length_ft: 5 }] },
+      ])
+    );
+    const resaved = await api(`/products/${productId}`, { method: 'PUT', form, cookie });
+    expect(resaved.status).toBe(200);
+    expect(resaved.body.unit).toBeNull();
+
+    // The copy opens rather than failing on a measure the Product no longer sells in, and its
+    // Line comes back with no quantity to carry.
+    const copy = await api(`/quotes/${issued.body.quote.id}/copy`, { method: 'POST', cookie });
+    expect(copy.status, JSON.stringify(copy.body)).toBe(200);
+    expect(copy.body.items[0]).toMatchObject({ product_id: productId, quantity: null });
+
+    // History does not move: the Issued Quote still says what it was sold at.
+    const detail = await api(`/quotes/${issued.body.quote.id}`, { cookie });
+    expect(detail.body.items[0]).toMatchObject({ unit: 'lf', quantity: 12 });
+  });
+});
+
 // --- Components through the archive and a copy (#8) -----------------------------------
 // An Issued Quote keeps each Component beneath its Product with its Unit and In Total
 // state; a Copied Quote carries them across, re-priced from today's catalog and re-flagged

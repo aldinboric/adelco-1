@@ -454,11 +454,73 @@ describe('the Unit a Product is sold in (ADR-0011)', () => {
     const adminCookie = await login('admin', 'admin');
     const refused = await createProduct(adminCookie, { name: 'Trim', unit: 'inches' });
     expect(refused.status).toBe(400);
-    expect(refused.body.error).toBe('The product unit must be Linear ft or Pieces.');
+    expect(refused.body.error).toBe('The product unit must be Linear ft, Pieces, or none at all.');
 
     const listed = await api('/products', { cookie: adminCookie });
     expect(
       (listed.body as Array<{ name: string }>).some((product) => product.name === 'Trim')
     ).toBe(false);
+  });
+
+  it('records the choice that is no Unit at all: the Product is Fixed Price', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const created = await createProduct(adminCookie, { name: 'Site Visit', unit: 'none' });
+    expect(created.status).toBe(201);
+    // The catalog records that there is no Unit, so the form reads a choice, not a blank.
+    expect(created.body.unit).toBeNull();
+
+    const listed = await api('/products', { cookie: adminCookie });
+    const row = (listed.body as Array<{ id: number; unit: string | null }>).find(
+      (p) => p.id === created.body.id
+    );
+    expect(row?.unit).toBeNull();
+
+    // Saving the Product again without touching its Unit leaves it Fixed Price.
+    const edit = new FormData();
+    edit.append('name', 'Site Visit');
+    edit.append('materials', JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 500 }]));
+    edit.append('unit', 'none');
+    const kept = await api(`/products/${created.body.id}`, {
+      method: 'PUT',
+      form: edit,
+      cookie: adminCookie,
+    });
+    expect(kept.status).toBe(200);
+    expect(kept.body.unit).toBeNull();
+
+    // And a Product that starts selling by the foot stays the same Product (GLOSSARY).
+    edit.set('unit', 'lf');
+    const measured = await api(`/products/${created.body.id}`, {
+      method: 'PUT',
+      form: edit,
+      cookie: adminCookie,
+    });
+    expect(measured.status).toBe(200);
+    expect(measured.body.unit).toBe('lf');
+  });
+
+  it('keeps a Product sold by the foot when a payload names no Unit at all', async () => {
+    const adminCookie = await login('admin', 'admin');
+    // Nothing becomes Fixed Price by a field being left out — a JSON client that says nothing,
+    // or says null, still records the foot every Product recorded before the choice carries.
+    const created = await api('/products', {
+      method: 'POST',
+      body: {
+        name: 'Delivery',
+        unit: null,
+        materials: [{ name: 'Flat', price_per_lf_cents: 4000 }],
+      },
+      cookie: adminCookie,
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.unit).toBe('lf');
+
+    const silent = await api('/products', {
+      method: 'POST',
+      body: { name: 'Silent', materials: [{ name: 'Flat', price_per_lf_cents: 4000 }] },
+      cookie: adminCookie,
+    });
+    expect(silent.status).toBe(201);
+    expect(silent.body.unit).toBe('lf');
   });
 });

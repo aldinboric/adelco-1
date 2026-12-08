@@ -13,7 +13,7 @@
 import { formatCAD, todayIsoDate } from '../shared/format.ts';
 import { sizesColumnLines } from '../shared/sizeCounts.ts';
 import { type ProductStatus, productStatus, productStatusLabel } from '../shared/preview.ts';
-import { productUnit, UNIT_WORDS } from '../shared/unit.ts';
+import { priceWords, productUnit } from '../shared/unit.ts';
 import {
   contentWidth,
   documentColours,
@@ -63,12 +63,15 @@ function sizesColumnText(p: MetalProductWithMaterials): string {
 /**
  * Per-material price lines, e.g. "Aluminum: $5.10/lf"; falls back to the product price. Each
  * figure carries its own suffix, because one Product may be sold by the foot and the next by
- * the piece (ADR-0011).
+ * the piece (ADR-0011). A Fixed Price Product's figure says so instead: a flat amount printed
+ * bare would read as a rate whose unit had been left off.
  */
 function productPriceText(p: MetalProductWithMaterials): string {
-  const per = UNIT_WORDS[productUnit(p)].perUnit;
-  if (p.materials.length === 0) return `${formatCAD(p.price_per_lf_cents)}/${per}`;
-  return p.materials.map((m) => `${m.name}: ${formatCAD(m.price_per_lf_cents)}/${per}`).join('\n');
+  const unit = productUnit(p);
+  const figure = (cents: number) =>
+    unit === null ? `${formatCAD(cents)} fixed` : `${formatCAD(cents)}${priceWords(unit).suffix}`;
+  if (p.materials.length === 0) return figure(p.price_per_lf_cents);
+  return p.materials.map((m) => `${m.name}: ${figure(m.price_per_lf_cents)}`).join('\n');
 }
 
 function productMaterialTypeText(p: MetalProductWithMaterials): string {

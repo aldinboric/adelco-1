@@ -1,5 +1,7 @@
 # A Line bills in linear feet or in pieces
 
+_Superseded in part by [ADR-0011](./0011-a-product-declares-its-unit.md): the Unit belongs to the Product now, and a Line chooses nothing._
+
 Every **Line** used to be footage, and every **Price** was per linear foot. Products that are counted rather than measured — brackets, elbows, fittings, and the **Components** that come with a fascia — could not be quoted without inventing a length. The **Unit** is now chosen per **Line**, defaulting to linear feet, and the quote's LINEAR FEET column becomes LINEAR FEET / QTY.
 
 The catalog still holds one **Price** per **Size** or **Material Type**. Nothing about the catalog changes: the same number is read per linear foot or per piece, according to the **Line** billing it. A per-product "sold by" setting was the obvious alternative and was left out on purpose — it would have added a catalog column, a migration, and a new state ("both") that the quote would then have to interpret.

@@ -4,6 +4,7 @@ import { SENIOR_DISCOUNT_PCTS } from '../../shared/seniorDiscount.ts';
 import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
 import { offeredColors } from '../../shared/productColor.ts';
 import { resolveCopiedSize } from '../../shared/size.ts';
+import { productUnit } from '../../shared/unit.ts';
 import { type AuthenticatedRequest, requireAuth, requirePermission } from '../auth.ts';
 import {
   copyProductImageToQuoteSnapshot,
@@ -388,8 +389,9 @@ export function createQuoteRouter(): Router {
           color_id: colorOk && color ? color.id : null,
           // The quantity travels, but no Unit does: a draft Line bills in the Unit its Product
           // sells in today, so a Product that changed how it sells is not grandfathered into
-          // the measure it was issued in (ADR-0011).
-          quantity: old.quantity,
+          // the measure it was issued in (ADR-0011). A Product that has since become Fixed
+          // Price has no quantity to carry, so the Line comes back without one.
+          quantity: prod && productUnit(prod) === null ? null : old.quantity,
           note: old.note ?? '',
           productIssue: productOk ? null : prod ? 'unavailable' : 'deleted',
           colorIssue: colorOk ? null : color ? 'unavailable' : 'deleted',

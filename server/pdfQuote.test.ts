@@ -487,6 +487,58 @@ describe('the Customer Quote / Invoice', () => {
     expect(page).not.toContain('15 pcs');
   });
 
+  it('prints a Fixed Price Line with a dash for its quantity and no suffix on its Price', async () => {
+    // A Product sold at a flat amount is charged once: there is no quantity to state, and a
+    // Price printed bare cannot be mistaken for a rate (ADR-0011).
+    const pdf = await buildSingleQuotePdf(
+      quote({
+        items: [
+          item(0, {
+            quantity: null,
+            unit: null,
+            product_price_per_lf_cents: 12_000,
+            line_total_cents: 12_000,
+          }),
+          item(1, { quantity: 12, unit: 'lf' }),
+        ],
+        total_cents: 19_500,
+      })
+    );
+    const page = printedText(pdf).join('\n');
+
+    expect(page).toContain('($120.00)');
+    expect(page).not.toContain('$120.00/');
+    // The only dash on the page: both Lines have a Color and neither carries a note, so
+    // nothing else prints one — the Quantity cell is where this dash stands.
+    expect(page.split('—')).toHaveLength(2);
+    // The bar still counts the Line as an item, and totals only the measure the other bills in.
+    expect(page).toContain('2 item(s)');
+    expect(page).toContain(' 12 lf');
+    expect(page).not.toContain('0 lf');
+    expect(page).not.toContain('0 pcs');
+  });
+
+  it('states the item count alone when every Line is Fixed Price', async () => {
+    const pdf = await buildSingleQuotePdf(
+      quote({
+        items: [
+          item(0, {
+            quantity: null,
+            unit: null,
+            product_price_per_lf_cents: 12_000,
+            line_total_cents: 12_000,
+          }),
+        ],
+        total_cents: 12_000,
+      })
+    );
+    const page = printedText(pdf).join('\n');
+
+    expect(page).toContain('1 item(s)');
+    // Nothing was billed in a measure, so the bar does not trail a separator into nothing.
+    expect(page).not.toMatch(/item\(s\)\s*·/);
+  });
+
   it('lines the thumbnails and the swatches up down the table, the text still centred', async () => {
     // Two Lines whose names are different lengths. Each cell is one block of a tile and the
     // text beside it, and a block centred row by row would be as wide as that row's own name —

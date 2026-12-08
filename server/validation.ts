@@ -9,7 +9,7 @@ import {
   repeatedComponentRowIndex,
 } from '../shared/quoteComponents.ts';
 import { resolvePricePerLfCents } from '../shared/size.ts';
-import { type LineUnit, productUnit, UNIT_WORDS } from '../shared/unit.ts';
+import { productUnit, type ProductUnit, UNIT_WORDS } from '../shared/unit.ts';
 import { getDb, type MetalColorRow, type MetalProductRow } from './db.ts';
 
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -113,9 +113,9 @@ export interface PricedQuoteLine {
   product_price_per_lf_cents: number;
   color_price_per_lf_cents: number;
   combined_price_per_lf_cents: number;
-  /** The Unit the Line bills in; the quantity beside it is footage, a piece count or pounds. */
-  unit: LineUnit;
-  quantity: number;
+  /** The Unit the Line bills in; the quantity beside it is footage or a piece count. Null is Fixed Price: no quantity, the Price charged once. */
+  unit: ProductUnit;
+  quantity: number | null;
   note: string | null;
   line_total_cents: number;
 }
@@ -181,16 +181,23 @@ function createLinePricer(requireAvailable: boolean) {
     // the foot (ADR-0011).
     const unit = productUnit(product);
 
-    // The quantity is read in that Unit: footage in feet, a count in pieces.
-    const quantity = Number(item.quantity);
-    if (!Number.isFinite(quantity) || quantity <= 0 || quantity > MAX_LINE_QUANTITY) {
-      throw new ValidationError(
-        `Every quote line must have ${UNIT_WORDS[unit].quantityLabel} between 0 and ${MAX_LINE_QUANTITY}.`
-      );
-    }
-    // A piece is a whole thing: half a bracket is a length someone typed into the wrong Unit.
-    if (UNIT_WORDS[unit].whole && !Number.isInteger(quantity)) {
-      throw new ValidationError('Every quote line billed in pieces must have a whole number of pieces.');
+    // The quantity is read in that Unit: footage in feet, a count in pieces. A Fixed Price
+    // Line has none at all, and one a payload sends is ignored rather than refused — a Copied
+    // Quote whose Product has since become Fixed Price opens with no quantity, instead of
+    // failing over a measure its Product no longer sells in.
+    let quantity: number | null = null;
+    if (unit !== null) {
+      const typed = Number(item.quantity);
+      if (!Number.isFinite(typed) || typed <= 0 || typed > MAX_LINE_QUANTITY) {
+        throw new ValidationError(
+          `Every quote line must have ${UNIT_WORDS[unit].quantityLabel} between 0 and ${MAX_LINE_QUANTITY}.`
+        );
+      }
+      // A piece is a whole thing: half a bracket is a length someone typed into the wrong Unit.
+      if (UNIT_WORDS[unit].whole && !Number.isInteger(typed)) {
+        throw new ValidationError('Every quote line billed in pieces must have a whole number of pieces.');
+      }
+      quantity = typed;
     }
 
     // A Product offers its own Colors (ADR-0009): a Line may name only one of them, and a

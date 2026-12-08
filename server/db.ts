@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
-import type { LineUnit } from '../shared/unit.ts';
+import type { ProductUnit } from '../shared/unit.ts';
 
 export const DATA_DIR = process.env.ADELCO_DATA_DIR?.trim()
   ? path.resolve(process.env.ADELCO_DATA_DIR.trim())
@@ -27,8 +27,8 @@ export interface MetalProductRow {
   id: number;
   name: string;
   image_path: string | null;
-  /** The measure the Product is sold in (ADR-0011); every Line that quotes it bills in it. */
-  unit: LineUnit;
+  /** The measure the Product is sold in (ADR-0011); null is no measure at all: Fixed Price. */
+  unit: ProductUnit;
   material_type: string | null;
   price_per_lf_cents: number;
   is_available: number;
@@ -121,9 +121,9 @@ export interface IssuedQuoteItemRow {
   product_price_per_lf_cents: number;
   color_price_per_lf_cents: number;
   combined_price_per_lf_cents: number;
-  /** The Unit the Line was sold in; `quantity` holds footage, a piece count or pounds by it. */
-  unit: LineUnit;
-  quantity: number;
+  /** The Unit the Line was sold in; null is Fixed Price, where `quantity` is null too. */
+  unit: ProductUnit;
+  quantity: number | null;
   note: string | null;
   line_total_cents: number;
   /**

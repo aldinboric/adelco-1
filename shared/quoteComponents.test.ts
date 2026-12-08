@@ -97,8 +97,12 @@ describe('a Component row in the window, read as one sentence', () => {
     expect(componentRowProblem({ ...complete, quantity: 2.5, unit: 'lf' })).toBeNull();
   });
 
-  it('gives the reason on its own, so a Line can name its Component instead of a row', () => {
-    const gaps = {
+  it('wants no quantity of a Fixed Price part, whose Price is charged once (ADR-0011)', () => {
+    expect(componentRowProblem({ ...complete, quantity: 0, unit: null })).toBeNull();
+    expect(componentRowProblem({ ...complete, quantity: 2.5, unit: null })).toBeNull();
+  });
+
+  it('gives the reason on its own, so a Line can name its Component instead of a row', () => {    const gaps = {
       materialType: 'Steel',
       sizeCount: 1,
       sizeId: 11,

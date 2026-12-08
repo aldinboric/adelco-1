@@ -1,6 +1,6 @@
 # AdelCo Catalog & Quotes
 
-A catalog of products — metal or otherwise — sold by the foot or by the piece, and the customer quotes assembled from them.
+A catalog of products — metal or otherwise — sold by the foot, by the piece, by the pound, or at a **Fixed Price**, and the customer quotes assembled from them.
 
 ## Language
 
@@ -36,12 +36,16 @@ A **Customer Quote** adds only **Components** the **Product** itself declares.
 _Avoid_: Kit, Assembly, BOM, Bundle
 
 **Unit**:
-The measure a **Line** counts in: linear feet or pieces.
-A **Price** is read per linear foot or per piece according to the **Unit** of the **Line** billing it.
-_Avoid_: Measure, Mode, Basis, Quantity type
+The measure the **Product** is sold in: linear feet, pieces, or pounds.
+Chosen on the **Product** when it is added; every **Line** that quotes it counts in it and no **Line** may choose another.
+_Avoid_: Measure, Mode, Basis, Quantity type, Sold by
+
+**Fixed Price**:
+The state of a **Product** that declares no **Unit**: its **Line** has no quantity, and its **Price** is charged once rather than per unit.
+_Avoid_: Flat fee, Flat rate, Lump sum, No quantity
 
 **Price**:
-The amount charged per **Unit**. A **Size**'s **Price** wins; a **Material Type**'s **Price** covers its **Sizes** when it has none.
+The amount charged per **Unit**, or the amount charged once for a **Fixed Price** **Product**. A **Size**'s **Price** wins; a **Material Type**'s **Price** covers its **Sizes** when it has none.
 _Avoid_: Rate, Cost, Unit price
 
 **Currency**:
@@ -87,12 +91,12 @@ A quote under construction from the catalog. Becomes an **Issued Quote** once is
 _Avoid_: Draft order, Basket
 
 **Copied Quote**:
-A **Customer Quote** started from an **Issued Quote** by copying it: its **Lines** carry over, but each **Size** is re-resolved and each **Price** read from today's catalog, so a **Copied Quote** may cost more or less than the quote it came from.
+A **Customer Quote** started from an **Issued Quote** by copying it: its **Lines** carry over, but each **Size** is re-resolved and each **Price** and **Unit** read from today's catalog, so a **Copied Quote** may cost more or less than the quote it came from, or stop charging a quantity the catalog no longer sells that way.
 **Components** carry over with their **Product**, re-resolved the same way, even when the catalog no longer declares them.
 _Avoid_: Duplicate, Clone, Re-issue
 
 **Issued Quote**:
-A numbered quote that snapshots what was chosen at issue time: for each **Line** its **Product**, **Material Type**, **Size**, **Color** when one was offered, **Unit**, quantity, and **Price**, with its **Components** beneath it.
+A numbered quote that snapshots what was chosen at issue time: for each **Line** its **Product**, **Material Type**, **Size**, **Color** when one was offered, **Price**, and — unless the **Product** is **Fixed Price** — its **Unit** and quantity, with its **Components** beneath it.
 Also called an **Invoice** on the printed document.
 _Avoid_: Order
 
@@ -102,7 +106,7 @@ A **Customer Quote** has none; its documents print `DRAFT` in its place.
 _Avoid_: Reference, Quote ID, Ticket
 
 **Line**:
-One row of a **Customer Quote**: a **Product**, **Material Type**, a **Size** when the type has any, a **Color** when the **Product** offers one, a quantity in its **Unit**, and an optional free-text note printed beside it.
+One row of a **Customer Quote**: a **Product**, **Material Type**, a **Size** when the type has any, a **Color** when the **Product** offers one, a quantity in its **Product**'s **Unit** — or none at all when the **Product** is **Fixed Price** — and an optional free-text note printed beside it.
 A **Component**'s **Line** sits beneath its **Product**'s and carries no note.
 _Avoid_: Item, Row, Entry
 

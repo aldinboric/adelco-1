@@ -17,7 +17,12 @@ import { formatCAD, splitCAD, todayIsoDate } from '../shared/format.ts';
 import { formatDownPaymentPct } from '../shared/downPayment.ts';
 import { type GrandTotalLine, seniorDiscountLines } from '../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../shared/size.ts';
-import { formatLineQuantity, formatQuantityTotals, UNIT_WORDS, type LineUnit } from '../shared/unit.ts';
+import {
+  formatLineQuantity,
+  formatQuantityTotals,
+  priceWords,
+  type ProductUnit,
+} from '../shared/unit.ts';
 import {
   componentBlockHeight,
   contentWidth,
@@ -202,9 +207,9 @@ export interface ExportQuotePayload {
     product_price_per_lf_cents: number;
     color_price_per_lf_cents: number;
     combined_price_per_lf_cents: number;
-    /** The Unit the Line bills in; the quantity beside it is footage, a piece count or pounds. */
-    unit: LineUnit;
-    quantity: number;
+    /** The Unit the Line bills in; null is Fixed Price, with no quantity and the Price charged once. */
+    unit: ProductUnit;
+    quantity: number | null;
     note?: string | null;
     line_total_cents: number;
     /** True when this row is a Component of the Line above it; its number reads `1.1`. */
@@ -378,11 +383,12 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
 
   /**
    * A Line's Price as the document states it: one figure, read per the Unit its Product is
-   * sold in, so a piece count is never priced by the foot (ADR-0011). The cell's fitting and
-   * the page read the same string.
+   * sold in, so a piece count is never priced by the foot (ADR-0011). A Fixed Price Line has
+   * no suffix, since a flat amount is not per anything. The cell's fitting and the page read
+   * the same string.
    */
   const pricePerUnitText = (it: ExportQuotePayload['items'][number]): string =>
-    `(${formatCAD(it.product_price_per_lf_cents)}/${UNIT_WORDS[it.unit].perUnit})`;
+    `(${formatCAD(it.product_price_per_lf_cents)}${priceWords(it.unit).suffix})`;
 
   /**
    * The lines a Line's Product cell sets beside its thumbnail, and a Color cell beside its
@@ -436,7 +442,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     ];
   };
 
-  /** A Line's quantity as the table prints it, in the Unit it bills in. */
+  /** A Line's quantity as the table prints it, in the Unit it bills in — or the dash a Fixed Price Line takes instead. */
   const quantityText = (it: ExportQuotePayload['items'][number]): string =>
     formatLineQuantity(it.quantity, it.unit);
 
@@ -889,12 +895,19 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   // and reduced amount beneath the Grand Total when one was agreed. It is the table's closing
   // block — the room above was reserved with the last Line, so it is drawn here, whole.
   // ------------------------------------------------------------------
+  // What the bar says about the table: how many items it holds, and the Units their quantities
+  // were billed in — never added across those Units.
+  const itemCount = `${productNumber} item(s)`;
+  const unitTotalsText = formatQuantityTotals(
+    quote.items.map((it) => ({ quantity: it.quantity, unit: it.unit }))
+  );
+
   const bar: DocumentTotalsBar = {
-    // The count is of Products: a Component is a part of the Line above it, not an item. The
-    // footage and piece totals still take every row, since a part is supplied like any other.
-    summary: `${productNumber} item(s)  ·  ${formatQuantityTotals(
-      quote.items.map((it) => ({ quantity: it.quantity, unit: it.unit }))
-    )}`,
+    // The count is of Products: a Component is a part of the Line above it, not an item, while
+    // a Fixed Price Line counts like any other. The footage and piece totals still take every
+    // Component, since a part is supplied like any other — and take no Fixed Price Line, which
+    // has no measure to be filed under.
+    summary: [itemCount, unitTotalsText].filter(Boolean).join('  ·  '),
     lines: grandTotalLines,
   };
   const totals = drawTotalsBar(doc, bar, y, contentBottom, { amountRight: totalFigureRight });

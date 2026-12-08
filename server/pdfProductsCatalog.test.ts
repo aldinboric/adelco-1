@@ -141,8 +141,22 @@ describe('the Products catalog', () => {
     expect(text).toContain('$4.25/pc');
   });
 
-  it('keeps a Product with more Material Types than a page holds inside the bottom margin', async () => {
-    // The row grows to fit its cells but never past the page: the cell text is cut to the
+  it('marks a Fixed Price Product’s figure as fixed, so a flat amount is not read as a rate', async () => {
+    const pdf = await buildProductsPdf([
+      // No Unit at all: the Product is Fixed Price, and its figure says so instead of carrying
+      // a suffix nobody could name (ADR-0011).
+      product(0, { name: 'Installation', unit: null, materials: [materialType(1, 'Standard', 0)] }),
+      product(1, { name: 'Fascia', materials: [materialType(2, 'Aluminum', 1)] }),
+    ]);
+    const text = printedText(pdf).join('\n');
+
+    expect(text).toContain('Standard: $5.11 fixed');
+    // The measured Product keeps its suffix, so the two are told apart at a glance.
+    expect(text).toContain('Aluminum: $5.12/lf');
+    expect(text).not.toContain('$5.11/');
+  });
+
+  it('keeps a Product with more Material Types than a page holds inside the bottom margin', async () => {    // The row grows to fit its cells but never past the page: the cell text is cut to the
     // band and ellipsised instead of running under the footer.
     const manyMaterials = Array.from({ length: 40 }, (_, i) =>
       materialType(i + 1, `Material ${i + 1}`, 6)

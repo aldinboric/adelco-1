@@ -10,7 +10,7 @@ import {
   repeatedComponentRowIndex,
 } from '../../shared/quoteComponents.ts';
 import { formatSizeLabel } from '../../shared/size.ts';
-import { productUnit, UNIT_WORDS } from '../../shared/unit.ts';
+import { NO_QUANTITY, productUnit, UNIT_WORDS } from '../../shared/unit.ts';
 import type { MetalColor, MetalProduct, QuoteDraftComponent } from '../types';
 import { componentNameLabel } from '../utils/components';
 
@@ -238,7 +238,7 @@ export function QuoteComponentsModal({
         material_type: row.materialType.trim(),
         size_id: row.sizeId,
         color_id: row.colorId,
-        quantity_input: String(Number(row.quantityInput)),
+        quantity_input: rowUnit(row) === null ? '' : String(Number(row.quantityInput)),
         in_total: row.inTotal,
       });
     }
@@ -294,7 +294,8 @@ export function QuoteComponentsModal({
                     const materials = product?.materials ?? [];
                     const material = materials.find((m) => m.name === row.materialType.trim()) ?? null;
                     const sizes = material?.sizes ?? [];
-                    const unitWords = UNIT_WORDS[rowUnit(row)];
+                    const unit = rowUnit(row);
+                    const unitWords = unit === null ? null : UNIT_WORDS[unit];
 
                     return (
                       <tr key={row.key} className={disabled ? 'bg-slate-50/80' : 'bg-white'}>
@@ -383,28 +384,39 @@ export function QuoteComponentsModal({
                         </td>
 
                         <td className="px-3 py-2 align-top text-left">
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="number"
-                              step={unitWords.whole ? '1' : '0.01'}
-                              min={unitWords.whole ? '1' : '0.01'}
-                              value={row.quantityInput}
-                              disabled={disabled}
-                              onChange={(e) => updateRow(row.key, { quantityInput: e.target.value })}
-                              placeholder={unitWords.whole ? '0' : '0.00'}
-                              aria-label={`Quantity for ${name}`}
-                              className="block w-20 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
-                            />
-                            {/* The Component's own Product says how it is sold. */}
+                          {unitWords === null ? (
+                            // A Fixed Price part has no quantity to type: its Price is charged
+                            // once, so the cell says so and takes nothing (ADR-0011).
                             <span
-                              className={`text-xs font-medium ${
-                                disabled ? 'text-slate-400' : 'text-slate-600'
-                              }`}
-                              title={`This component is sold in ${unitWords.choice}`}
+                              className="text-xs text-slate-400"
+                              title="This component is sold at a fixed price"
                             >
-                              {unitWords.choice}
+                              {NO_QUANTITY}
                             </span>
-                          </div>
+                          ) : (
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                step={unitWords.whole ? '1' : '0.01'}
+                                min={unitWords.whole ? '1' : '0.01'}
+                                value={row.quantityInput}
+                                disabled={disabled}
+                                onChange={(e) => updateRow(row.key, { quantityInput: e.target.value })}
+                                placeholder={unitWords.whole ? '0' : '0.00'}
+                                aria-label={`Quantity for ${name}`}
+                                className="block w-20 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                              />
+                              {/* The Component's own Product says how it is sold. */}
+                              <span
+                                className={`text-xs font-medium ${
+                                  disabled ? 'text-slate-400' : 'text-slate-600'
+                                }`}
+                                title={`This component is sold in ${unitWords.choice}`}
+                              >
+                                {unitWords.choice}
+                              </span>
+                            </div>
+                          )}
                         </td>
 
                         <td className="px-3 py-2 align-top text-center">

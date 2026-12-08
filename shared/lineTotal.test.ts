@@ -26,4 +26,9 @@ describe('a Line total', () => {
   it('contributes nothing for a Line with no Price to bill at', () => {
     expect(lineTotalCents({ quantity: 12, pricePerUnitCents: null })).toBe(0);
   });
+
+  it('charges a Fixed Price Line its Price once, since it has no quantity to multiply', () => {
+    // A Product sold at a flat $120.00 is $120.00, whatever anyone typed beside it.
+    expect(lineTotalCents({ quantity: null, pricePerUnitCents: 12_000 })).toBe(12_000);
+  });
 });

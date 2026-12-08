@@ -20,6 +20,8 @@ let downpipesWithGeneralPriceId: number;
 let panelWithoutMaterialsId: number;
 let bracketsId: number;
 let bracketSizeId: number;
+let fixedPriceId: number;
+let fixedPriceSizeId: number;
 
 beforeAll(async () => {
   const dbModule = await import('./db.ts');
@@ -122,6 +124,43 @@ beforeAll(async () => {
   db.prepare(
     'INSERT INTO product_components (parent_product_id, component_product_id, sort_order, created_at) VALUES (?, ?, 0, ?)'
   ).run(fasciaWithMaterialId, bracketsId, now);
+
+  // A Product sold at a flat amount: it declares no Unit at all, which is what Fixed Price is
+  // (ADR-0011). Its Material Types carry the Prices, one of them with a Size of its own, so the
+  // ladder still decides the figure — the difference is that the figure is the whole total. It
+  // is declared as a Component too, since a Component is a Product and may be Fixed Price.
+  fixedPriceId = Number(
+    db
+      .prepare(
+        'INSERT INTO metal_products (name, image_path, unit, price_per_lf_cents, is_available, is_component, sort_order, created_at) VALUES (?, NULL, NULL, ?, 1, 1, 4, ?)'
+      )
+      .run('Installation', 0, now).lastInsertRowid
+  );
+  db.prepare(
+    `INSERT INTO product_materials (product_id, name, price_per_lf_cents, sort_order, created_at)
+     VALUES (?, 'Callout', 12000, 0, ?)`
+  ).run(fixedPriceId, now);
+  // A second Material Type carrying a Size at a Price of its own, so the ladder is exercised
+  // on a Fixed Price Product exactly as it is on any other.
+  const installationSizedId = Number(
+    db
+      .prepare(
+        `INSERT INTO product_materials (product_id, name, price_per_lf_cents, sort_order, created_at)
+         VALUES (?, 'Sized', 12000, 1, ?)`
+      )
+      .run(fixedPriceId, now).lastInsertRowid
+  );
+  fixedPriceSizeId = Number(
+    db
+      .prepare(
+        `INSERT INTO product_material_sizes (material_id, price_per_lf_cents, width_in, gauge, length_ft, sort_order, created_at)
+         VALUES (?, 15000, 1, NULL, NULL, 0, ?)`
+      )
+      .run(installationSizedId, now).lastInsertRowid
+  );
+  db.prepare(
+    'INSERT INTO product_components (parent_product_id, component_product_id, sort_order, created_at) VALUES (?, ?, 1, ?)'
+  ).run(fasciaWithMaterialId, fixedPriceId, now);
 });
 
 afterAll(() => {
@@ -330,6 +369,77 @@ describe("a Line's Unit", () => {
 
     expect(items[0].unit).toBe('lf');
     expect(items[0].line_total_cents).toBe(5_000);
+  });
+});
+
+describe('quoting a Fixed Price Product', () => {
+  it('charges its Price once, with no quantity involved, and records none', () => {
+    const { items, totalCents } = validateAndBuildQuoteLines(
+      [quoteLine(fixedPriceId, { material_type: 'Callout', quantity: null })],
+      { requireAvailable: true }
+    );
+
+    // $120.00 is the whole total of the Line, not a rate: nothing multiplies it.
+    expect(items[0].unit).toBeNull();
+    expect(items[0].quantity).toBeNull();
+    expect(items[0].product_price_per_lf_cents).toBe(12_000);
+    expect(items[0].line_total_cents).toBe(12_000);
+    expect(totalCents).toBe(12_000);
+  });
+
+  it('ignores a quantity a screen sends, so a Copied Quote opens instead of failing', () => {
+    // The Product changed how it sells since the quote was issued; the Line must still issue
+    // rather than be refused for a quantity it no longer has anywhere to put.
+    const { items, totalCents } = validateAndBuildQuoteLines(
+      [quoteLine(fixedPriceId, { material_type: 'Callout', quantity: 4 })],
+      { requireAvailable: true }
+    );
+
+    expect(items[0].quantity).toBeNull();
+    expect(items[0].line_total_cents).toBe(12_000);
+    expect(totalCents).toBe(12_000);
+  });
+
+  it("prices from the chosen Size's Price, exactly as a measured Product does", () => {
+    const { items } = validateAndBuildQuoteLines(
+      [quoteLine(fixedPriceId, { material_type: 'Sized', size_id: fixedPriceSizeId })],
+      { requireAvailable: true }
+    );
+
+    // The Size's $150.00 wins over its Material Type's $120.00, read once rather than per foot.
+    expect(items[0].product_price_per_lf_cents).toBe(15_000);
+    expect(items[0].line_total_cents).toBe(15_000);
+    expect(items[0].quantity).toBeNull();
+  });
+
+  it('lists a Fixed Price Component, and charges it only when it is Include in Price', () => {
+    const component = {
+      product_id: fixedPriceId,
+      material_type: 'Callout',
+      color_id: colorId,
+    };
+    const fascia = quoteLine(fasciaWithMaterialId, {
+      material_type: 'Aluminum',
+      size_id: size5x5Id,
+      quantity: 10,
+    });
+
+    const excluded = validateAndBuildQuoteLines(
+      [{ ...fascia, components: [{ ...component }] }],
+      { requireAvailable: true }
+    );
+    // 10 lf of Fascia at $5.00 is $50.00; the installation is listed at its own flat Price
+    // and stays out of the Grand Total, as every Component does until it is Include in Price.
+    expect(excluded.items[0].components[0].unit).toBeNull();
+    expect(excluded.items[0].components[0].quantity).toBeNull();
+    expect(excluded.items[0].components[0].line_total_cents).toBe(12_000);
+    expect(excluded.totalCents).toBe(5_000);
+
+    const included = validateAndBuildQuoteLines(
+      [{ ...fascia, components: [{ ...component, in_total: true }] }],
+      { requireAvailable: true }
+    );
+    expect(included.totalCents).toBe(17_000);
   });
 });
 

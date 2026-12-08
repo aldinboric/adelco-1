@@ -28,10 +28,13 @@ import { sizesColumnLines, sizeCountLabel } from '../../shared/sizeCounts.ts';
 import { validateSize, type SizePayload } from '../../shared/sizeValidation.ts';
 import {
   DEFAULT_LINE_UNIT,
-  LINE_UNITS,
-  type LineUnit,
   parseProductUnit,
-  UNIT_WORDS,
+  priceWords,
+  PRODUCT_UNIT_CHOICES,
+  productUnit,
+  type ProductUnit,
+  unitChoiceLabel,
+  unitChoiceValue,
 } from '../../shared/unit.ts';
 import { ConfirmModal } from './ConfirmModal';
 import { ExportPdfButton } from './ExportPdfButton';
@@ -172,8 +175,9 @@ export function MetalProductsView({
   const [editingProduct, setEditingProduct] = useState<MetalProduct | null>(null);
   const [nameInput, setNameInput] = useState('');
   // How the Product is sold, asked directly under its name (ADR-0011). A Product recorded
-  // before it could say was sold by the foot, which is what the form opens on.
-  const [unitInput, setUnitInput] = useState<LineUnit>(DEFAULT_LINE_UNIT);
+  // before it could say was sold by the foot, which is what the form opens on; the choice that
+  // is no Unit at all is Fixed Price.
+  const [unitInput, setUnitInput] = useState<ProductUnit>(DEFAULT_LINE_UNIT);
   const [materialRows, setMaterialRows] = useState<MaterialRowDraft[]>([]);
   // The two facts a Product's Components need: whether this one may be included elsewhere, and
   // which Products it includes. Both are saved whole, so removing one is a save like any other.
@@ -209,6 +213,13 @@ export function MetalProductsView({
   } = useReorderableList(products, '/api/products/reorder', 'Product', canReorder, onOrderSaved, onNotify);
 
   const isModalOpen = addModalOpen || editingProduct !== null;
+  // What a Price is called for the Unit chosen: "Price per lf", or simply "Price" when the
+  // Product is Fixed Price and its figure is charged once.
+  const moneyWords = priceWords(unitInput);
+  // What the field writes after a figure: the Unit it is per, or the word that says it is per
+  // nothing at all — a flat amount with the suffix slot left empty would read as an oversight.
+  const suffixText = unitInput === null ? moneyWords.label : moneyWords.suffix;
+  const pricePadding = unitInput === null ? 'pr-12' : 'pr-8';
 
   // Nothing named: the save creates a Preview, which is an explicit action, never a silent save.
   const willSaveAsPreview = materialRows.every(isEmptyMaterialRow);
@@ -249,7 +260,7 @@ export function MetalProductsView({
     setAddModalOpen(false);
     setEditingProduct(product);
     setNameInput(product.name);
-    setUnitInput(product.unit);
+    setUnitInput(productUnit(product));
     const productPrice = centsToDollarsInput(product.price_per_lf_cents);
     const mats = product.materials ?? [];
     const rows: MaterialRowDraft[] =
@@ -476,7 +487,7 @@ export function MetalProductsView({
       const priceCents = materialTypePriceCents(sizes, dollarsInputToCents(row.price));
       if (priceCents === null) {
         setFormError(
-          `Material type "${name}" needs a valid non-negative price per ${UNIT_WORDS[unitInput].perUnit}.`
+          `Material type "${name}" needs a valid non-negative ${moneyWords.label.toLowerCase()}.`
         );
         return;
       }
@@ -488,8 +499,9 @@ export function MetalProductsView({
     try {
       const formData = new FormData();
       formData.append('name', trimmedName);
-      // How the Product is sold travels with its name, whole on every save.
-      formData.append('unit', unitInput);
+      // How the Product is sold travels with its name, whole on every save: a measure, or the
+      // choice that names none, which the catalog records as Fixed Price.
+      formData.append('unit', unitChoiceValue(unitInput));
       formData.append('materials', JSON.stringify(materialsPayload));
       // Both facts are sent whole on every save, so unchecking or removing one is recorded.
       formData.append('is_component', isComponent ? 'true' : 'false');
@@ -872,16 +884,17 @@ export function MetalProductsView({
                     </label>
                     <select
                       id="product-unit"
-                      value={unitInput}
-                      onChange={(e) =>
-                        setUnitInput(parseProductUnit(e.target.value) ?? DEFAULT_LINE_UNIT)
-                      }
+                      value={unitChoiceValue(unitInput)}
+                      onChange={(e) => {
+                        const chosen = parseProductUnit(e.target.value);
+                        if (chosen.ok) setUnitInput(chosen.unit);
+                      }}
                       title="What this product is sold in"
                       className="ui-input"
                     >
-                      {LINE_UNITS.map((unit) => (
-                        <option key={unit} value={unit}>
-                          {UNIT_WORDS[unit].choice}
+                      {PRODUCT_UNIT_CHOICES.map((unit) => (
+                        <option key={unitChoiceValue(unit)} value={unitChoiceValue(unit)}>
+                          {unitChoiceLabel(unit)}
                         </option>
                       ))}
                     </select>
@@ -958,13 +971,14 @@ export function MetalProductsView({
                                     value={row.price}
                                     onChange={(e) => updateMaterialRow(row.key, { price: e.target.value })}
                                     placeholder="0.00"
-                                    title={`Price per ${UNIT_WORDS[unitInput].perUnit} for this material`}
-                                    aria-label={`Price per ${UNIT_WORDS[unitInput].perUnit} for material #${idx + 1}`}
-                                    className="w-full rounded-lg border border-slate-300/90 bg-white py-1.5 pl-5 pr-8 text-right font-mono text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
+                                    title={`${moneyWords.label} for this material`}
+                                    aria-label={`${moneyWords.label} for material #${idx + 1}`}
+                                    className={`w-full rounded-lg border border-slate-300/90 bg-white py-1.5 pl-5 ${pricePadding} text-right font-mono text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none`}
                                   />
-                                  {/* The Unit this Price is per, written where it is charged. */}
+                                  {/* The Unit this Price is per, or the word that says it is per
+                                      nothing, written where it is charged. */}
                                   <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[10px] text-slate-400">
-                                    /{UNIT_WORDS[unitInput].perUnit}
+                                    {suffixText}
                                   </span>
                                 </div>
                               )}
@@ -1050,13 +1064,14 @@ export function MetalProductsView({
                                           updateSizeRow(row.key, size.key, { price: e.target.value })
                                         }
                                         placeholder="0.00"
-                                        title={`Price per ${UNIT_WORDS[unitInput].perUnit} for this size`}
-                                        aria-label={`Price per ${UNIT_WORDS[unitInput].perUnit} for size #${sizeIdx + 1} of material #${idx + 1}`}
-                                        className="w-full rounded-lg border border-slate-300/90 bg-white py-1 pl-5 pr-8 text-right font-mono text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
+                                        title={`${moneyWords.label} for this size`}
+                                        aria-label={`${moneyWords.label} for size #${sizeIdx + 1} of material #${idx + 1}`}
+                                        className={`w-full rounded-lg border border-slate-300/90 bg-white py-1 pl-5 ${pricePadding} text-right font-mono text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none`}
                                       />
-                                      {/* The Unit this Price is per, written where it is charged. */}
+                                      {/* The Unit this Price is per, or the word that says it is
+                                          per nothing, written where it is charged. */}
                                       <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[10px] text-slate-400">
-                                        /{UNIT_WORDS[unitInput].perUnit}
+                                        {suffixText}
                                       </span>
                                     </div>
                                     <button

@@ -83,7 +83,8 @@ interface CopyQuoteApiResponse {
     material_type: string;
     sizeResolution: CopiedSizeResolution;
     color_id: number | null;
-    quantity: number;
+    /** Null when the Product is Fixed Price: such a Line has no quantity to carry. */
+    quantity: number | null;
     note: string;
     productIssue: 'unavailable' | 'deleted' | null;
     colorIssue: 'unavailable' | 'deleted' | null;
@@ -96,7 +97,7 @@ interface CopyQuoteApiResponse {
       material_type: string;
       size_id: number | null;
       color_id: number | null;
-      quantity: number;
+      quantity: number | null;
       in_total: boolean;
       productIssue: 'unavailable' | 'deleted' | null;
       fallbackProductName: string;
@@ -418,8 +419,9 @@ export default function App() {
         sizeResolution: item.sizeResolution,
         color_id: item.color_id,
         // The quantity comes across; the Unit is read from today's Product instead, so a
-        // Product that changed how it sells reprices honestly (ADR-0011).
-        quantity_input: String(item.quantity),
+        // Product that changed how it sells reprices honestly (ADR-0011). A Product that has
+        // become Fixed Price carries no quantity, so the row opens with an empty one.
+        quantity_input: item.quantity === null ? '' : String(item.quantity),
         note_input: item.note ?? '',
         // The Components come across under the Product that carried them, re-read from
         // today's catalog and flagged like any Line — never flattened into Lines of their own.
@@ -428,7 +430,7 @@ export default function App() {
           material_type: component.material_type ?? '',
           size_id: component.size_id,
           color_id: component.color_id,
-          quantity_input: String(component.quantity),
+          quantity_input: component.quantity === null ? '' : String(component.quantity),
           in_total: component.in_total,
           // Why the catalog could not re-link the Component, so the row says Unavailable
           // rather than claiming a withheld Product was deleted.

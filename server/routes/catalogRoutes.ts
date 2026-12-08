@@ -38,7 +38,7 @@ import {
   parseColorIdsInput,
   replaceProductColors,
 } from '../productColors.ts';
-import { LINE_UNITS, type LineUnit, parseProductUnit, UNIT_WORDS } from '../../shared/unit.ts';
+import { parseProductUnit, type ProductUnit } from '../../shared/unit.ts';
 import {
   normalizeHex,
   paramAsString,
@@ -189,8 +189,8 @@ function parseColorInput(body: unknown): { ok: true; value: ColorInput } | { ok:
 
 interface ProductInput {
   name: string;
-  /** The measure the Product is sold in (ADR-0011); a payload naming none sells by the foot. */
-  unit: LineUnit;
+  /** The measure the Product is sold in (ADR-0011); null is no Unit at all: Fixed Price. */
+  unit: ProductUnit;
   materialType: string;
   /** Null when the form sends none: the legacy product-level price is then left as recorded. */
   priceCents: number | null;
@@ -215,8 +215,9 @@ function parseProductInput(req: Request): { ok: true; value: ProductInput } | { 
   const materialType = typeof b.material_type === 'string' ? b.material_type.trim().slice(0, 200) : '';
   // A Product says how it is sold; absent sells by the foot, which is every Product the
   // catalog already holds, and a measure the app does not sell in is refused rather than
-  // silently recorded as linear feet (ADR-0011).
-  const unit = parseProductUnit(b.unit);
+  // silently recorded as linear feet (ADR-0011). The choice that names no measure — or the
+  // null the catalog echoes back — is Fixed Price, which the catalog records as no Unit.
+  const parsedUnit = parseProductUnit(b.unit);
   // ADR-0001: prices live on Material Types and Sizes, so the form no longer asks for one.
   // The legacy column is still accepted, but only written when a value is actually sent.
   const priceProvided =
@@ -228,12 +229,7 @@ function parseProductInput(req: Request): { ok: true; value: ProductInput } | { 
   const saveAsPreview = b.saveAsPreview === true || b.saveAsPreview === 'true';
 
   if (!name) return { ok: false, error: 'Product name is required.' };
-  if (!unit) {
-    return {
-      ok: false,
-      error: `The product unit must be ${LINE_UNITS.map((u) => UNIT_WORDS[u].choice).join(' or ')}.`,
-    };
-  }
+  if (!parsedUnit.ok) return { ok: false, error: parsedUnit.error };
   if (priceProvided && priceCents === null) {
     return { ok: false, error: 'Valid non-negative price per linear ft is required.' };
   }
@@ -267,7 +263,7 @@ function parseProductInput(req: Request): { ok: true; value: ProductInput } | { 
     ok: true,
     value: {
       name,
-      unit,
+      unit: parsedUnit.unit,
       materialType,
       priceCents,
       removeImage,

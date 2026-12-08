@@ -3,7 +3,7 @@
 // Material Type, Size or Color differs: an otherwise identical row is the same part, and
 // billing it twice is the accident this rule exists to prevent (ADR-0005).
 
-import { type LineUnit, UNIT_WORDS } from './unit.ts';
+import { type ProductUnit, UNIT_WORDS } from './unit.ts';
 
 /**
  * What identifies a Component row: the part it names, and the three choices that make it a
@@ -76,8 +76,9 @@ export interface ComponentRowChoices {
    * is held to the rule it has always been held to.
    */
   colorRequired?: boolean;
-  quantity: number;
-  unit: LineUnit;
+  /** The quantity read in that Unit, or null when the part is Fixed Price and has none. */
+  quantity: number | null;
+  unit: ProductUnit;
 }
 
 /**
@@ -104,10 +105,13 @@ export function componentRowReason(row: ComponentRowGaps): string | null {
   if (row.materialType.trim() === '') return 'choose a Material Type.';
   if (row.sizeCount > 0 && row.sizeId === null) return 'choose a Size.';
   if (row.colorRequired !== false && row.colorId === null) return 'choose a Color.';
-  if (!Number.isFinite(row.quantity) || row.quantity <= 0) {
+  // A Fixed Price part is charged its Price once, so it has no quantity to be missing.
+  if (row.unit === null) return null;
+  const quantity = row.quantity;
+  if (quantity === null || !Number.isFinite(quantity) || quantity <= 0) {
     return 'enter a quantity greater than 0.';
   }
-  if (UNIT_WORDS[row.unit].whole && !Number.isInteger(row.quantity)) {
+  if (UNIT_WORDS[row.unit].whole && !Number.isInteger(quantity)) {
     return 'enter a whole number of pieces.';
   }
   return null;

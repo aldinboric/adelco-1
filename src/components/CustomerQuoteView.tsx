@@ -24,7 +24,13 @@ import {
   seniorDiscountLines,
 } from '../../shared/seniorDiscount.ts';
 import { formatSizeLabel, noSizeResolution, resolvePricePerLfCents } from '../../shared/size.ts';
-import { formatQuantityTotals, productUnit, UNIT_WORDS } from '../../shared/unit.ts';
+import {
+  formatQuantityTotals,
+  NO_QUANTITY,
+  priceWords,
+  productUnit,
+  UNIT_WORDS,
+} from '../../shared/unit.ts';
 import type {
   IssuedQuoteDetail,
   MetalColor,
@@ -280,14 +286,20 @@ export function CustomerQuoteView({
     const pricePerUnitCents =
       productUsable && colorSettled && basePriceCents !== null ? basePriceCents : null;
 
-    // The quantity is read in the Product's Unit: footage in feet, a count in pieces.
+    // The quantity is read in the Product's Unit: footage in feet, a count in pieces. A Product
+    // that declares no Unit is Fixed Price: its Line has no quantity at all (ADR-0011).
     const unit = productUnit(product);
     const parsedQuantity = Number(item.quantity_input);
-    const validQuantity =
-      Number.isFinite(parsedQuantity) && parsedQuantity > 0 ? parsedQuantity : 0;
+    const quantity =
+      unit === null
+        ? null
+        : Number.isFinite(parsedQuantity) && parsedQuantity > 0
+          ? parsedQuantity
+          : 0;
 
-    // The Line's money comes from the shared module the server bills from.
-    const lineTotal = lineTotalCents({ quantity: validQuantity, pricePerUnitCents });
+    // The Line's money comes from the shared module the server bills from: a quantity at its
+    // Price, or the Price once when there is no quantity.
+    const lineTotal = lineTotalCents({ quantity, pricePerUnitCents });
 
     // Each Component prices from its own Product's Material Type and Size, and is billed in
     // its own Unit; it counts toward the Grand Total only when it is Include in Price (GLOSSARY).
@@ -346,11 +358,16 @@ export function CustomerQuoteView({
       const componentUnit = productUnit(componentProduct);
       const parsedComponentQuantity = Number(component.quantity_input);
       const componentQuantity =
-        Number.isFinite(parsedComponentQuantity) && parsedComponentQuantity > 0
-          ? parsedComponentQuantity
-          : 0;
+        componentUnit === null
+          ? null
+          : Number.isFinite(parsedComponentQuantity) && parsedComponentQuantity > 0
+            ? parsedComponentQuantity
+            : 0;
       const componentTotalCents = componentPriceable
-        ? lineTotalCents({ quantity: componentQuantity, pricePerUnitCents: componentBasePriceCents })
+        ? lineTotalCents({
+            quantity: componentQuantity,
+            pricePerUnitCents: componentBasePriceCents,
+          })
         : 0;
 
       return {
@@ -395,7 +412,7 @@ export function CustomerQuoteView({
       hasProductIssue,
       hasColorIssue,
       unit,
-      validQuantity,
+      quantity,
       lineTotalCents: lineTotal,
       components,
       componentsTotalCents,
@@ -411,9 +428,10 @@ export function CustomerQuoteView({
   const grandTotalLines = seniorDiscountLines(grandTotalCents, draft.senior_discount_pct ?? null);
   // Linear feet and pieces are totalled side by side: 12 lf + 3 pieces is not 15 of anything.
   // Only the Product rows count: a Component's quantity is already inside the Product that
-  // carries it, so the feet and piece totals never count a Component twice.
+  // carries it, so the feet and piece totals never count a Component twice. A Fixed Price Line
+  // has no measure, so it is left out of the figures while still counting as an item.
   const quantityTotals = formatQuantityTotals(
-    computedRows.map((r) => ({ quantity: r.validQuantity, unit: r.unit }))
+    computedRows.map((r) => ({ quantity: r.quantity, unit: r.unit }))
   );
   const hasAnySelectionError = computedRows.some(
     (r) => r.hasProductIssue || r.hasSizeIssue || r.hasColorIssue
@@ -459,14 +477,15 @@ export function CustomerQuoteView({
         setValidationError(`Line #${i + 1}: Please select an available color.`);
         return null;
       }
-      if (r.validQuantity <= 0) {
+      // A Fixed Price Line has no quantity to ask for, so nothing is demanded of it (ADR-0011).
+      if (r.unit !== null && (r.quantity ?? 0) <= 0) {
         setValidationError(
           `Line #${i + 1}: Please enter ${UNIT_WORDS[r.unit].quantityLabel} greater than 0.`
         );
         return null;
       }
       // The server refuses half a piece too; asking here saves the round trip.
-      if (UNIT_WORDS[r.unit].whole && !Number.isInteger(r.validQuantity)) {
+      if (r.unit !== null && UNIT_WORDS[r.unit].whole && !Number.isInteger(r.quantity)) {
         setValidationError(`Line #${i + 1}: Please enter a whole number of pieces.`);
         return null;
       }
@@ -540,7 +559,7 @@ export function CustomerQuoteView({
         material_type: r.item.material_type.trim() || null,
         size_id: r.item.sizeResolution.size_id,
         color_id: r.colorRequired ? r.item.color_id : null,
-        quantity: r.validQuantity,
+        quantity: r.quantity,
         note: r.item.note_input.trim() ? r.item.note_input.trim().slice(0, 500) : null,
         // A row without a Product is refused above, and so is one missing the Color its own
         // Product offers; a Component whose Product offers none keeps no Color.
@@ -823,8 +842,10 @@ export function CustomerQuoteView({
                     const showColorStage = showProductDetails || row.hasProductIssue;
                     const showPricingAndLfStage =
                       (showProductDetails && colorAvailable && color) || row.hasColorIssue;
-                    // The Unit the Product sells in, as it is written on this row.
-                    const unitWords = UNIT_WORDS[row.unit];
+                    // The Unit the Product sells in, as it is written on this row — or nothing at
+                    // all, because the Product is Fixed Price and its Line has no quantity.
+                    const unitWords = row.unit === null ? null : UNIT_WORDS[row.unit];
+                    const rowPrice = priceWords(row.unit);
                     // What the catalog declares for this Product, and what the Line carries.
                     const declaredIds = product?.component_ids ?? [];
                     const componentsColumn = quoteComponentsColumnState(
@@ -918,7 +939,8 @@ export function CustomerQuoteView({
                                 </span>
                                 {row.basePriceCents !== null && (
                                   <span className="font-mono text-[11px] text-slate-500">
-                                    ({formatCAD(row.basePriceCents)}/{unitWords.perUnit})
+                                    ({formatCAD(row.basePriceCents)}
+                                    {rowPrice.suffix})
                                   </span>
                                 )}
                               </div>
@@ -1019,7 +1041,8 @@ export function CustomerQuoteView({
                                           {formatSizeLabel(row.selectedSize)}
                                         </span>
                                         <span className="font-mono text-[11px] text-slate-500">
-                                          ({formatCAD(row.selectedSize.price_per_lf_cents)}/{unitWords.perUnit})
+                                          ({formatCAD(row.selectedSize.price_per_lf_cents)}
+                                          {rowPrice.suffix})
                                         </span>
                                       </div>
                                     )}
@@ -1145,10 +1168,10 @@ export function CustomerQuoteView({
                           )}
                         </td>
 
-                        {/* Step 3: Unit + quantity input */}
+                        {/* Step 3: Unit + quantity input — or neither, for a Fixed Price Line */}
                         {anyRowReachedPricing && (
                           <td className="px-4 py-3 align-top text-right">
-                            {showPricingAndLfStage ? (
+                            {showPricingAndLfStage && unitWords ? (
                               <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
                                 {/* What the Product is sold in, said rather than offered:
                                     a Line may not bill in a measure its Product does not. */}
@@ -1172,7 +1195,18 @@ export function CustomerQuoteView({
                                 />
                               </div>
                             ) : (
-                              <span className="block text-xs text-slate-300">—</span>
+                              // Nothing multiplies a Fixed Price Line, so it shows no quantity
+                              // and invites none to be typed (ADR-0011).
+                              <span
+                                className="block text-xs text-slate-300"
+                                title={
+                                  showPricingAndLfStage
+                                    ? 'This product is sold at a fixed price'
+                                    : undefined
+                                }
+                              >
+                                {NO_QUANTITY}
+                              </span>
                             )}
                           </td>
                         )}
@@ -1231,7 +1265,8 @@ export function CustomerQuoteView({
                         const componentMaterials = componentProduct?.materials ?? [];
                         const componentMaterial = component.material;
                         const componentSizes = componentMaterial?.sizes ?? [];
-                        const componentUnitWords = UNIT_WORDS[component.unit];
+                        const componentUnitWords =
+                          component.unit === null ? null : UNIT_WORDS[component.unit];
                         const componentName = componentNameLabel(
                           componentProduct,
                           component.component.fallbackProductName,
@@ -1394,30 +1429,40 @@ export function CustomerQuoteView({
                             {anyRowReachedPricing && (
                               <>
                                 <td className="px-4 py-2 align-top text-right">
-                                  <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
-                                    {/* A Component is a Product: its own Unit, said the same way. */}
+                                  {componentUnitWords === null ? (
+                                    // A Fixed Price part has no quantity to type, and shows none.
                                     <span
-                                      className="text-[11px] font-medium text-slate-600"
-                                      title={`This component is sold in ${componentUnitWords.choice}`}
+                                      className="block text-xs text-slate-300"
+                                      title="This component is sold at a fixed price"
                                     >
-                                      {componentUnitWords.choice}
+                                      {NO_QUANTITY}
                                     </span>
-                                    <input
-                                      type="number"
-                                      step={componentUnitWords.whole ? '1' : '0.01'}
-                                      min={componentUnitWords.whole ? '1' : '0.01'}
-                                      value={component.component.quantity_input}
-                                      disabled={!editable}
-                                      onChange={(e) =>
-                                        updateComponent(item.rowKey, index, {
-                                          quantity_input: e.target.value,
-                                        })
-                                      }
-                                      placeholder={componentUnitWords.whole ? '0' : '0.00'}
-                                      aria-label={`Quantity for ${componentName}`}
-                                      className="block w-20 rounded-md border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
-                                    />
-                                  </div>
+                                  ) : (
+                                    <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
+                                      {/* A Component is a Product: its own Unit, said the same way. */}
+                                      <span
+                                        className="text-[11px] font-medium text-slate-600"
+                                        title={`This component is sold in ${componentUnitWords.choice}`}
+                                      >
+                                        {componentUnitWords.choice}
+                                      </span>
+                                      <input
+                                        type="number"
+                                        step={componentUnitWords.whole ? '1' : '0.01'}
+                                        min={componentUnitWords.whole ? '1' : '0.01'}
+                                        value={component.component.quantity_input}
+                                        disabled={!editable}
+                                        onChange={(e) =>
+                                          updateComponent(item.rowKey, index, {
+                                            quantity_input: e.target.value,
+                                          })
+                                        }
+                                        placeholder={componentUnitWords.whole ? '0' : '0.00'}
+                                        aria-label={`Quantity for ${componentName}`}
+                                        className="block w-20 rounded-md border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                                      />
+                                    </div>
+                                  )}
                                 </td>
                               </>
                             )}

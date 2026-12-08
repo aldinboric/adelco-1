@@ -4,33 +4,64 @@ import {
   formatLineQuantity,
   formatQuantityTotals,
   LINE_UNITS,
+  NO_QUANTITY,
+  NO_UNIT_CHOICE,
   parseProductUnit,
+  priceWords,
+  PRODUCT_UNIT_CHOICES,
+  PRODUCT_UNIT_REFUSAL,
   productUnit,
+  unitChoiceLabel,
+  unitChoiceValue,
   UNIT_WORDS,
   unitTotals,
 } from './unit.ts';
 
 describe("the Unit of a Product", () => {
   it('is linear feet when the payload carries no Unit at all', () => {
-    // Everything recorded before a Product declared a Unit was sold by the foot, so the
-    // preselected choice and an absent one are the same thing.
+    // Everything recorded before a Product declared a Unit was sold by the foot, so neither
+    // the preselected choice nor a field left out of a payload may make one Fixed Price.
     expect(DEFAULT_LINE_UNIT).toBe('lf');
     for (const absent of [undefined, null, '', '   ']) {
-      expect(parseProductUnit(absent), `unit ${JSON.stringify(absent)}`).toBe('lf');
+      expect(parseProductUnit(absent), `unit ${JSON.stringify(absent)}`).toEqual({
+        ok: true,
+        unit: 'lf',
+      });
     }
   });
 
   it('reads the two Units a Product can be sold in', () => {
-    expect(parseProductUnit('lf')).toBe('lf');
-    expect(parseProductUnit('qty')).toBe('qty');
+    expect(parseProductUnit('lf')).toEqual({ ok: true, unit: 'lf' });
+    expect(parseProductUnit('qty')).toEqual({ ok: true, unit: 'qty' });
     // A round trip of a form value keeps its surrounding blanks from breaking the save.
-    expect(parseProductUnit(' qty ')).toBe('qty');
+    expect(parseProductUnit(' qty ')).toEqual({ ok: true, unit: 'qty' });
   });
 
-  it('reports a Unit the app does not sell in, rather than guessing one', () => {
-    for (const bad of ['feet', 'PCS', 'linear-feet', 'linear_feet', 3, {}]) {
-      expect(parseProductUnit(bad), `unit ${JSON.stringify(bad)}`).toBeNull();
+  it('reads the form’s own value for no Unit at all as Fixed Price', () => {
+    // A form carries every choice as a string, so Fixed Price needs one of its own: a payload
+    // that simply says nothing is a Product sold by the foot, not a flat amount.
+    expect(parseProductUnit(NO_UNIT_CHOICE)).toEqual({ ok: true, unit: null });
+  });
+
+  it('refuses a Unit the app does not sell in, in the words the form has to show', () => {
+    for (const bad of ['feet', 'PCS', 'linear-feet', 'linear_feet', 'fixed', 3, {}]) {
+      expect(parseProductUnit(bad), `unit ${JSON.stringify(bad)}`).toEqual({
+        ok: false,
+        error: PRODUCT_UNIT_REFUSAL,
+      });
     }
+    expect(PRODUCT_UNIT_REFUSAL).toBe(
+      'The product unit must be Linear ft, Pieces, or none at all.'
+    );
+  });
+
+  it('offers the absence of a Unit as a choice of its own, so it reads as a decision', () => {
+    expect(PRODUCT_UNIT_CHOICES).toEqual([...LINE_UNITS, null]);
+    expect(unitChoiceLabel(null)).toBe('No unit — fixed price');
+    expect(unitChoiceLabel('lf')).toBe('Linear ft');
+    // A form carries the choice as a string; the catalog echoes a Fixed Price Product as null.
+    expect(unitChoiceValue(null)).toBe(NO_UNIT_CHOICE);
+    expect(unitChoiceValue('qty')).toBe('qty');
   });
 });
 
@@ -40,15 +71,23 @@ describe('the Unit a Line bills in', () => {
     expect(productUnit({ unit: 'qty' })).toBe('qty');
   });
 
-  it('is linear feet for a Product that records none, the way the backfill leaves them', () => {
-    for (const product of [null, undefined, {}, { unit: null }]) {
+  it('is nothing at all for a Product that declares no Unit: it is Fixed Price', () => {
+    expect(productUnit({ unit: null })).toBeNull();
+  });
+
+  it('is linear feet for a Product recorded before one could declare a Unit', () => {
+    // The backfill leaves every Product that predates the choice on the foot, so a record
+    // with no Unit field on it is one of those, not one that chose Fixed Price.
+    for (const product of [null, undefined, {}, { unit: undefined }]) {
       expect(productUnit(product), `product ${JSON.stringify(product)}`).toBe('lf');
     }
   });
 
   it('says what one of them is called in a Price, so nothing has to slice a suffix', () => {
-    expect(UNIT_WORDS.lf.perUnit).toBe('lf');
-    expect(UNIT_WORDS.qty.perUnit).toBe('pc');
+    expect(priceWords('lf')).toEqual({ label: 'Price per lf', suffix: '/lf' });
+    expect(priceWords('qty')).toEqual({ label: 'Price per pc', suffix: '/pc' });
+    // A flat amount is not per anything, so it is called simply a Price.
+    expect(priceWords(null)).toEqual({ label: 'Price', suffix: '' });
   });
 });
 
@@ -61,6 +100,13 @@ describe('a quantity read in its Unit', () => {
   it('keeps the two decimals a quote prints, and no more', () => {
     expect(formatLineQuantity(12.3456, 'lf')).toBe('12.35 lf');
     expect(formatLineQuantity(1_200, 'qty')).toBe('1,200 pcs');
+  });
+
+  it('is a dash for a Fixed Price Line, which has no quantity and no measure', () => {
+    expect(formatLineQuantity(null, null)).toBe(NO_QUANTITY);
+    // Neither half can state one alone: a measure with nothing to read, or the reverse.
+    expect(formatLineQuantity(4, null)).toBe(NO_QUANTITY);
+    expect(formatLineQuantity(null, 'lf')).toBe(NO_QUANTITY);
   });
 
   it('carries the words each Unit is written in, in one place', () => {
@@ -111,5 +157,17 @@ describe('the quote footer totals', () => {
         { quantity: 6, unit: 'lf' },
       ])
     ).toEqual([{ unit: 'lf', quantity: 6 }]);
+  });
+
+  it('leaves a Fixed Price Line out, since there is no measure to file it under', () => {
+    expect(
+      formatQuantityTotals([
+        { quantity: 12, unit: 'lf' },
+        { quantity: null, unit: null },
+        { quantity: 3, unit: 'qty' },
+      ])
+    ).toBe('12 lf · 3 pcs');
+    // A quote of Fixed Price Lines alone has no unit total at all, and still counts its items.
+    expect(formatQuantityTotals([{ quantity: null, unit: null }])).toBe('');
   });
 });

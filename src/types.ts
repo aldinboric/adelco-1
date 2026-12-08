@@ -3,7 +3,7 @@ export type AppTab = 'quote' | 'issued' | 'products' | 'colors' | 'admin';
 // Role & permission types come from the shared module (single source of truth with the backend).
 import type { UserPermissions, UserRole } from '../shared/permissions.ts';
 import type { CopiedSizeResolution } from '../shared/size.ts';
-import type { LineUnit } from '../shared/unit.ts';
+import type { ProductUnit } from '../shared/unit.ts';
 export type { PermissionKey, UserPermissions, UserRole } from '../shared/permissions.ts';
 
 export interface AuthUser {
@@ -59,8 +59,11 @@ export interface MetalProduct {
   id: number;
   name: string;
   image_path: string | null;
-  /** The measure the Product is sold in; every Line that quotes it bills in it (ADR-0011). */
-  unit: LineUnit;
+  /**
+   * The measure the Product is sold in, inherited by every Line that quotes it; null is no
+   * measure at all — the Product is Fixed Price (ADR-0011).
+   */
+  unit: ProductUnit;
   material_type: string | null;
   price_per_lf_cents: number;
   is_available: number;
@@ -154,8 +157,11 @@ export interface QuotePayloadItem {
   size_id: number | null;
   /** Null when the Product offers no Colors at all: such a Line carries none (ADR-0009). */
   color_id: number | null;
-  /** Read in the Unit the Product sells in; a Unit sent beside it is ignored (ADR-0011). */
-  quantity: number;
+  /**
+   * Read in the Unit the Product sells in, and null for a Fixed Price Product, which has no
+   * quantity; a quantity sent for one is ignored (ADR-0011).
+   */
+  quantity: number | null;
   note: string | null;
   /** The Components supplied under this Product, priced and counted on their own. */
   components: QuotePayloadComponent[];
@@ -168,8 +174,8 @@ export interface QuotePayloadComponent {
   size_id: number | null;
   /** Null when the Component's own Product offers no Colors at all (ADR-0009). */
   color_id: number | null;
-  /** Read in the Unit the Component's own Product sells in (ADR-0011). */
-  quantity: number;
+  /** Read in the Unit the Component's own Product sells in; null when that Product is Fixed Price. */
+  quantity: number | null;
   in_total: boolean;
 }
 
@@ -204,9 +210,9 @@ export interface IssuedQuoteItem {
   product_price_per_lf_cents: number;
   color_price_per_lf_cents: number;
   combined_price_per_lf_cents: number;
-  /** The Unit the Line was sold in; `quantity` is footage, a piece count or pounds by it. */
-  unit: LineUnit;
-  quantity: number;
+  /** The Unit the Line was sold in; null is Fixed Price, where `quantity` is null too. */
+  unit: ProductUnit;
+  quantity: number | null;
   note: string | null;
   line_total_cents: number;
   /** The Product Line this row hangs off, or null when it is a Product's own Line. */

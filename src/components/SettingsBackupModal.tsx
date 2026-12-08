@@ -1,5 +1,6 @@
 import { Download, Save, Upload, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import { apiFetch, downloadProtectedFile } from '../utils/api';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -40,6 +41,8 @@ export function SettingsBackupModal({
       })
       .catch(() => undefined);
   }, [open]);
+
+  useEscapeToClose(open, onClose);
 
   if (!open) return null;
 
@@ -111,11 +114,16 @@ export function SettingsBackupModal({
 
   return (
     <>
-      <div className="ui-modal-backdrop" role="dialog" aria-modal="true">
+      <div
+        className="ui-modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-modal-title"
+      >
         <div className="flex min-h-full items-center justify-center p-4">
           <div className="ui-modal-panel max-w-lg">
             <div className="ui-modal-header">
-              <h3 className="text-base font-semibold text-slate-900">
+              <h3 id="settings-modal-title" className="text-base font-semibold text-slate-900">
                 Backup, Restore & Settings
               </h3>
               <button type="button" onClick={onClose} className="ui-icon-btn" aria-label="Close">

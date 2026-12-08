@@ -108,10 +108,11 @@ export function ForcePasswordChangeView({ currentUser, onDone }: ForcePasswordCh
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="ui-label">
+              <label className="ui-label" htmlFor="force-current-password">
                 Current Password
               </label>
               <input
+                id="force-current-password"
                 type={showPasswords ? 'text' : 'password'}
                 maxLength={128}
                 autoComplete="current-password"
@@ -123,10 +124,11 @@ export function ForcePasswordChangeView({ currentUser, onDone }: ForcePasswordCh
               />
             </div>
             <div>
-              <label className="ui-label">
+              <label className="ui-label" htmlFor="force-new-password">
                 New Password
               </label>
               <input
+                id="force-new-password"
                 type={showPasswords ? 'text' : 'password'}
                 maxLength={128}
                 autoComplete="new-password"
@@ -138,10 +140,11 @@ export function ForcePasswordChangeView({ currentUser, onDone }: ForcePasswordCh
               />
             </div>
             <div>
-              <label className="ui-label">
+              <label className="ui-label" htmlFor="force-confirm-password">
                 Confirm New Password
               </label>
               <input
+                id="force-confirm-password"
                 type={showPasswords ? 'text' : 'password'}
                 maxLength={128}
                 autoComplete="new-password"

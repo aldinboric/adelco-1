@@ -688,10 +688,11 @@ export function CustomerQuoteView({
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-3 lg:max-w-2xl">
             <div>
-              <label className="ui-label">
+              <label className="ui-label" htmlFor="quote-customer-name">
                 Customer Name <span className="font-normal text-slate-400">(optional)</span>
               </label>
               <input
+                id="quote-customer-name"
                 type="text"
                 maxLength={120}
                 value={draft.customer_name}
@@ -702,10 +703,11 @@ export function CustomerQuoteView({
             </div>
 
             <div>
-              <label className="ui-label">
+              <label className="ui-label" htmlFor="quote-seller-name">
                 Seller Name <span className="font-normal text-slate-400">(optional)</span>
               </label>
               <input
+                id="quote-seller-name"
                 type="text"
                 maxLength={120}
                 value={draft.seller_name}
@@ -716,8 +718,9 @@ export function CustomerQuoteView({
             </div>
 
             <div>
-              <label className="ui-label">Quote Date</label>
+              <label className="ui-label" htmlFor="quote-date">Quote Date</label>
               <input
+                id="quote-date"
                 type="date"
                 value={draft.quote_date}
                 onChange={(e) => onChangeDraft({ ...draft, quote_date: e.target.value })}

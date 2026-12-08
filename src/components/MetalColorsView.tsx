@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { colorStatusLabel } from '../../shared/productColor.ts';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import { useReorderableList } from '../hooks/useReorderableList';
 import type { MetalColor } from '../types';
 import { apiFetch } from '../utils/api';
@@ -84,6 +85,8 @@ export function MetalColorsView({
     setEditingColor(null);
     setFormError(null);
   };
+
+  useEscapeToClose(isModalOpen, closeModal);
 
   const previewHex = normalizeHexPreview(hexInput);
 
@@ -356,11 +359,16 @@ export function MetalColorsView({
 
       {/* Add / Edit Modal */}
       {isModalOpen && (
-        <div className="ui-modal-backdrop" role="dialog" aria-modal="true">
+        <div
+          className="ui-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="color-modal-title"
+        >
           <div className="flex min-h-full items-center justify-center p-4">
             <div className="ui-modal-panel max-w-md">
               <div className="ui-modal-header">
-                <h3 className="text-base font-semibold text-slate-900">
+                <h3 id="color-modal-title" className="text-base font-semibold text-slate-900">
                   {editingColor
                     ? `Edit Color #${orderedColors.findIndex((c) => c.id === editingColor.id) + 1}`
                     : 'Add Color'}
@@ -396,8 +404,9 @@ export function MetalColorsView({
                 </div>
 
                 <div>
-                  <label className="ui-label">Color Name</label>
+                  <label className="ui-label" htmlFor="color-name">Color Name</label>
                   <input
+                    id="color-name"
                     type="text"
                     maxLength={120}
                     value={nameInput}
@@ -409,9 +418,10 @@ export function MetalColorsView({
                 </div>
 
                 <div>
-                  <label className="ui-label">HEX Code</label>
+                  <label className="ui-label" htmlFor="color-hex">HEX Code</label>
                   <div className="flex items-center gap-2">
                     <input
+                      id="color-hex"
                       type="text"
                       value={hexInput}
                       onChange={(e) => setHexInput(e.target.value)}

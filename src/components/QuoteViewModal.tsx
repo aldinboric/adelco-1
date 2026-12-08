@@ -5,6 +5,7 @@ import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
 import { seniorDiscountLines } from '../../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../../shared/size.ts';
 import { formatLineQuantity } from '../../shared/unit.ts';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import type { IssuedQuoteDetail } from '../types';
 import { downloadProtectedFile } from '../utils/api';
 import { inTotalPillLabel } from '../utils/components';
@@ -28,6 +29,9 @@ export function QuoteViewModal({
   canExport = true,
   canCopy = true,
 }: QuoteViewModalProps) {
+  // Escape closes the quote window, but only while there is a quote on screen to close.
+  useEscapeToClose(Boolean(detail), onClose);
+
   if (!detail) return null;
   const { quote, items } = detail;
 
@@ -74,14 +78,19 @@ export function QuoteViewModal({
     // modal stays vertically centered when short, but grows with content when the
     // quote has many items — avoiding the flex-centering overflow that clipped the
     // top of tall reports and made them impossible to scroll.
-    <div className="ui-modal-backdrop" role="dialog" aria-modal="true">
+    <div
+      className="ui-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="quote-modal-title"
+    >
       <div className="flex min-h-full items-center justify-center p-4">
         <div className="ui-modal-panel max-w-4xl">
           {/* Modal Action Bar — sticky so it stays reachable on long quotes */}
           <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-t-2xl border-b border-slate-200/80 bg-slate-50/95 px-6 py-3.5 backdrop-blur-sm">
-            <div className="text-sm font-semibold text-slate-900">
+            <h3 id="quote-modal-title" className="text-sm font-semibold text-slate-900">
               Issued Quote <span className="font-mono text-[#084091]">{quote.quote_number}</span>
-            </div>
+            </h3>
 
             <div className="flex flex-wrap items-center gap-2">
               {canExport && (

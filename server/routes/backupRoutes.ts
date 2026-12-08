@@ -245,20 +245,27 @@ export function createBackupRouter(): Router {
             throw new Error(`Invalid backup database: missing table ${reqTable}.`);
           }
         }
-
         closeDb();
         ensureDataDirs();
 
         // Stage the restored DB next to the live one, then swap: the live DB is
         // only replaced once the restored copy is fully written and validated.
         fs.copyFileSync(restoredDbPath, stagedDbPath);
-        for (const suffix of ['', '-wal', '-shm']) {
+
+        // The rename replaces the live file in one step, so there is never a moment with no
+        // database on disk. Removing the live file first would leave one, and a failure in that
+        // window would reopen an empty schema instead of the data the seller still has.
+        fs.renameSync(stagedDbPath, DB_PATH);
+
+        // The write-ahead files still on disk describe the database that was just replaced. They
+        // are removed now, not before the swap: left beside the restored file, SQLite would read
+        // them as its own and replay another database's pages into it.
+        for (const suffix of ['-wal', '-shm']) {
           const target = `${DB_PATH}${suffix}`;
           if (fs.existsSync(target)) {
             fs.unlinkSync(target);
           }
         }
-        fs.renameSync(stagedDbPath, DB_PATH);
 
         const restoredImagesDir = path.join(tempDir, 'images');
         if (fs.existsSync(restoredImagesDir)) {
@@ -273,7 +280,9 @@ export function createBackupRouter(): Router {
         ensureInitialAdminUser();
         res.json({ restored: true });
       } catch (err) {
-        // Never leave staging leftovers behind; the live DB was not touched yet.
+        // Never leave staging leftovers behind. The swap is one rename, so a failure before it
+        // leaves the live database exactly as it was; a failure after it leaves the restored one
+        // in place, and reopening either is what puts the app back on its feet.
         for (const p of [stagedDbPath, stagedImagesDir]) {
           try {
             fs.rmSync(p, { recursive: true, force: true });

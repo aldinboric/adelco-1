@@ -11,6 +11,7 @@ import {
 } from '../../shared/quoteComponents.ts';
 import { formatSizeLabel } from '../../shared/size.ts';
 import { NO_QUANTITY, productUnit, UNIT_WORDS } from '../../shared/unit.ts';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import type { MetalColor, MetalProduct, QuoteDraftComponent } from '../types';
 import { componentNameLabel } from '../utils/components';
 
@@ -125,6 +126,9 @@ export function QuoteComponentsModal({
     existing.map(rowFromDraft)
   );
   const [error, setError] = useState<string | null>(null);
+
+  // Escape dismisses the window with whatever the Line already carried.
+  useEscapeToClose(true, onCancel);
 
   const productById = useMemo(
     () => new Map(declared.map((product) => [product.id, product])),

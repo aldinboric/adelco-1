@@ -13,6 +13,7 @@ import {
 import { useEffect, useState } from 'react';
 import { isPreview, isQuotableProduct, productStatus, productStatusLabel } from '../../shared/preview.ts';
 import { generalPriceAfterSizeRemoval, materialTypePriceCents } from '../../shared/size.ts';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import { useReorderableList } from '../hooks/useReorderableList';
 import { productColorsLabel } from '../../shared/productColor.ts';
 import type { MetalColor, MetalProduct, SizeFormInput } from '../types';
@@ -317,6 +318,8 @@ export function MetalProductsView({
     setRemoveImage(false);
     setFormError(null);
   };
+
+  useEscapeToClose(isModalOpen, closeModal);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] ?? null;
@@ -844,11 +847,16 @@ export function MetalProductsView({
 
       {/* Add / Edit Product Modal — centered, compact width, scrollable body */}
       {isModalOpen && (
-        <div className="ui-modal-backdrop" role="dialog" aria-modal="true">
+        <div
+          className="ui-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="product-modal-title"
+        >
           <div className="flex min-h-full items-center justify-center p-4">
             <div className="ui-modal-panel flex max-h-[85vh] max-w-lg flex-col overflow-hidden">
               <div className="ui-modal-header shrink-0">
-                <h3 className="text-base font-semibold text-slate-900">
+                <h3 id="product-modal-title" className="text-base font-semibold text-slate-900">
                   {editingProduct
                     ? `Edit Product #${orderedProducts.findIndex((p) => p.id === editingProduct.id) + 1}`
                     : 'Add Product'}
@@ -880,8 +888,9 @@ export function MetalProductsView({
                       none. The legacy product-level price stays in the schema, unwritten, so
                       nothing already recorded is lost. */}
                   <div>
-                    <label className="ui-label">Product Name</label>
+                    <label className="ui-label" htmlFor="product-name">Product Name</label>
                     <input
+                      id="product-name"
                       type="text"
                       maxLength={120}
                       value={nameInput}
@@ -1265,7 +1274,9 @@ export function MetalProductsView({
                   </div>
 
                   <div>
-                    <label className="ui-label">Product Thumbnail Image</label>
+                    {/* A heading over a group, not the name of one field: the file input is
+                        named by the "Choose Image" label that wraps it. */}
+                    <span className="ui-label">Product Thumbnail Image</span>
                     <div className="flex items-center gap-4 rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5">
                       {imagePreviewUrl && !removeImage ? (
                         <img

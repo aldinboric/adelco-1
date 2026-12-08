@@ -1,4 +1,5 @@
 import { AlertTriangle, X } from 'lucide-react';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 
 interface ConfirmModalProps {
   open: boolean;
@@ -23,6 +24,8 @@ export function ConfirmModal({
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
+  useEscapeToClose(open, onCancel);
+
   if (!open) return null;
 
   return (

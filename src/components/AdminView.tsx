@@ -19,6 +19,7 @@ import {
   type UserRole,
 } from '../../shared/permissions.ts';
 import { validatePasswordStrength } from '../../shared/password.ts';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import type { AuthUser } from '../types';
 import { apiFetch } from '../utils/api';
 import { ConfirmModal } from './ConfirmModal';
@@ -244,6 +245,9 @@ export function AdminView({
     setFormError(null);
   };
 
+  // Escape closes the user editor, like every other window in the app.
+  useEscapeToClose(modalOpen, closeModal);
+
   const togglePermission = (key: keyof UserPermissions) => {
     setFormPermissions((prev) => {
       const next = { ...prev, [key]: !prev[key] };
@@ -383,8 +387,9 @@ export function AdminView({
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <div>
-              <label className="ui-label">Admin Username</label>
+              <label className="ui-label" htmlFor="admin-own-username">Admin Username</label>
               <input
+                id="admin-own-username"
                 type="text"
                 maxLength={32}
                 value={ownUsername}
@@ -395,8 +400,9 @@ export function AdminView({
             </div>
 
             <div>
-              <label className="ui-label">Display Name</label>
+              <label className="ui-label" htmlFor="admin-own-display-name">Display Name</label>
               <input
+                id="admin-own-display-name"
                 type="text"
                 maxLength={80}
                 value={ownDisplayName}
@@ -407,8 +413,9 @@ export function AdminView({
             </div>
 
             <div>
-              <label className="ui-label">Current Password</label>
+              <label className="ui-label" htmlFor="admin-own-current-password">Current Password</label>
               <input
+                id="admin-own-current-password"
                 type={showOwnPasswords ? 'text' : 'password'}
                 maxLength={128}
                 value={currentPassword}
@@ -421,10 +428,11 @@ export function AdminView({
             </div>
 
             <div>
-              <label className="ui-label">
+              <label className="ui-label" htmlFor="admin-own-new-password">
                 New Password <span className="font-normal text-slate-400">(optional)</span>
               </label>
               <input
+                id="admin-own-new-password"
                 type={showOwnPasswords ? 'text' : 'password'}
                 maxLength={128}
                 value={newPassword}
@@ -436,8 +444,9 @@ export function AdminView({
             </div>
 
             <div>
-              <label className="ui-label">Confirm New Password</label>
+              <label className="ui-label" htmlFor="admin-own-confirm-password">Confirm New Password</label>
               <input
+                id="admin-own-confirm-password"
                 type={showOwnPasswords ? 'text' : 'password'}
                 maxLength={128}
                 value={confirmNewPassword}
@@ -599,11 +608,16 @@ export function AdminView({
 
       {/* Add / Edit User Modal */}
       {modalOpen && (
-        <div className="ui-modal-backdrop" role="dialog" aria-modal="true">
+        <div
+          className="ui-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-user-modal-title"
+        >
           <div className="flex min-h-full items-center justify-center p-4">
             <div className="ui-modal-panel max-w-2xl my-6">
               <div className="ui-modal-header">
-                <h3 className="text-base font-semibold text-slate-900">
+                <h3 id="admin-user-modal-title" className="text-base font-semibold text-slate-900">
                   {editingUser ? `Edit User @${editingUser.username}` : 'Create User Account'}
                 </h3>
                 <button type="button" onClick={closeModal} className="ui-icon-btn" aria-label="Close">
@@ -620,8 +634,9 @@ export function AdminView({
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="ui-label">Username</label>
+                    <label className="ui-label" htmlFor="admin-user-username">Username</label>
                     <input
+                      id="admin-user-username"
                       type="text"
                       maxLength={32}
                       value={formUsername}
@@ -636,8 +651,9 @@ export function AdminView({
                   </div>
 
                   <div>
-                    <label className="ui-label">Display Name</label>
+                    <label className="ui-label" htmlFor="admin-user-display-name">Display Name</label>
                     <input
+                      id="admin-user-display-name"
                       type="text"
                       maxLength={80}
                       value={formDisplayName}
@@ -651,8 +667,9 @@ export function AdminView({
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <div className="sm:col-span-1">
-                    <label className="ui-label">Role</label>
+                    <label className="ui-label" htmlFor="admin-user-role">Role</label>
                     <select
+                      id="admin-user-role"
                       value={formRole}
                       onChange={(e) => setFormRole(e.target.value === 'admin' ? 'admin' : 'user')}
                       className="ui-input text-xs font-medium"
@@ -663,11 +680,12 @@ export function AdminView({
                   </div>
 
                   <div className="sm:col-span-2">
-                    <label className="ui-label">
+                    <label className="ui-label" htmlFor="admin-user-password">
                       {editingUser ? 'Reset Password (leave blank to keep current)' : 'Initial Password'}
                     </label>
                     <div className="relative">
                       <input
+                        id="admin-user-password"
                         type={showFormPassword ? 'text' : 'password'}
                         maxLength={128}
                         value={formPassword}

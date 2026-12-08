@@ -14,6 +14,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   DEFAULT_USER_PERMISSIONS,
   EMPTY_USER_PERMISSIONS,
+  summarizePermissions,
   type UserPermissions,
   type UserRole,
 } from '../../shared/permissions.ts';
@@ -98,18 +99,6 @@ const PERMISSION_GROUPS: Array<{
     ],
   },
 ];
-
-function summarizePermissions(user: AuthUser): string {
-  if (user.role === 'admin') {
-    return 'Full Administrator Access';
-  }
-  const perms = user.permissions;
-  const totalKeys = Object.keys(perms).length;
-  const enabledCount = Object.values(perms).filter(Boolean).length;
-  if (enabledCount === totalKeys) return 'All Modules (9/9)';
-  if (enabledCount === 0) return 'No Modules Enabled (0/9)';
-  return `${enabledCount}/${totalKeys} Permissions Enabled`;
-}
 
 export function AdminView({
   currentUser,
@@ -545,7 +534,7 @@ export function AdminView({
                         )}
                       </td>
                       <td className="px-4 py-3 text-left text-xs text-slate-600">
-                        {summarizePermissions(u)}
+                        {summarizePermissions(u.role, u.permissions)}
                       </td>
                       <td className="px-4 py-3 text-left">
                         {u.is_active ? (

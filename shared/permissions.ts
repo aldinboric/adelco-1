@@ -67,3 +67,18 @@ export function roleHasPermission(
   if (role === 'admin') return true;
   return Boolean(permissions[key]);
 }
+
+/**
+ * How a user's access reads in the Admin table: the whole catalogue, none of it, or a count of
+ * what is on. The total is counted from the set rather than written down, so a permission added
+ * to `ALL_PERMISSIONS` cannot leave the summary claiming a smaller catalogue than it has.
+ */
+export function summarizePermissions(role: UserRole, permissions: UserPermissions): string {
+  if (role === 'admin') return 'Full Administrator Access';
+  const keys = Object.keys(permissions) as PermissionKey[];
+  const total = keys.length;
+  const enabled = keys.filter((key) => permissions[key]).length;
+  if (enabled === total) return `All Modules (${total}/${total})`;
+  if (enabled === 0) return `No Modules Enabled (0/${total})`;
+  return `${enabled}/${total} Permissions Enabled`;
+}

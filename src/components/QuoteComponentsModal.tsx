@@ -299,7 +299,7 @@ export function QuoteComponentsModal({
 
                     return (
                       <tr key={row.key} className={disabled ? 'bg-slate-50/80' : 'bg-white'}>
-                        <td className="px-3 py-2 align-top text-left">
+                        <td className="px-3 py-2 align-middle text-left">
                           <span className="block text-xs font-medium text-slate-900">{name}</span>
                           {disabled && (
                             <span className="mt-0.5 block text-[11px] font-semibold text-red-700">
@@ -308,7 +308,7 @@ export function QuoteComponentsModal({
                           )}
                         </td>
 
-                        <td className="px-3 py-2 align-top text-left">
+                        <td className="px-3 py-2 align-middle text-left">
                           <select
                             value={material ? row.materialType : ''}
                             disabled={disabled}
@@ -331,7 +331,7 @@ export function QuoteComponentsModal({
                           </select>
                         </td>
 
-                        <td className="px-3 py-2 align-top text-left">
+                        <td className="px-3 py-2 align-middle text-left">
                           {material && sizes.length > 0 ? (
                             <select
                               value={row.sizeId ?? ''}
@@ -358,7 +358,7 @@ export function QuoteComponentsModal({
                           )}
                         </td>
 
-                        <td className="px-3 py-2 align-top text-left">
+                        <td className="px-3 py-2 align-middle text-left">
                           {rowColorOptions(row).length === 0 ? (
                             <span className="block text-xs text-slate-400">No colors defined</span>
                           ) : (
@@ -383,7 +383,7 @@ export function QuoteComponentsModal({
                           )}
                         </td>
 
-                        <td className="px-3 py-2 align-top text-left">
+                        <td className="px-3 py-2 align-middle text-left">
                           {unitWords === null ? (
                             // A Fixed Price part has no quantity to type: its Price is charged
                             // once, so the cell says so and takes nothing (ADR-0011).
@@ -413,13 +413,13 @@ export function QuoteComponentsModal({
                                 }`}
                                 title={`This component is sold in ${unitWords.choice}`}
                               >
-                                {unitWords.choice}
+                                {unitWords.quantityEntryLabel}
                               </span>
                             </div>
                           )}
                         </td>
 
-                        <td className="px-3 py-2 align-top text-center">
+                        <td className="px-3 py-2 align-middle text-center">
                           <input
                             type="checkbox"
                             checked={row.inTotal}
@@ -431,7 +431,7 @@ export function QuoteComponentsModal({
                           />
                         </td>
 
-                        <td className="px-3 py-2 align-top text-right">
+                        <td className="px-3 py-2 align-middle text-right">
                           <button
                             type="button"
                             onClick={() => removeRow(row.key)}

@@ -481,7 +481,7 @@ describe('the Unit a Product is sold in (ADR-0011)', () => {
     const refused = await createProduct(adminCookie, { name: 'Trim', unit: 'inches' });
     expect(refused.status).toBe(400);
     expect(refused.body.error).toBe(
-      'The product unit must be Linear ft, Pieces, LBS, or none at all.'
+      'The product unit must be Linear feet, Pieces, Pounds, or none at all.'
     );
 
     const listed = await api('/products', { cookie: adminCookie });

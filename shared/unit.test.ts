@@ -11,6 +11,7 @@ import {
   PRODUCT_UNIT_CHOICES,
   PRODUCT_UNIT_REFUSAL,
   productUnit,
+  unitCellLabel,
   unitChoiceLabel,
   unitChoiceValue,
   UNIT_WORDS,
@@ -54,14 +55,15 @@ describe("the Unit of a Product", () => {
       });
     }
     expect(PRODUCT_UNIT_REFUSAL).toBe(
-      'The product unit must be Linear ft, Pieces, LBS, or none at all.'
+      'The product unit must be Linear feet, Pieces, Pounds, or none at all.'
     );
   });
 
   it('offers the absence of a Unit as a choice of its own, so it reads as a decision', () => {
     expect(PRODUCT_UNIT_CHOICES).toEqual([...LINE_UNITS, null]);
     expect(unitChoiceLabel(null)).toBe('No unit — fixed price');
-    expect(unitChoiceLabel('lf')).toBe('Linear ft');
+    // A choice spells the measure out in full; a row that states it uses the symbol.
+    expect(unitChoiceLabel('lf')).toBe('Linear feet');
     // A form carries the choice as a string; the catalog echoes a Fixed Price Product as null.
     expect(unitChoiceValue(null)).toBe(NO_UNIT_CHOICE);
     expect(unitChoiceValue('qty')).toBe('qty');
@@ -69,7 +71,16 @@ describe("the Unit of a Product", () => {
 
   it('offers pounds beside the other measures, so a Product sold by weight can be declared', () => {
     expect(PRODUCT_UNIT_CHOICES).toContain('lbs');
-    expect(unitChoiceLabel('lbs')).toBe('LBS');
+    expect(unitChoiceLabel('lbs')).toBe('Pounds');
+  });
+
+  it('states the measure as its symbol on a row, and says Fixed Price where there is none', () => {
+    // The catalog table states the Unit as a fact, so it stands in the same `lf` the Price
+    // beside it is read in, not in the control's spelled-out sentence.
+    expect(unitCellLabel('lf')).toBe('lf');
+    expect(unitCellLabel('qty')).toBe('pc');
+    expect(unitCellLabel('lbs')).toBe('lb');
+    expect(unitCellLabel(null)).toBe('Fixed Price');
   });
 });
 
@@ -111,6 +122,15 @@ describe('a quantity read in its Unit', () => {
     expect(formatLineQuantity(1_200.25, 'lbs')).toBe('1,200.25 lbs');
   });
 
+  it('writes one of a measure in the singular, so a single pound is never 1 lbs', () => {
+    expect(formatLineQuantity(1, 'qty')).toBe('1 pc');
+    expect(formatLineQuantity(1, 'lbs')).toBe('1 lb');
+    // Footage carries one form either way: one linear foot is still written lf.
+    expect(formatLineQuantity(1, 'lf')).toBe('1 lf');
+    // Only an exact one is singular; a pound and a half reads in the plural.
+    expect(formatLineQuantity(1.5, 'lbs')).toBe('1.5 lbs');
+  });
+
   it('keeps the two decimals a quote prints, and no more', () => {
     expect(formatLineQuantity(12.3456, 'lf')).toBe('12.35 lf');
     expect(formatLineQuantity(1_200, 'qty')).toBe('1,200 pcs');
@@ -126,13 +146,27 @@ describe('a quantity read in its Unit', () => {
   it('carries the words each Unit is written in, in one place', () => {
     // One entry per Unit, so the measures cannot be added without saying how each one reads.
     expect(LINE_UNITS).toEqual(Object.keys(UNIT_WORDS));
-    expect(UNIT_WORDS.lf).toMatchObject({ choice: 'Linear ft', perUnit: 'lf', whole: false });
-    expect(UNIT_WORDS.qty).toMatchObject({ choice: 'Pieces', perUnit: 'pc', whole: true });
+    // Footage keeps one form: linear feet are plural in the name itself.
+    expect(UNIT_WORDS.lf).toMatchObject({
+      choice: 'Linear feet',
+      symbol: 'lf',
+      quantitySuffixes: { one: 'lf', other: 'lf' },
+      quantityEntryLabel: 'lf',
+      whole: false,
+    });
+    expect(UNIT_WORDS.qty).toMatchObject({
+      choice: 'Pieces',
+      symbol: 'pc',
+      quantitySuffixes: { one: 'pc', other: 'pcs' },
+      quantityEntryLabel: 'pc(s)',
+      whole: true,
+    });
     // A pound is weighed rather than counted, so its quantity takes decimals like footage.
     expect(UNIT_WORDS.lbs).toMatchObject({
-      choice: 'LBS',
-      quantitySuffix: 'lbs',
-      perUnit: 'lb',
+      choice: 'Pounds',
+      quantitySuffixes: { one: 'lb', other: 'lbs' },
+      quantityEntryLabel: 'lb(s)',
+      symbol: 'lb',
       quantityLabel: 'a weight in pounds',
       whole: false,
     });

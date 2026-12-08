@@ -140,6 +140,27 @@
     @apply border-b border-slate-200/80 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500;
   }
 
+  /* Thin rules between the columns and rows of a table whose cells read as one grid. One kind
+     of row stays out of it: a subrow, which belongs to the row above it rather than standing
+     as a row of its own — so a Product's Components are the one place the column lines stop,
+     and the rule along the next Product's row is what separates one group from the next. */
+  .ui-table-grid > thead > tr > *,
+  .ui-table-grid > tbody > tr:not(.ui-table-subrow) > *,
+  .ui-table-grid > tfoot > tr > * {
+    @apply border-l border-slate-200/70;
+  }
+
+  .ui-table-grid > tbody > tr:not(.ui-table-subrow) > * {
+    @apply border-t border-slate-200/70;
+  }
+
+  /* The outer edge of the grid stays open: the card already draws it. */
+  .ui-table-grid > thead > tr > :first-child,
+  .ui-table-grid > tbody > tr:not(.ui-table-subrow) > :first-child,
+  .ui-table-grid > tfoot > tr > :first-child {
+    @apply border-l-0;
+  }
+
   .ui-badge-available {
     @apply inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700;
   }

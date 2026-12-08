@@ -24,6 +24,7 @@ import {
   seniorDiscountLines,
 } from '../../shared/seniorDiscount.ts';
 import { formatSizeLabel, noSizeResolution, resolvePricePerLfCents } from '../../shared/size.ts';
+import { footerQuantityLines } from '../../shared/quoteFooter.ts';
 import {
   formatQuantityTotals,
   NO_QUANTITY,
@@ -426,13 +427,11 @@ export function CustomerQuoteView({
   // The green block's lines, from the module the PDF and the print sheet also read: the
   // Grand Total alone, or followed by the Senior Discount percentage and the reduced amount.
   const grandTotalLines = seniorDiscountLines(grandTotalCents, draft.senior_discount_pct ?? null);
-  // Linear feet and pieces are totalled side by side: 12 lf + 3 pieces is not 15 of anything.
-  // Only the Product rows count: a Component's quantity is already inside the Product that
-  // carries it, so the feet and piece totals never count a Component twice. A Fixed Price Line
-  // has no measure, so it is left out of the figures while still counting as an item.
-  const quantityTotals = formatQuantityTotals(
-    computedRows.map((r) => ({ quantity: r.quantity, unit: r.unit }))
-  );
+  // Linear feet and pieces are totalled side by side, over every Product Line and the Components
+  // supplied with it: 12 lf + 3 pieces is not 15 of anything, and a part's pieces count beside
+  // the feet that carry them (shared/quoteFooter). A Fixed Price Line has no measure, so it is
+  // left out of the figures while still counting as an item.
+  const quantityTotals = formatQuantityTotals(footerQuantityLines(computedRows));
   const hasAnySelectionError = computedRows.some(
     (r) => r.hasProductIssue || r.hasSizeIssue || r.hasColorIssue
   );
@@ -804,7 +803,7 @@ export function CustomerQuoteView({
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-max border-collapse text-left text-sm">
+              <table className="ui-table-grid w-full min-w-max border-collapse text-left text-sm">
                 <thead>
                   <tr className="ui-table-head">
                     <th className="px-4 py-3 text-left">#</th>
@@ -840,8 +839,12 @@ export function CustomerQuoteView({
                     const { item, product, color, productMaterials, colorAvailable } = row;
                     const showProductDetails = Boolean(product && row.productUsable);
                     const showColorStage = showProductDetails || row.hasProductIssue;
+                    // A Line reaches its quantity once nothing is left to choose: its Product
+                    // offers no Colors, or the one it offers has been chosen and is sold. A
+                    // Color issue still shows the column, so the row can say what to replace.
                     const showPricingAndLfStage =
-                      (showProductDetails && colorAvailable && color) || row.hasColorIssue;
+                      (showProductDetails && (!row.colorRequired || colorAvailable)) ||
+                      row.hasColorIssue;
                     // The Unit the Product sells in, as it is written on this row — or nothing at
                     // all, because the Product is Fixed Price and its Line has no quantity.
                     const unitWords = row.unit === null ? null : UNIT_WORDS[row.unit];
@@ -855,18 +858,10 @@ export function CustomerQuoteView({
 
                     return (
                       <Fragment key={item.rowKey}>
-                      {/* Every Product group after the first opens with a clear gap, so the
-                          eye can tell where one Product's Components end and the next
-                          Product begins without reading the names. */}
-                      {idx > 0 && (
-                        <tr aria-hidden="true" className="h-2">
-                          <td colSpan={anyRowReachedPricing ? 11 : 8} className="p-0" />
-                        </tr>
-                      )}
                       <tr
                         className="bg-white transition-colors hover:bg-slate-50/60"
                       >
-                        <td className="px-4 py-3 align-top text-left font-mono text-xs text-slate-500">
+                        <td className="px-4 py-3 text-center align-middle font-mono text-xs text-slate-500">
                           {idx + 1}
                         </td>
 
@@ -1179,7 +1174,7 @@ export function CustomerQuoteView({
                                   className="text-xs font-medium text-slate-600"
                                   title={`This product is sold in ${unitWords.choice}`}
                                 >
-                                  {unitWords.choice}
+                                  {unitWords.quantityEntryLabel}
                                 </span>
                                 <input
                                   type="number"
@@ -1190,7 +1185,7 @@ export function CustomerQuoteView({
                                     updateRow(item.rowKey, { quantity_input: e.target.value })
                                   }
                                   placeholder={unitWords.whole ? '0' : '0.00'}
-                                  aria-label={`Quantity (${unitWords.quantitySuffix})`}
+                                  aria-label={`Quantity (${unitWords.symbol})`}
                                   className="block w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none"
                                 />
                               </div>
@@ -1282,16 +1277,38 @@ export function CustomerQuoteView({
                         return (
                           <tr
                             key={`${item.rowKey}-component-${index}`}
-                            className="bg-slate-50/80 text-slate-600"
+                            className="ui-table-subrow bg-slate-50/80 text-slate-600"
                           >
                             {/* Unnumbered: the first column counts Products, as the footer does. */}
                             <td className="border-l-[3px] border-l-[#084091]/35 px-4 py-2 align-top text-left" />
 
                             <td className="px-4 py-2 pl-8 align-top text-left">
                               <div className="space-y-1">
-                                <span className="block text-xs font-medium text-slate-800">
-                                  {componentName}
-                                </span>
+                                {/* The price state reads beside the name, so a Component keeps to
+                                    one line and leaves a reason, when it has one, beneath. */}
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-xs font-medium text-slate-800">
+                                    {componentName}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={!editable}
+                                    onClick={() =>
+                                      updateComponent(item.rowKey, index, {
+                                        in_total: !component.inTotal,
+                                      })
+                                    }
+                                    aria-pressed={component.inTotal}
+                                    title="Whether this Component is charged on top of its Product"
+                                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                                      component.inTotal
+                                        ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b]'
+                                        : 'border-slate-300 bg-white text-slate-500 hover:border-slate-400'
+                                    }`}
+                                  >
+                                    {inTotalPillLabel(component.inTotal)}
+                                  </button>
+                                </div>
                                 {component.status !== 'available' && (
                                   <span className="block text-[10px] font-semibold text-red-700">
                                     {component.status === 'deleted'
@@ -1301,24 +1318,6 @@ export function CustomerQuoteView({
                                         : productStatusLabel(component.status)}
                                   </span>
                                 )}
-                                <button
-                                  type="button"
-                                  disabled={!editable}
-                                  onClick={() =>
-                                    updateComponent(item.rowKey, index, {
-                                      in_total: !component.inTotal,
-                                    })
-                                  }
-                                  aria-pressed={component.inTotal}
-                                  title="Whether this Component is charged on top of its Product"
-                                  className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                                    component.inTotal
-                                      ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b]'
-                                      : 'border-slate-300 bg-white text-slate-500 hover:border-slate-400'
-                                  }`}
-                                >
-                                  {inTotalPillLabel(component.inTotal)}
-                                </button>
                               </div>
                             </td>
 
@@ -1444,7 +1443,7 @@ export function CustomerQuoteView({
                                         className="text-[11px] font-medium text-slate-600"
                                         title={`This component is sold in ${componentUnitWords.choice}`}
                                       >
-                                        {componentUnitWords.choice}
+                                        {componentUnitWords.quantityEntryLabel}
                                       </span>
                                       <input
                                         type="number"
@@ -1467,8 +1466,10 @@ export function CustomerQuoteView({
                               </>
                             )}
 
+                            {/* The Notes column reads to the right edge, so a Component's dash
+                                sits where its Product's note above it ends. */}
                             <td
-                              className="px-4 py-2 align-top text-left text-xs text-slate-400"
+                              className="px-4 py-2 align-top text-right text-xs text-slate-400"
                               title="A Component carries no note"
                             >
                               —
@@ -1498,7 +1499,12 @@ export function CustomerQuoteView({
                 {/* Bottom Action + Grand Total Row */}
                 <tfoot>
                   <tr className="border-t border-slate-200 bg-slate-50/90">
-                    <td colSpan={anyRowReachedPricing ? 8 : 7} className="px-4 py-3.5 text-left">
+                    {/* Seven columns hold the controls at every stage: # through Quantity while
+                        the money columns are shown, # through Notes while they are not. The
+                        totals take the next two — Notes and Total Price — so the Grand Total
+                        ends on the right edge of the figures it adds up, and the remove column
+                        stays last. The spans always add up to the header's column count. */}
+                    <td colSpan={7} className="px-4 py-3.5 text-left">
                       <div className="flex flex-wrap items-center justify-between gap-4">
                         <div className="flex flex-wrap items-center gap-3">
                           <button

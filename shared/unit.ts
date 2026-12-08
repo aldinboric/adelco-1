@@ -31,12 +31,22 @@ export const PRODUCT_UNIT_CHOICES: readonly ProductUnit[] = [...LINE_UNITS, null
 
 /** How one Unit is written, wherever a Product or a Line speaks of it. */
 export interface UnitWords {
-  /** How it is named in a choice, such as the catalog form's Unit control. */
+  /** How the measure is named when it is offered as a choice, such as the catalog form's Unit control. */
   choice: string;
-  /** How it follows a quantity. */
-  quantitySuffix: string;
-  /** What one of it is called in a Price: the `lf` of `$5.00/lf` and of `Price per lf`. */
-  perUnit: string;
+  /**
+   * One of it written as a symbol: the `lf` of `$5.00/lf`, of `Price per lf`, of the catalog's
+   * Unit column, and of the label beside a quantity. A control spells the measure out; a row
+   * that states it, and everything that reads one, uses the symbol.
+   */
+  symbol: string;
+  /** How it follows a quantity: one of them in `1 lb`, the rest in `12 lbs`. */
+  quantitySuffixes: { one: string; other: string };
+  /**
+   * How the measure stands beside a quantity the seller has not typed yet, where the row has no
+   * number to agree with: the symbol with its plural in brackets, as in `pc(s)` and `lb(s)`.
+   * Footage keeps one form, `lf`, since linear feet are plural in the name itself.
+   */
+  quantityEntryLabel: string;
   /** How it reads inside a sentence about a number. */
   quantityLabel: string;
   /** Whether it counts whole things, so a quantity has to be a whole number. */
@@ -45,23 +55,27 @@ export interface UnitWords {
 
 export const UNIT_WORDS: Record<LineUnit, UnitWords> = {
   lf: {
-    choice: 'Linear ft',
-    quantitySuffix: 'lf',
-    perUnit: 'lf',
+    choice: 'Linear feet',
+    symbol: 'lf',
+    // Footage is already plural in its own name, so one foot and twelve read the same.
+    quantitySuffixes: { one: 'lf', other: 'lf' },
+    quantityEntryLabel: 'lf',
     quantityLabel: 'linear feet',
     whole: false,
   },
   qty: {
     choice: 'Pieces',
-    quantitySuffix: 'pcs',
-    perUnit: 'pc',
+    symbol: 'pc',
+    quantitySuffixes: { one: 'pc', other: 'pcs' },
+    quantityEntryLabel: 'pc(s)',
     quantityLabel: 'a piece count',
     whole: true,
   },
   lbs: {
-    choice: 'LBS',
-    quantitySuffix: 'lbs',
-    perUnit: 'lb',
+    choice: 'Pounds',
+    symbol: 'lb',
+    quantitySuffixes: { one: 'lb', other: 'lbs' },
+    quantityEntryLabel: 'lb(s)',
     quantityLabel: 'a weight in pounds',
     // A pound is weighed, not counted: half a pound of something is an honest sale.
     whole: false,
@@ -86,8 +100,8 @@ export interface PriceWords {
 
 export function priceWords(unit: ProductUnit): PriceWords {
   if (unit === null) return { label: 'Price', suffix: '' };
-  const { perUnit } = UNIT_WORDS[unit];
-  return { label: `Price per ${perUnit}`, suffix: `/${perUnit}` };
+  const { symbol } = UNIT_WORDS[unit];
+  return { label: `Price per ${symbol}`, suffix: `/${symbol}` };
 }
 
 function isLineUnit(raw: string): raw is LineUnit {
@@ -102,6 +116,15 @@ export function unitChoiceLabel(unit: ProductUnit): string {
 /** The value a choice travels as, in a form and in a payload. */
 export function unitChoiceValue(unit: ProductUnit): string {
   return unit ?? NO_UNIT_CHOICE;
+}
+
+/**
+ * How a Product's Unit reads where a row states it as a fact rather than offering it: the
+ * catalog table's column. The measure stands as its symbol, as the Price beside it does, and
+ * the Product that declares none is Fixed Price, which is the whole of what it does (ADR-0011).
+ */
+export function unitCellLabel(unit: ProductUnit): string {
+  return unit === null ? 'Fixed Price' : UNIT_WORDS[unit].symbol;
 }
 
 /**
@@ -148,12 +171,14 @@ function formatQuantity(quantity: number): string {
 export const NO_QUANTITY = '—';
 
 /**
- * A quantity read in its Unit: `12.5 lf`, `3 pcs` — or the dash, for a Fixed Price Line, which
- * has no quantity and no measure to read one in.
+ * A quantity read in its Unit: `12.5 lf`, `3 pcs`, `1 pc` — or the dash, for a Fixed Price Line,
+ * which has no quantity and no measure to read one in. One of a measure is written in the
+ * singular, so a single pound never reads as `1 lbs`.
  */
 export function formatLineQuantity(quantity: number | null, unit: ProductUnit): string {
   if (unit === null || quantity === null) return NO_QUANTITY;
-  return `${formatQuantity(quantity)} ${UNIT_WORDS[unit].quantitySuffix}`;
+  const { one, other } = UNIT_WORDS[unit].quantitySuffixes;
+  return `${formatQuantity(quantity)} ${quantity === 1 ? one : other}`;
 }
 
 /** A quantity a Line bills in, whatever its Unit — or none at all, for a Fixed Price Line. */

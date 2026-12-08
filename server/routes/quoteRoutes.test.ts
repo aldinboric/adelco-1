@@ -22,6 +22,7 @@ const { createCatalogRouter } = await import('./catalogRoutes.ts');
 const { createQuoteRouter } = await import('./quoteRoutes.ts');
 const { ensureInitialAdminUser } = await import('../auth.ts');
 const { closeDb, getDb } = await import('../db.ts');
+const { todayIsoDate } = await import('../../shared/format.ts');
 const { formatMaterialSizeLine } = await import('../../shared/size.ts');
 const { printedText } = await import('../testPdfText.ts');
 
@@ -1450,5 +1451,38 @@ describe('copying an Issued Quote that carries Components', () => {
       ['Flagged Clips', 40, 1],
       ['Flagged Caps', 60, 0],
     ]);
+  });
+});
+
+// A quote's date is the workstation's local day, not the UTC day (ADR-0012). The form and the
+// PDF already print todayIsoDate(); the server used to write the UTC date instead, so a quote
+// issued after 16:00 on this coast recorded tomorrow and numbered itself in the wrong year.
+describe("a quote records the workstation's day", () => {
+  it('writes todayIsoDate() when the request carries no quote_date, and numbers the quote by it', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Local Day Fascia');
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        customer_name: 'Local Day Customer',
+        items: [
+          {
+            product_id: productId,
+            material_type: 'Aluminum',
+            size_id: sizeId,
+            color_id: colorId,
+            quantity: 10,
+          },
+        ],
+      },
+    });
+
+    expect(issued.status).toBe(201);
+    expect(issued.body.quote.quote_date).toBe(todayIsoDate());
+    // The year inside the Quote Number comes from the date, so the two agree by construction:
+    // issuing at 18:00 must not file the quote under next year's sequence.
+    expect(issued.body.quote.quote_number.startsWith(`${todayIsoDate().slice(0, 4)}-`)).toBe(true);
   });
 });

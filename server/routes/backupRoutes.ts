@@ -5,6 +5,7 @@ import fs from 'fs';
 import multer from 'multer';
 import os from 'os';
 import path from 'path';
+import { todayIsoDate } from '../../shared/format.ts';
 import { ensureInitialAdminUser, requireAuth, requirePermission } from '../auth.ts';
 import { isComponentNestingAllowed, parseComponentFlag, setComponentNestingAllowed } from '../components.ts';
 import {
@@ -164,7 +165,9 @@ export function createBackupRouter(): Router {
         const db = getDb();
         await db.backup(tempDbPath);
 
-        const stamp = new Date().toISOString().slice(0, 10);
+        // The filename carries the day the seller saved it — the same day the quote screen
+        // and the PDF would print (ADR-0012).
+        const stamp = todayIsoDate();
         const zip = new AdmZip();
         zip.addLocalFile(tempDbPath, '', 'adelco.db');
         if (fs.existsSync(IMAGES_DIR)) {

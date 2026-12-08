@@ -1,4 +1,5 @@
 import type { Response } from 'express';
+import { todayIsoDate } from '../shared/format.ts';
 import { normalizeHexStrict } from '../shared/hex.ts';
 import { lineTotalCents } from '../shared/lineTotal.ts';
 import { isPreview } from '../shared/preview.ts';
@@ -52,13 +53,17 @@ export function parseCents(raw: unknown): number | null {
 }
 
 export function parseIsoDate(raw: unknown): string {
-  const today = new Date().toISOString().slice(0, 10);
+  // The quote's date is the workstation's day, the same one the form and the PDF print,
+  // so an issue at 18:00 cannot record tomorrow (ADR-0012).
+  const today = todayIsoDate();
   if (typeof raw !== 'string') return today;
   const trimmed = raw.trim();
   if (!ISO_DATE_REGEX.test(trimmed)) {
     throw new ValidationError('Quote date must be in YYYY-MM-DD format.');
   }
   const parsed = new Date(`${trimmed}T00:00:00Z`);
+  // A round trip through UTC midnight, not "today": it only proves the string names a real
+  // day, and must answer the same whatever the workstation's timezone is.
   if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== trimmed) {
     throw new ValidationError('Invalid calendar date.');
   }

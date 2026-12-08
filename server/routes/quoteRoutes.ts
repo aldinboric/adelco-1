@@ -1,5 +1,6 @@
 import { type Request, type Response, Router } from 'express';
 import { DOWN_PAYMENT_PCTS } from '../../shared/downPayment.ts';
+import { todayIsoDate } from '../../shared/format.ts';
 import { SENIOR_DISCOUNT_PCTS } from '../../shared/seniorDiscount.ts';
 import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
 import { offeredColors } from '../../shared/productColor.ts';
@@ -436,7 +437,8 @@ export function createQuoteRouter(): Router {
         seller_name: quote.seller_name ?? '',
         down_payment_pct: downPaymentPct,
         senior_discount_pct: seniorDiscountPct,
-        quote_date: new Date().toISOString().slice(0, 10),
+        // A copy is a new quote, so it carries the day it was started on — the workstation's.
+        quote_date: todayIsoDate(),
         source_quote_number: quote.quote_number,
         items: draftItems,
       });

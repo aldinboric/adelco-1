@@ -30,10 +30,13 @@ export const ALL_PERMISSIONS: UserPermissions = {
   backup_settings: true,
 };
 
-// Regular users do NOT get catalog_reorder by default — only admin can grant it.
+// Regular users do NOT get catalog_reorder or backup_settings by default — only admin can grant
+// them. The backup archive carries the users table, so the archive routes stay administrator-only
+// (see backupRoutes.ts); backup_settings grants the workstation settings on the same screen.
 export const DEFAULT_USER_PERMISSIONS: UserPermissions = {
   ...ALL_PERMISSIONS,
   catalog_reorder: false,
+  backup_settings: false,
 };
 
 export const EMPTY_USER_PERMISSIONS: UserPermissions = Object.fromEntries(

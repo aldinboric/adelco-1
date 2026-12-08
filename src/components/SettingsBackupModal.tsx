@@ -6,6 +6,8 @@ import { ConfirmModal } from './ConfirmModal';
 
 interface SettingsBackupModalProps {
   open: boolean;
+  /** The archive and the restore carry the users table, so they stay with the administrator. */
+  canManageBackups: boolean;
   onClose: () => void;
   onRestored: () => Promise<void>;
   onNotify: (type: 'success' | 'error', text: string) => void;
@@ -18,6 +20,7 @@ function nestingAllowedFrom(payload: { component_nesting_allowed?: unknown } | n
 
 export function SettingsBackupModal({
   open,
+  canManageBackups,
   onClose,
   onRestored,
   onNotify,
@@ -124,7 +127,7 @@ export function SettingsBackupModal({
           <div className="ui-modal-panel max-w-lg">
             <div className="ui-modal-header">
               <h3 id="settings-modal-title" className="text-base font-semibold text-slate-900">
-                Backup, Restore & Settings
+                {canManageBackups ? 'Backup, Restore & Settings' : 'Workstation Settings'}
               </h3>
               <button type="button" onClick={onClose} className="ui-icon-btn" aria-label="Close">
                 <X className="h-4 w-4" />
@@ -132,45 +135,48 @@ export function SettingsBackupModal({
             </div>
 
             <div className="divide-y divide-slate-100 px-6 py-2">
-              {/* Backup Section */}
-              <div className="py-4">
-                <h4 className="text-sm font-semibold text-slate-900">
-                  Save & Transfer Data Backup
-                </h4>
-                <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                  Packages your entire SQLite database (colors, products, issued quotes) and all product & quote images into a single <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">.zip</code> file. Use this to back up your computer or copy catalogs to another workstation.
-                </p>
+              {/* Backup Section — the archive and the restore carry every account, so the
+                  administrator alone is offered them. */}
+              {canManageBackups && (
+                <div className="py-4">
+                  <h4 className="text-sm font-semibold text-slate-900">
+                    Save & Transfer Data Backup
+                  </h4>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                    Packages your entire SQLite database (colors, products, issued quotes) and all product & quote images into a single <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">.zip</code> file. Use this to back up your computer or copy catalogs to another workstation.
+                  </p>
 
-                <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      downloadProtectedFile('/api/backup/download', 'adelco-backup.zip').catch((err) =>
-                        onNotify('error', err instanceof Error ? err.message : 'Backup download failed.')
-                      )
-                    }
-                    className="ui-btn-primary"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Save Backup (.zip)
-                  </button>
+                  <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadProtectedFile('/api/backup/download', 'adelco-backup.zip').catch((err) =>
+                          onNotify('error', err instanceof Error ? err.message : 'Backup download failed.')
+                        )
+                      }
+                      className="ui-btn-primary"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Save Backup (.zip)
+                    </button>
 
-                  <label className="ui-btn-secondary">
-                    <Upload className="h-3.5 w-3.5 text-[#2a6f3b]" />
-                    Restore Backup (.zip)
-                    <input
-                      type="file"
-                      accept=".zip,application/zip"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0] ?? null;
-                        e.target.value = '';
-                        if (f) setPendingZipFile(f);
-                      }}
-                      className="sr-only"
-                    />
-                  </label>
+                    <label className="ui-btn-secondary">
+                      <Upload className="h-3.5 w-3.5 text-[#2a6f3b]" />
+                      Restore Backup (.zip)
+                      <input
+                        type="file"
+                        accept=".zip,application/zip"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0] ?? null;
+                          e.target.value = '';
+                          if (f) setPendingZipFile(f);
+                        }}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Workstation Prefix Section */}
               <form onSubmit={handleSavePrefix} className="py-4">

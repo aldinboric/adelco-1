@@ -578,18 +578,40 @@ export function requireAnyPermission(...anyOf: PermissionKey[]) {
   };
 }
 
-export function ensureInitialAdminUser(): void {
+export interface InitialAdminSeed {
+  /** False when the database already had a user, so nothing was planted. */
+  created: boolean;
+  /**
+   * The generated password, handed back once so the caller can show it. Absent when the
+   * deployment named the password in ADELCO_INITIAL_ADMIN_PASSWORD, because then the deployment
+   * already holds it.
+   */
+  initialPassword?: string;
+}
+
+export function ensureInitialAdminUser(): InitialAdminSeed {
   const db = getDb();
   const countRow = db.prepare('SELECT COUNT(*) as cnt FROM users').get() as { cnt: number };
-  if (countRow.cnt > 0) return;
+  if (countRow.cnt > 0) return { created: false };
+
+  // A bootstrap password is never a word this app ships: the deployment supplies one, or the
+  // app generates one for this run and the caller prints it once. Either way the seeded account
+  // cannot do anything before it sets its own (must_change_password below).
+  const namedPassword = process.env.ADELCO_INITIAL_ADMIN_PASSWORD?.trim() ?? '';
+  const initialPassword = namedPassword || crypto.randomBytes(18).toString('base64url');
 
   const now = new Date().toISOString();
-  const passwordHash = hashPassword('admin');
+  const passwordHash = hashPassword(initialPassword);
   db.prepare(
     `INSERT INTO users (
       username, display_name, password_hash, role, is_active, must_change_password,
       permissions_json, created_at, updated_at, last_login_at
     ) VALUES (?, ?, ?, 'admin', 1, 1, ?, ?, ?, NULL)`
   ).run('admin', 'Administrator', passwordHash, JSON.stringify(ALL_PERMISSIONS), now, now);
+
+  return {
+    created: true,
+    initialPassword: namedPassword ? undefined : initialPassword,
+  };
 }
 

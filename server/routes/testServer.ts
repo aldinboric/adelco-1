@@ -91,6 +91,9 @@ export async function startTestApp({ label, routers }: TestAppOptions): Promise<
   const { ensureInitialAdminUser } = await import('../auth.ts');
   const { closeDb, getDb } = await import('../db.ts');
 
+  // The suites sign in as 'admin' with 'admin'. The bootstrap password is deployment-supplied
+  // rather than shipped, so the harness supplies it before the seed reads the environment.
+  process.env.ADELCO_INITIAL_ADMIN_PASSWORD = 'admin';
   ensureInitialAdminUser();
   // The seeded admin is locked until it changes its password; clear the flag directly.
   getDb().prepare('UPDATE users SET must_change_password = 0 WHERE username = ?').run('admin');

@@ -3,8 +3,17 @@ import {
   ALL_PERMISSIONS,
   EMPTY_USER_PERMISSIONS,
   type UserPermissions,
+  sanitizePermissions,
   summarizePermissions,
 } from './permissions.ts';
+
+describe('sanitizePermissions', () => {
+  it('gives a regular user the catalog and quoting modules but not the backup module', () => {
+    const permissions = sanitizePermissions({});
+    expect(permissions.customer_quote).toBe(true);
+    expect(permissions.backup_settings).toBe(false);
+  });
+});
 
 describe('summarizePermissions', () => {
   it('names the whole catalogue a fully granted user holds — ten of ten, not nine', () => {

@@ -21,7 +21,20 @@ async function startServer() {
   ensureDataDirs();
   getDb();
   await seedInitialDataIfEmpty();
-  ensureInitialAdminUser();
+  const seededAdmin = ensureInitialAdminUser();
+  if (seededAdmin.created) {
+    if (seededAdmin.initialPassword) {
+      console.log(
+        'Initial administrator "admin" created with this one-time password: ' +
+          seededAdmin.initialPassword +
+          '\nSign in and set your own password now. This password is not shown again.'
+      );
+    } else {
+      console.log(
+        'Initial administrator "admin" created with the password from ADELCO_INITIAL_ADMIN_PASSWORD.'
+      );
+    }
+  }
 
   const distDir = path.resolve(process.cwd(), 'dist');
   const isProduction = process.env.NODE_ENV === 'production' && fs.existsSync(distDir);

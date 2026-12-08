@@ -191,7 +191,15 @@ describe('every window is named and closes on Escape', () => {
   it('closes Settings & Backup on Escape', async () => {
     const { SettingsBackupModal } = await import('./SettingsBackupModal');
     const onClose = vi.fn();
-    render(<SettingsBackupModal open onClose={onClose} onRestored={async () => {}} onNotify={noop} />);
+    render(
+      <SettingsBackupModal
+        open
+        canManageBackups
+        onClose={onClose}
+        onRestored={async () => {}}
+        onNotify={noop}
+      />
+    );
 
     expect(screen.getByRole('dialog', { name: 'Backup, Restore & Settings' })).toBeInTheDocument();
     pressEscape();

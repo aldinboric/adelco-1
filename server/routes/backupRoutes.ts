@@ -6,7 +6,7 @@ import multer from 'multer';
 import os from 'os';
 import path from 'path';
 import { todayIsoDate } from '../../shared/format.ts';
-import { ensureInitialAdminUser, requireAuth, requirePermission } from '../auth.ts';
+import { ensureInitialAdminUser, requireAdmin, requireAuth, requirePermission } from '../auth.ts';
 import { isComponentNestingAllowed, parseComponentFlag, setComponentNestingAllowed } from '../components.ts';
 import {
   cleanQuotePrefix,
@@ -166,10 +166,12 @@ export function createBackupRouter(): Router {
     res.json(readSettings());
   });
 
+  // The archive holds the whole database — password hashes and sessions included — so it is
+  // the administrator's, not a grantable module (see DEFAULT_USER_PERMISSIONS).
   router.get(
     '/backup/download',
     requireAuth,
-    requirePermission('backup_settings'),
+    requireAdmin,
     async (_req: Request, res: Response) => {
       const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adelco-backup-'));
       const tempDbPath = path.join(tempDir, 'adelco.db');
@@ -198,10 +200,12 @@ export function createBackupRouter(): Router {
     }
   );
 
+  // Restoring replaces the users table, so a granted permission cannot be the gate: an archive
+  // whose users table made its uploader an administrator would be a way to grant oneself the role.
   router.post(
     '/backup/restore',
     requireAuth,
-    requirePermission('backup_settings'),
+    requireAdmin,
     uploadBackupZip.single('backup'),
     (req: Request, res: Response) => {
       if (!req.file) {
@@ -227,6 +231,18 @@ export function createBackupRouter(): Router {
         const tables = testDb
           .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
           .all() as Array<{ name: string }>;
+        // Who could still sign in after the swap. A users table without the columns an
+        // administrator row needs cannot name one, so it counts as none.
+        let activeAdmins = 0;
+        try {
+          activeAdmins = (
+            testDb
+              .prepare("SELECT COUNT(*) as cnt FROM users WHERE role = 'admin' AND is_active = 1")
+              .get() as { cnt: number }
+          ).cnt;
+        } catch {
+          activeAdmins = 0;
+        }
         testDb.close();
 
         const tableNames = new Set(tables.map((t) => t.name));
@@ -245,6 +261,12 @@ export function createBackupRouter(): Router {
             throw new Error(`Invalid backup database: missing table ${reqTable}.`);
           }
         }
+        // A restore that leaves nobody able to sign in locks the workstation out, and the seed
+        // that runs afterwards would plant an administrator whose password nobody was shown.
+        if (activeAdmins === 0) {
+          throw new Error('Invalid backup database: no active administrator account.');
+        }
+
         closeDb();
         ensureDataDirs();
 

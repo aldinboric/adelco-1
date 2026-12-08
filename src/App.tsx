@@ -589,7 +589,8 @@ export default function App() {
           })}
         </nav>
 
-        {/* Bottom Utility: Backup & Settings (if permitted) + Signed-In User & Sign Out */}
+        {/* Bottom Utility: Settings, with the backup archive for the administrator, plus the
+            signed-in user and sign out. */}
         <div className="border-t border-slate-100 p-3.5 space-y-2.5">
           {canBackupSettings && (
             <button
@@ -601,7 +602,7 @@ export default function App() {
               className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-[13px] font-medium text-slate-700 hover:bg-slate-100/80 hover:text-slate-900 whitespace-nowrap transition-colors"
             >
               <DatabaseBackup className="h-4 w-4 shrink-0 text-[#2a6f3b]" />
-              <span>Backup & Settings</span>
+              <span>{isAdmin ? 'Backup & Settings' : 'Settings'}</span>
             </button>
           )}
 
@@ -745,6 +746,7 @@ export default function App() {
       {canBackupSettings && (
         <SettingsBackupModal
           open={settingsOpen}
+          canManageBackups={isAdmin}
           onClose={() => setSettingsOpen(false)}
           onRestored={handleRestored}
           onNotify={notify}

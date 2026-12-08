@@ -95,8 +95,8 @@ const PERMISSION_GROUPS: Array<{
       },
       {
         key: 'backup_settings',
-        label: 'Backup & Settings',
-        description: 'Download/restore .zip backups and change quote prefix',
+        label: 'Workstation Settings',
+        description: 'Change the quote prefix and the component nesting rule',
       },
     ],
   },

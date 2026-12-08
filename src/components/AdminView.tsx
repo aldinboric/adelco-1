@@ -18,6 +18,7 @@ import {
   type UserPermissions,
   type UserRole,
 } from '../../shared/permissions.ts';
+import { validatePasswordStrength } from '../../shared/password.ts';
 import type { AuthUser } from '../types';
 import { apiFetch } from '../utils/api';
 import { ConfirmModal } from './ConfirmModal';
@@ -268,13 +269,15 @@ export function AdminView({
       setFormError('Display name is required.');
       return;
     }
-    if (!editingUser && formPassword.length < 8) {
-      setFormError('Initial password must be at least 8 characters long.');
-      return;
-    }
-    if (editingUser && formPassword.length > 0 && formPassword.length < 8) {
-      setFormError('New password must be at least 8 characters long.');
-      return;
+    // The rule and its sentences are the server's (shared/password.ts), asked here so a password
+    // this form accepts is one the save cannot refuse. An edit with nothing typed leaves the
+    // password as it is, so there is nothing to check.
+    if (!editingUser || formPassword.length > 0) {
+      const strength = validatePasswordStrength(formPassword);
+      if (!strength.ok) {
+        setFormError(strength.error);
+        return;
+      }
     }
 
     setSavingUser(true);

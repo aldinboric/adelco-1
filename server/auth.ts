@@ -21,6 +21,10 @@ export {
   type UserRole,
 } from '../shared/permissions.ts';
 
+// The password rule and its sentences belong to no screen and to no handler: they live where both
+// can read them (shared/password.ts), and the routes keep importing them from here.
+export { validatePasswordStrength } from '../shared/password.ts';
+
 export interface PublicAuthUser {
   id: number;
   username: string;
@@ -56,35 +60,6 @@ export function normalizeUsername(raw: unknown): string | null {
   const cleaned = raw.trim().toLowerCase();
   if (!USERNAME_REGEX.test(cleaned)) return null;
   return cleaned;
-}
-
-// Common / breached passwords that must never be used as account passwords.
-const COMMON_PASSWORDS = new Set([
-  'password', 'password1', 'passw0rd', 'p@ssw0rd', '12345678', '123456789', '1234567890',
-  'qwerty', 'qwerty123', 'abc123', '111111', '000000', '123123', '654321', 'letmein',
-  'welcome', 'admin', 'administrator', 'login', 'master', 'hello', 'monkey', 'dragon',
-  'football', 'baseball', 'iloveyou', 'sunshine', 'princess', 'shadow', 'superman',
-  'michael', 'ninja', 'mustang', 'starwars', 'trustno1', 'freedom', 'whatever', 'zaq12wsx',
-  '1q2w3e4r', 'q1w2e3r4', 'changeme', 'default', 'secret', 'adelco', 'adelco123',
-]);
-
-export function validatePasswordStrength(raw: unknown): { ok: true; password: string } | { ok: false; error: string } {
-  if (typeof raw !== 'string') {
-    return { ok: false, error: 'Password is required.' };
-  }
-  if (raw.length < 8) {
-    return { ok: false, error: 'Password must be at least 8 characters long.' };
-  }
-  if (raw.length > 128) {
-    return { ok: false, error: 'Password must be 128 characters or fewer.' };
-  }
-  if (raw.trim().length === 0) {
-    return { ok: false, error: 'Password cannot be whitespace only.' };
-  }
-  if (COMMON_PASSWORDS.has(raw.toLowerCase())) {
-    return { ok: false, error: 'This password is too common. Please choose a stronger, unique password.' };
-  }
-  return { ok: true, password: raw };
 }
 
 // Hash format: "s2:N:r:p:salt:hex" (parameters stored so they can be raised over time).

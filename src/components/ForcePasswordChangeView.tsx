@@ -1,5 +1,6 @@
 import { AlertTriangle, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
+import { validatePasswordStrength } from '../../shared/password.ts';
 import type { AuthUser } from '../types';
 import { apiFetch } from '../utils/api';
 
@@ -29,8 +30,11 @@ export function ForcePasswordChangeView({ currentUser, onDone }: ForcePasswordCh
       setError('Enter your current password to confirm the change.');
       return;
     }
-    if (newPassword.length < 8) {
-      setError('New password must be at least 8 characters long.');
+    // The server's own rule and words (shared/password.ts): a password this screen accepts is one
+    // the request behind it will accept.
+    const strength = validatePasswordStrength(newPassword);
+    if (!strength.ok) {
+      setError(strength.error);
       return;
     }
     if (newPassword !== confirmPassword) {

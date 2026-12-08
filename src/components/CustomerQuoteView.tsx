@@ -50,6 +50,7 @@ import {
   quoteComponentsColumnState,
 } from '../utils/components';
 import { downloadBlobResponse, formatCAD, splitCAD } from '../utils/format';
+import { pickerWidthFloors, productPickerLabel } from '../utils/quotePickerWidths';
 import { ProductThumbnail } from './ProductThumbnail';
 import { QuoteComponentsModal } from './QuoteComponentsModal';
 
@@ -102,11 +103,34 @@ function componentRowStatus(
 }
 
 /**
- * Where a row's second line begins: the chosen value under a picker starts at the Product's
- * name, which sits past its 36px thumbnail and the 10px gap beside it. The line is as tall as
- * that thumbnail, so every chosen value on the row shares one line.
+ * Where a row's second line begins: the line is as tall as the Product's 36px thumbnail, so
+ * every chosen value on the row shares one line. The Product and Color cells lead with a
+ * thumbnail or a swatch and keep the one gap to the name beside it (`gap-2.5`, the same in both);
+ * the Size cell leads with nothing, so its value starts under its picker's own text.
  */
 const SECOND_LINE = 'flex min-h-9 items-center pt-0.5';
+
+/**
+ * A picker's column is never narrower than the longest choice that picker offers. The floor is
+ * reserved by laying that choice out here, invisibly and with no height, in the picker's own
+ * font and horizontal padding — plus the room its arrow takes on the right — so a chosen value
+ * sits inside its box rather than under the arrow. A table cell's width follows this text, which
+ * is the one thing a `<select>` cannot be trusted to contribute while it is `w-full`.
+ *
+ * This is a floor, not a cap: a row whose thumbnail, price or warning needs more room widens its
+ * column, as it always could.
+ */
+function PickerWidthFloor({ label }: { label: string }) {
+  if (label === '') return null;
+  return (
+    <span
+      aria-hidden="true"
+      className="invisible block h-0 overflow-hidden whitespace-nowrap pl-2.5 pr-7 text-xs font-medium normal-case tracking-normal"
+    >
+      {label}
+    </span>
+  );
+}
 
 interface CustomerQuoteViewProps {
   draft: QuoteDraftState;
@@ -142,6 +166,10 @@ export function CustomerQuoteView({
   // A Color is offered by the Product that sells it, so the catalog list is read through each
   // Product's own offer rather than handed to every row whole (ADR-0009).
   const availableColors = useMemo(() => colors.filter((c) => c.is_available === 1), [colors]);
+
+  // What each picker can put in its column, longest first: the floor its column is held to, so
+  // no dropdown is narrower than the choice it shows.
+  const widthFloors = pickerWidthFloors(availableProducts, availableColors);
 
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const colorById = useMemo(() => new Map(colors.map((c) => [c.id, c])), [colors]);
@@ -767,20 +795,32 @@ export function CustomerQuoteView({
               <table className="w-full min-w-max border-collapse text-left text-sm">
                 <thead>
                   <tr className="ui-table-head">
-                    <th className="px-4 py-3 w-12 text-left">#</th>
-                    <th className="px-4 py-3 min-w-[260px] text-left">Product</th>
-                    <th className="px-4 py-3 min-w-[150px] text-left">Material Type</th>
-                    <th className="px-4 py-3 min-w-[190px] text-left">Size</th>
-                    <th className="px-4 py-3 min-w-[160px] text-left">Components</th>
-                    <th className="px-4 py-3 min-w-[210px] text-left">Color</th>
+                    <th className="px-4 py-3 text-left">#</th>
+                    <th className="px-4 py-3 text-left">
+                      Product
+                      <PickerWidthFloor label={widthFloors.product} />
+                    </th>
+                    <th className="px-4 py-3 text-left">
+                      Material Type
+                      <PickerWidthFloor label={widthFloors.materialType} />
+                    </th>
+                    <th className="px-4 py-3 text-left">
+                      Size
+                      <PickerWidthFloor label={widthFloors.size} />
+                    </th>
+                    <th className="px-4 py-3 text-left">Components</th>
+                    <th className="px-4 py-3 text-left">
+                      Color
+                      <PickerWidthFloor label={widthFloors.color} />
+                    </th>
                     {anyRowReachedPricing && (
-                      <th className="px-4 py-3 w-56 text-right">Quantity</th>
+                      <th className="px-4 py-3 text-right">Quantity</th>
                     )}
-                    <th className="px-4 py-3 w-48 text-right">Notes</th>
+                    <th className="px-4 py-3 text-right">Notes</th>
                     {anyRowReachedPricing && (
-                      <th className="px-4 py-3 w-36 text-right">Total Price</th>
+                      <th className="px-4 py-3 text-right">Total Price</th>
                     )}
-                    <th className="px-4 py-3 w-14 text-right" aria-label="Remove row" />
+                    <th className="px-4 py-3 text-right" aria-label="Remove row" />
                   </tr>
                 </thead>
                 <tbody>
@@ -848,20 +888,12 @@ export function CustomerQuoteView({
                               }`}
                             >
                               <option value="">-- Select product --</option>
-                              {availableProducts.map((p) => {
+                              {availableProducts.map((p) => (
                                 // Every product here has Material Types: a Preview is never offered.
-                                const mats = p.materials;
-                                const priceLabel = `${mats.length} material${
-                                  mats.length === 1 ? '' : 's'
-                                } · from ${formatCAD(
-                                  Math.min(...mats.map((m) => m.price_per_lf_cents))
-                                )}/lf`;
-                                return (
-                                  <option key={p.id} value={p.id}>
-                                    {p.name} ({priceLabel})
-                                  </option>
-                                );
-                              })}
+                                <option key={p.id} value={p.id}>
+                                  {productPickerLabel(p)}
+                                </option>
+                              ))}
                             </select>
 
                             {row.hasProductIssue && (
@@ -989,7 +1021,7 @@ export function CustomerQuoteView({
                                     )}
 
                                     {row.selectedSize && !row.hasSizeIssue && (
-                                      <div className={`${SECOND_LINE} gap-2 pl-[46px]`}>
+                                      <div className={`${SECOND_LINE} gap-2 pl-2.5`}>
                                         <span className="text-xs font-medium text-slate-800">
                                           {formatSizeLabel(row.selectedSize)}
                                         </span>
@@ -1101,12 +1133,12 @@ export function CustomerQuoteView({
                               )}
 
                               {colorAvailable && color && !row.hasColorIssue && (
-                                <div className={`${SECOND_LINE} relative`}>
+                                <div className={`${SECOND_LINE} gap-2.5`}>
                                   <span
-                                    className="absolute left-0 top-1/2 inline-block h-4 w-6 -translate-y-1/2 rounded border border-slate-200"
+                                    className="inline-block h-4 w-6 shrink-0 rounded border border-slate-200"
                                     style={{ backgroundColor: color.hex_code }}
                                   />
-                                  <span className="pl-[46px] text-xs font-medium text-slate-800">
+                                  <span className="text-xs font-medium text-slate-800">
                                     {color.name}
                                   </span>
                                 </div>

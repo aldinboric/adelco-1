@@ -1,24 +1,25 @@
-// The one place that answers what a Line counts in. A Price in the catalog is a single
-// figure, read per linear foot or per piece according to the Unit of the Line billing it
-// (ADR-0008), so this module carries the choice and nothing about money.
+// The one place that answers what a Product sells in, and so what every Line that quotes it
+// bills in (ADR-0011). A Price in the catalog is a single figure, read per the Unit of the
+// Product it belongs to, so this module carries the measure and the words it is written in —
+// never an amount.
 
-/** The measure a Line counts in: linear feet, or pieces. */
+/** The measure a Product is sold in: linear feet, or pieces. */
 export type LineUnit = 'lf' | 'qty';
 
-/** The Unit a Line bills in unless it says otherwise. */
+/** The Unit a Product is sold in unless it declares otherwise. */
 export const DEFAULT_LINE_UNIT: LineUnit = 'lf';
 
-/** Every Unit a Line may bill in, in the order the quote shows their totals. */
+/** Every Unit a Product may be sold in, in the order the quote shows their totals. */
 export const LINE_UNITS: readonly LineUnit[] = [DEFAULT_LINE_UNIT, 'qty'];
 
-/** How one Unit is written, wherever a Line speaks of it. */
+/** How one Unit is written, wherever a Product or a Line speaks of it. */
 export interface UnitWords {
-  /** How it is named in a choice, such as the quote row's Unit control. */
+  /** How it is named in a choice, such as the catalog form's Unit control. */
   choice: string;
   /** How it follows a quantity. */
   quantitySuffix: string;
-  /** How it follows a per-Unit Price. */
-  priceSuffix: string;
+  /** What one of it is called in a Price: the `lf` of `$5.00/lf` and of `Price per lf`. */
+  perUnit: string;
   /** How it reads inside a sentence about a number. */
   quantityLabel: string;
   /** Whether it counts whole things, so a quantity has to be a whole number. */
@@ -29,14 +30,14 @@ export const UNIT_WORDS: Record<LineUnit, UnitWords> = {
   lf: {
     choice: 'Linear ft',
     quantitySuffix: 'lf',
-    priceSuffix: '/lf',
+    perUnit: 'lf',
     quantityLabel: 'linear feet',
     whole: false,
   },
   qty: {
     choice: 'Pieces',
     quantitySuffix: 'pcs',
-    priceSuffix: '/pc',
+    perUnit: 'pc',
     quantityLabel: 'a piece count',
     whole: true,
   },
@@ -47,16 +48,26 @@ function isLineUnit(raw: string): raw is LineUnit {
 }
 
 /**
- * The Unit a payload names, or null when it names one the app does not bill in. Absent —
- * `undefined`, `null` or blanks — is linear feet, so every payload written before a Line
- * could choose keeps quoting exactly as it did.
+ * The Unit a Product payload declares, or null when it declares one the app does not sell
+ * in. Absent — `undefined`, `null` or blanks — is linear feet, which is what the form
+ * preselects and what every Product recorded before the choice carries.
  */
-export function parseLineUnit(raw: unknown): LineUnit | null {
+export function parseProductUnit(raw: unknown): LineUnit | null {
   if (raw === undefined || raw === null) return DEFAULT_LINE_UNIT;
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return DEFAULT_LINE_UNIT;
   return isLineUnit(trimmed) ? trimmed : null;
+}
+
+/**
+ * The Unit a Line bills in: its Product's, never one of its own (ADR-0011). A Product that
+ * records no Unit was recorded before a Product could declare one, and sells by the foot.
+ */
+export function productUnit(
+  product: { unit?: LineUnit | null } | null | undefined
+): LineUnit {
+  return product?.unit ?? DEFAULT_LINE_UNIT;
 }
 
 /** `14.5` — a quantity at the two decimals a quote prints, and no more. */

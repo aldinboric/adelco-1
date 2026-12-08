@@ -4,31 +4,51 @@ import {
   formatLineQuantity,
   formatQuantityTotals,
   LINE_UNITS,
-  parseLineUnit,
+  parseProductUnit,
+  productUnit,
   UNIT_WORDS,
   unitTotals,
 } from './unit.ts';
 
-describe('the Unit of a Line', () => {
-  it('bills in linear feet when the payload carries no Unit at all', () => {
-    // Everything written before a Line could choose had no Unit to send, and still quotes.
+describe("the Unit of a Product", () => {
+  it('is linear feet when the payload carries no Unit at all', () => {
+    // Everything recorded before a Product declared a Unit was sold by the foot, so the
+    // preselected choice and an absent one are the same thing.
     expect(DEFAULT_LINE_UNIT).toBe('lf');
     for (const absent of [undefined, null, '', '   ']) {
-      expect(parseLineUnit(absent), `unit ${JSON.stringify(absent)}`).toBe('lf');
+      expect(parseProductUnit(absent), `unit ${JSON.stringify(absent)}`).toBe('lf');
     }
   });
 
-  it('reads the two Units a Line can bill in', () => {
-    expect(parseLineUnit('lf')).toBe('lf');
-    expect(parseLineUnit('qty')).toBe('qty');
-    // A round trip of a form value keeps its surrounding blanks from breaking the Line.
-    expect(parseLineUnit(' qty ')).toBe('qty');
+  it('reads the two Units a Product can be sold in', () => {
+    expect(parseProductUnit('lf')).toBe('lf');
+    expect(parseProductUnit('qty')).toBe('qty');
+    // A round trip of a form value keeps its surrounding blanks from breaking the save.
+    expect(parseProductUnit(' qty ')).toBe('qty');
   });
 
-  it('reports a Unit the app does not bill in, rather than guessing one', () => {
+  it('reports a Unit the app does not sell in, rather than guessing one', () => {
     for (const bad of ['feet', 'PCS', 'linear-feet', 'linear_feet', 3, {}]) {
-      expect(parseLineUnit(bad), `unit ${JSON.stringify(bad)}`).toBeNull();
+      expect(parseProductUnit(bad), `unit ${JSON.stringify(bad)}`).toBeNull();
     }
+  });
+});
+
+describe('the Unit a Line bills in', () => {
+  it("is its Product's, so no Line may choose another (ADR-0011)", () => {
+    expect(productUnit({ unit: 'lf' })).toBe('lf');
+    expect(productUnit({ unit: 'qty' })).toBe('qty');
+  });
+
+  it('is linear feet for a Product that records none, the way the backfill leaves them', () => {
+    for (const product of [null, undefined, {}, { unit: null }]) {
+      expect(productUnit(product), `product ${JSON.stringify(product)}`).toBe('lf');
+    }
+  });
+
+  it('says what one of them is called in a Price, so nothing has to slice a suffix', () => {
+    expect(UNIT_WORDS.lf.perUnit).toBe('lf');
+    expect(UNIT_WORDS.qty.perUnit).toBe('pc');
   });
 });
 
@@ -46,8 +66,8 @@ describe('a quantity read in its Unit', () => {
   it('carries the words each Unit is written in, in one place', () => {
     // One entry per Unit, so a third Unit could not be added without saying how it reads.
     expect(LINE_UNITS).toEqual(Object.keys(UNIT_WORDS));
-    expect(UNIT_WORDS.lf).toMatchObject({ choice: 'Linear ft', priceSuffix: '/lf', whole: false });
-    expect(UNIT_WORDS.qty).toMatchObject({ choice: 'Pieces', priceSuffix: '/pc', whole: true });
+    expect(UNIT_WORDS.lf).toMatchObject({ choice: 'Linear ft', perUnit: 'lf', whole: false });
+    expect(UNIT_WORDS.qty).toMatchObject({ choice: 'Pieces', perUnit: 'pc', whole: true });
   });
 });
 

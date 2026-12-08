@@ -97,7 +97,8 @@ async function login(username: string, password: string): Promise<string> {
 /** A one-Size Product at $5.00 per lf, and a Color that carries no price at all. */
 async function quoteFixture(
   cookie: string,
-  name: string
+  name: string,
+  unit?: string
 ): Promise<{ productId: number; sizeId: number; colorId: number }> {
   const color = await api('/colors', {
     method: 'POST',
@@ -110,6 +111,7 @@ async function quoteFixture(
 
   const form = new FormData();
   form.append('name', name);
+  if (unit !== undefined) form.append('unit', unit);
   form.append(
     'materials',
     JSON.stringify([
@@ -743,6 +745,7 @@ describe('issuing a quote that carries Components', () => {
     // Brackets: a Product marked as a Component, sold on its own at $1.25 a piece.
     const bracketForm = new FormData();
     bracketForm.append('name', 'Brackets');
+    bracketForm.append('unit', 'qty');
     bracketForm.append('is_component', 'true');
     bracketForm.append(
       'materials',
@@ -862,46 +865,66 @@ describe('issuing a quote that carries Components', () => {
 });
 
 describe("a Line's Unit through issue and copy", () => {
-  it('stores the Unit on every issued Line and reads it back, so a piece count never reads as footage', async () => {
+  it("stores each Line in its Product's Unit, whatever a payload claims", async () => {
     const cookie = await login('admin', 'admin');
-    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Bracket');
+    const pieces = await quoteFixture(cookie, 'Bracket', 'qty');
+    const feet = await quoteFixture(cookie, 'Fascia');
+
+    const quoteDate = new Date().toISOString().slice(0, 10);
+    const items = [
+      // A counted part: 6 pieces at $5.00, though this screen still offers a choice.
+      {
+        product_id: pieces.productId,
+        material_type: 'Aluminum',
+        size_id: pieces.sizeId,
+        color_id: pieces.colorId,
+        quantity: 6,
+        unit: 'lf',
+      },
+      // A measured run: the Product says feet, and no payload can say otherwise.
+      {
+        product_id: feet.productId,
+        material_type: 'Aluminum',
+        size_id: feet.sizeId,
+        color_id: feet.colorId,
+        quantity: 12,
+        unit: 'qty',
+      },
+    ];
 
     const issued = await api('/quotes', {
       method: 'POST',
       cookie,
-      body: {
-        quote_date: new Date().toISOString().slice(0, 10),
-        customer_name: 'Pieces Customer',
-        items: [
-          // A counted part: 6 pieces at $5.00.
-          {
-            product_id: productId,
-            material_type: 'Aluminum',
-            size_id: sizeId,
-            color_id: colorId,
-            quantity: 6,
-            unit: 'qty',
-          },
-          // A measured run that names no Unit at all.
-          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 12 },
-        ],
-      },
+      body: { quote_date: quoteDate, customer_name: 'Pieces Customer', items },
     });
     expect(issued.status).toBe(201);
     expect(issued.body.quote.total_cents).toBe(9_000);
     expect(issued.body.items[0]).toMatchObject({ unit: 'qty', quantity: 6, line_total_cents: 3_000 });
-    // A Line that named no Unit is issued as linear feet, exactly as before the Unit existed.
     expect(issued.body.items[1]).toMatchObject({ unit: 'lf', quantity: 12, line_total_cents: 6_000 });
 
     const detail = await api(`/quotes/${issued.body.quote.id}`, { cookie });
     expect(detail.status).toBe(200);
     expect(detail.body.items[0]).toMatchObject({ unit: 'qty', quantity: 6 });
     expect(detail.body.items[1]).toMatchObject({ unit: 'lf', quantity: 12 });
+
+    // The printed document suffixes each Price per its own Product's Unit, and states each
+    // quantity in it: a page a customer reads cannot read a piece count as footage.
+    const draft = await fetch(`${baseUrl}/api/quotes/draft/export/pdf`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ quote_date: quoteDate, items }),
+    });
+    expect(draft.status).toBe(200);
+    const printed = printedText(Buffer.from(await draft.arrayBuffer())).join('\n');
+    expect(printed).toContain('($5.00/pc)');
+    expect(printed).toContain('($5.00/lf)');
+    expect(printed).toContain('6 pcs');
+    expect(printed).toContain('12 lf');
   });
 
-  it("carries each Line's Unit into the draft a Copy to New Quote builds", async () => {
+  it('carries no Unit into a copy: the draft reads the Unit the Product sells in now', async () => {
     const cookie = await login('admin', 'admin');
-    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Elbow');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Elbow', 'qty');
 
     const issued = await api('/quotes', {
       method: 'POST',
@@ -910,18 +933,36 @@ describe("a Line's Unit through issue and copy", () => {
         quote_date: new Date().toISOString().slice(0, 10),
         customer_name: 'Copied Pieces Customer',
         items: [
-          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 4, unit: 'qty' },
-          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 12, unit: 'lf' },
+          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 4 },
         ],
       },
     });
     expect(issued.status).toBe(201);
+    expect(issued.body.items[0]).toMatchObject({ unit: 'qty', quantity: 4 });
+
+    // The Product changes how it sells after the quote went out: the copy is billed by today's
+    // catalog, so its draft carries the quantity and no Unit of its own (ADR-0011).
+    const form = new FormData();
+    form.append('name', 'Elbow');
+    form.append('unit', 'lf');
+    form.append(
+      'materials',
+      JSON.stringify([
+        { name: 'Aluminum', sizes: [{ price_per_lf_cents: 500, gauge: '26', width_in: 5, length_ft: 5 }] },
+      ])
+    );
+    const resaved = await api(`/products/${productId}`, { method: 'PUT', form, cookie });
+    expect(resaved.status).toBe(200);
+    expect(resaved.body.unit).toBe('lf');
 
     const copy = await api(`/quotes/${issued.body.quote.id}/copy`, { method: 'POST', cookie });
     expect(copy.status).toBe(200);
-    // The piece count comes back as a count, not as four feet.
-    expect(copy.body.items[0]).toMatchObject({ unit: 'qty', quantity: 4 });
-    expect(copy.body.items[1]).toMatchObject({ unit: 'lf', quantity: 12 });
+    expect(copy.body.items[0]).toMatchObject({ quantity: 4, product_id: productId });
+    expect(copy.body.items[0].unit).toBeUndefined();
+
+    // The archive keeps what it was issued with: history does not move when the catalog does.
+    const detail = await api(`/quotes/${issued.body.quote.id}`, { cookie });
+    expect(detail.body.items[0]).toMatchObject({ unit: 'qty', quantity: 4 });
   });
 });
 
@@ -932,6 +973,8 @@ describe("a Line's Unit through issue and copy", () => {
 
 interface ProductSpec {
   name: string;
+  /** The Unit the Product is sold in; absent leaves it to the catalog's default, the foot. */
+  unit?: string;
   isComponent?: boolean;
   materials?: Array<{
     name: string;
@@ -948,6 +991,7 @@ async function saveProduct(
 ): Promise<{ id: number; materials: Array<{ name: string; sizes: Array<{ id: number }> }> }> {
   const form = new FormData();
   form.append('name', spec.name);
+  if (spec.unit !== undefined) form.append('unit', spec.unit);
   if (spec.isComponent) form.append('is_component', 'true');
   if (spec.materials === undefined) form.append('saveAsPreview', 'true');
   form.append('materials', JSON.stringify(spec.materials ?? []));
@@ -959,7 +1003,7 @@ async function saveProduct(
   return saved.body;
 }
 
-/** One Component row of a quote payload: a Component billed in its own Unit. */
+/** One Component row of a quote payload: a Component billed in its own Product's Unit. */
 function componentLine(
   product: { id: number; materials: Array<{ name: string; sizes: Array<{ id: number }> }> },
   colorId: number,
@@ -971,7 +1015,6 @@ function componentLine(
     material_type: product.materials[0].name,
     size_id: product.materials[0].sizes[0].id,
     color_id: colorId,
-    unit: 'qty',
     quantity,
     in_total: inTotal,
   };
@@ -984,7 +1027,6 @@ function payloadFromCopy(items: any[]) {
     material_type: item.material_type,
     size_id: item.sizeResolution.size_id,
     color_id: item.color_id,
-    unit: item.unit,
     quantity: item.quantity,
     note: item.note,
     components: (item.components ?? []).map((component: any) => ({
@@ -992,7 +1034,6 @@ function payloadFromCopy(items: any[]) {
       material_type: component.material_type,
       size_id: component.size_id,
       color_id: component.color_id,
-      unit: component.unit,
       quantity: component.quantity,
       in_total: component.in_total,
     })),
@@ -1012,11 +1053,13 @@ describe('copying an Issued Quote that carries Components', () => {
 
     const brackets = await saveProduct(cookie, {
       name: 'Copy Brackets',
+      unit: 'qty',
       isComponent: true,
       materials: [{ name: 'Steel', sizes: [{ price_per_lf_cents: 125, gauge: '24', width_in: 3 }] }],
     });
     const straps = await saveProduct(cookie, {
       name: 'Copy Straps',
+      unit: 'qty',
       isComponent: true,
       materials: [{ name: 'Steel', sizes: [{ price_per_lf_cents: 75, gauge: '20', width_in: 2 }] }],
     });
@@ -1056,6 +1099,7 @@ describe('copying an Issued Quote that carries Components', () => {
       cookie,
       {
         name: 'Copy Brackets',
+        unit: 'qty',
         isComponent: true,
         materials: [{ name: 'Steel', sizes: [{ price_per_lf_cents: 150, gauge: '24', width_in: 3 }] }],
       },
@@ -1077,16 +1121,15 @@ describe('copying an Issued Quote that carries Components', () => {
     ]);
     expect(line.components[0]).toMatchObject({
       material_type: 'Steel',
-      // Re-resolved to the Size the catalog holds today, so the draft prices at $1.50.
+      // Re-resolved to the Size the catalog holds today, so the draft prices at $1.50, and
+      // billed in whatever Unit the Product sells in today.
       size_id: bracketSizeId,
-      unit: 'qty',
       quantity: 4,
       in_total: true,
       productIssue: null,
     });
     expect(line.components[1]).toMatchObject({
       product_id: straps.id,
-      unit: 'qty',
       quantity: 2,
       // A part that was supplied free stays free when the quote is copied.
       in_total: false,
@@ -1217,7 +1260,6 @@ describe('copying an Issued Quote that carries Components', () => {
     expect(components[0]).toMatchObject({
       product_id: null,
       productIssue: 'unavailable',
-      unit: 'qty',
       quantity: 1,
       in_total: true,
     });

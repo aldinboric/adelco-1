@@ -119,8 +119,7 @@ describe('a Component row edited on the quote itself', () => {
     material_type: 'Steel',
     size_id: 11,
     color_id: 2,
-    unit: 'qty' as const,
-    linear_feet_input: '4',
+    quantity_input: '4',
     in_total: true,
   };
 

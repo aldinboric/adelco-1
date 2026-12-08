@@ -54,6 +54,7 @@ function product(index: number, over: Partial<MetalProductWithMaterials> = {}): 
     id: index + 1,
     name: `Product ${index + 1}`,
     image_path: null,
+    unit: 'lf',
     material_type: null,
     price_per_lf_cents: 500,
     is_available: 1,
@@ -121,6 +122,23 @@ describe('the Products catalog', () => {
     expect(text).toContain('No material types');
     expect(text).not.toContain('Available');
     expect(text).not.toContain('Unavailable');
+  });
+
+  it('heads its money column Price, and says what each figure is per', async () => {
+    const pdf = await buildProductsPdf([
+      product(0, { name: 'Fascia', materials: [materialType(1, 'Aluminum', 1)] }),
+      product(1, { name: 'Brackets', unit: 'qty', materials: [materialType(2, 'Steel', 1)] }),
+      // A Product whose Price is the legacy product-level figure carries its Unit too.
+      product(2, { name: 'Weights', unit: 'qty', materials: [], price_per_lf_cents: 425 }),
+    ]);
+    const text = printedText(pdf).join('\n');
+
+    // The column is money, and each figure says what it is per, since Products differ.
+    expect(text).toContain('Price');
+    expect(text).not.toContain('Price / lf');
+    expect(text).toContain('Aluminum: $5.11/lf');
+    expect(text).toContain('Steel: $5.12/pc');
+    expect(text).toContain('$4.25/pc');
   });
 
   it('keeps a Product with more Material Types than a page holds inside the bottom margin', async () => {

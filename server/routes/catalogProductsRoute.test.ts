@@ -392,3 +392,73 @@ describe('Colors offered on a Product', () => {
     expect(refused.body.error).toBe('Color #999999 is not in the catalog.');
   });
 });
+
+describe('the Unit a Product is sold in (ADR-0011)', () => {
+  /** Creates a Product with one Material Type, sending the fields given as they are. */
+  async function createProduct(
+    cookie: string,
+    fields: Record<string, string>
+  ): Promise<{ status: number; body: any }> {
+    const form = new FormData();
+    form.append('name', fields.name ?? 'Fascia');
+    form.append(
+      'materials',
+      fields.materials ?? JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 500 }])
+    );
+    for (const [key, value] of Object.entries(fields)) {
+      if (key !== 'name' && key !== 'materials') form.append(key, value);
+    }
+    return api('/products', { method: 'POST', form, cookie });
+  }
+
+  it('saves the Unit chosen, returns it, and lets it be changed later', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const created = await createProduct(adminCookie, { name: 'Brackets', unit: 'qty' });
+    expect(created.status).toBe(201);
+    expect(created.body.unit).toBe('qty');
+
+    // The read the quote builds its rows from carries the Unit on every Product.
+    const listed = await api('/products', { cookie: adminCookie });
+    const row = (listed.body as Array<{ id: number; unit: string }>).find(
+      (p) => p.id === created.body.id
+    );
+    expect(row?.unit).toBe('qty');
+
+    // A Product that starts selling by weight stays the same Product (GLOSSARY).
+    const edit = new FormData();
+    edit.append('name', 'Brackets');
+    edit.append('materials', JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 500 }]));
+    edit.append('unit', 'lf');
+    const updated = await api(`/products/${created.body.id}`, {
+      method: 'PUT',
+      form: edit,
+      cookie: adminCookie,
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.body.unit).toBe('lf');
+  });
+
+  it('sells a Product that names no Unit by the foot, as every Product already does', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const created = await createProduct(adminCookie, { name: 'Downpipes' });
+    expect(created.status).toBe(201);
+    expect(created.body.unit).toBe('lf');
+
+    // A blank form value says nothing either, and means the same thing.
+    const blank = await createProduct(adminCookie, { name: 'Soffit', unit: '' });
+    expect(blank.status).toBe(201);
+    expect(blank.body.unit).toBe('lf');
+  });
+
+  it('refuses a Unit the app does not sell in, without saving the Product', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const refused = await createProduct(adminCookie, { name: 'Trim', unit: 'inches' });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe('The product unit must be Linear ft or Pieces.');
+
+    const listed = await api('/products', { cookie: adminCookie });
+    expect(
+      (listed.body as Array<{ name: string }>).some((product) => product.name === 'Trim')
+    ).toBe(false);
+  });
+});

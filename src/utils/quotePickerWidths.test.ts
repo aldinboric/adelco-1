@@ -40,6 +40,7 @@ function product(name: string, materials: ProductMaterial[], id = 1): MetalProdu
     id,
     name,
     image_path: null,
+    unit: 'lf',
     material_type: null,
     price_per_lf_cents: 0,
     is_available: 1,

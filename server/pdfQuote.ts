@@ -377,12 +377,12 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   ];
 
   /**
-   * A Line's Price as the document states it: one figure, read per the Unit that Line bills
-   * in, so a piece count is never priced by the foot (ADR-0008). The cell's fitting and the
-   * page read the same string.
+   * A Line's Price as the document states it: one figure, read per the Unit its Product is
+   * sold in, so a piece count is never priced by the foot (ADR-0011). The cell's fitting and
+   * the page read the same string.
    */
   const pricePerUnitText = (it: ExportQuotePayload['items'][number]): string =>
-    `(${formatCAD(it.product_price_per_lf_cents)}${UNIT_WORDS[it.unit].priceSuffix})`;
+    `(${formatCAD(it.product_price_per_lf_cents)}/${UNIT_WORDS[it.unit].perUnit})`;
 
   /**
    * The lines a Line's Product cell sets beside its thumbnail, and a Color cell beside its

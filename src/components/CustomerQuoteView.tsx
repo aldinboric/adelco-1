@@ -24,13 +24,7 @@ import {
   seniorDiscountLines,
 } from '../../shared/seniorDiscount.ts';
 import { formatSizeLabel, noSizeResolution, resolvePricePerLfCents } from '../../shared/size.ts';
-import {
-  DEFAULT_LINE_UNIT,
-  formatQuantityTotals,
-  LINE_UNITS,
-  parseLineUnit,
-  UNIT_WORDS,
-} from '../../shared/unit.ts';
+import { formatQuantityTotals, productUnit, UNIT_WORDS } from '../../shared/unit.ts';
 import type {
   IssuedQuoteDetail,
   MetalColor,
@@ -182,8 +176,7 @@ export function CustomerQuoteView({
       material_type: '',
       sizeResolution: noSizeResolution(),
       color_id: null,
-      unit: DEFAULT_LINE_UNIT,
-      linear_feet_input: '',
+      quantity_input: '',
       note_input: '',
       components: [],
     };
@@ -287,8 +280,9 @@ export function CustomerQuoteView({
     const pricePerUnitCents =
       productUsable && colorSettled && basePriceCents !== null ? basePriceCents : null;
 
-    // The quantity is read in the row's own Unit: footage in feet, a count in pieces.
-    const parsedQuantity = Number(item.linear_feet_input);
+    // The quantity is read in the Product's Unit: footage in feet, a count in pieces.
+    const unit = productUnit(product);
+    const parsedQuantity = Number(item.quantity_input);
     const validQuantity =
       Number.isFinite(parsedQuantity) && parsedQuantity > 0 ? parsedQuantity : 0;
 
@@ -349,7 +343,8 @@ export function CustomerQuoteView({
         componentBasePriceCents !== null &&
         (componentSizes.length === 0 || componentSize !== null);
 
-      const parsedComponentQuantity = Number(component.linear_feet_input);
+      const componentUnit = productUnit(componentProduct);
+      const parsedComponentQuantity = Number(component.quantity_input);
       const componentQuantity =
         Number.isFinite(parsedComponentQuantity) && parsedComponentQuantity > 0
           ? parsedComponentQuantity
@@ -367,7 +362,7 @@ export function CustomerQuoteView({
         status: componentStatus,
         colorOptions: componentColorOptions,
         colorRequired: componentColorRequired,
-        unit: component.unit,
+        unit: componentUnit,
         quantity: componentQuantity,
         inTotal: component.in_total,
         priceable: componentPriceable,
@@ -399,7 +394,7 @@ export function CustomerQuoteView({
       colorRequired,
       hasProductIssue,
       hasColorIssue,
-      unit: item.unit,
+      unit,
       validQuantity,
       lineTotalCents: lineTotal,
       components,
@@ -545,7 +540,6 @@ export function CustomerQuoteView({
         material_type: r.item.material_type.trim() || null,
         size_id: r.item.sizeResolution.size_id,
         color_id: r.colorRequired ? r.item.color_id : null,
-        unit: r.unit,
         quantity: r.validQuantity,
         note: r.item.note_input.trim() ? r.item.note_input.trim().slice(0, 500) : null,
         // A row without a Product is refused above, and so is one missing the Color its own
@@ -559,7 +553,6 @@ export function CustomerQuoteView({
                   material_type: c.component.material_type.trim(),
                   size_id: c.component.size_id,
                   color_id: c.colorRequired ? c.component.color_id : null,
-                  unit: c.unit,
                   quantity: c.quantity,
                   in_total: c.inTotal,
                 },
@@ -830,8 +823,8 @@ export function CustomerQuoteView({
                     const showColorStage = showProductDetails || row.hasProductIssue;
                     const showPricingAndLfStage =
                       (showProductDetails && colorAvailable && color) || row.hasColorIssue;
-                    // The Line's Unit, as it is written on this row.
-                    const unitWords = UNIT_WORDS[item.unit];
+                    // The Unit the Product sells in, as it is written on this row.
+                    const unitWords = UNIT_WORDS[row.unit];
                     // What the catalog declares for this Product, and what the Line carries.
                     const declaredIds = product?.component_ids ?? [];
                     const componentsColumn = quoteComponentsColumnState(
@@ -925,7 +918,7 @@ export function CustomerQuoteView({
                                 </span>
                                 {row.basePriceCents !== null && (
                                   <span className="font-mono text-[11px] text-slate-500">
-                                    ({formatCAD(row.basePriceCents)}{unitWords.priceSuffix})
+                                    ({formatCAD(row.basePriceCents)}/{unitWords.perUnit})
                                   </span>
                                 )}
                               </div>
@@ -1026,7 +1019,7 @@ export function CustomerQuoteView({
                                           {formatSizeLabel(row.selectedSize)}
                                         </span>
                                         <span className="font-mono text-[11px] text-slate-500">
-                                          ({formatCAD(row.selectedSize.price_per_lf_cents)}{unitWords.priceSuffix})
+                                          ({formatCAD(row.selectedSize.price_per_lf_cents)}/{unitWords.perUnit})
                                         </span>
                                       </div>
                                     )}
@@ -1157,30 +1150,21 @@ export function CustomerQuoteView({
                           <td className="px-4 py-3 align-top text-right">
                             {showPricingAndLfStage ? (
                               <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
-                                <select
-                                  value={row.unit}
-                                  onChange={(e) =>
-                                    updateRow(item.rowKey, {
-                                      unit: parseLineUnit(e.target.value) ?? DEFAULT_LINE_UNIT,
-                                    })
-                                  }
-                                  aria-label="Unit"
-                                  title="What this line counts in"
-                                  className="h-[30px] rounded-md border border-slate-300 bg-white px-1.5 text-left text-xs font-medium text-slate-800 focus:border-[#084091] focus:outline-none"
+                                {/* What the Product is sold in, said rather than offered:
+                                    a Line may not bill in a measure its Product does not. */}
+                                <span
+                                  className="text-xs font-medium text-slate-600"
+                                  title={`This product is sold in ${unitWords.choice}`}
                                 >
-                                  {LINE_UNITS.map((unit) => (
-                                    <option key={unit} value={unit}>
-                                      {UNIT_WORDS[unit].choice}
-                                    </option>
-                                  ))}
-                                </select>
+                                  {unitWords.choice}
+                                </span>
                                 <input
                                   type="number"
                                   step={unitWords.whole ? '1' : '0.01'}
                                   min={unitWords.whole ? '1' : '0.01'}
-                                  value={item.linear_feet_input}
+                                  value={item.quantity_input}
                                   onChange={(e) =>
-                                    updateRow(item.rowKey, { linear_feet_input: e.target.value })
+                                    updateRow(item.rowKey, { quantity_input: e.target.value })
                                   }
                                   placeholder={unitWords.whole ? '0' : '0.00'}
                                   aria-label={`Quantity (${unitWords.quantitySuffix})`}
@@ -1411,33 +1395,22 @@ export function CustomerQuoteView({
                               <>
                                 <td className="px-4 py-2 align-top text-right">
                                   <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
-                                    <select
-                                      value={component.unit}
-                                      disabled={!editable}
-                                      onChange={(e) =>
-                                        updateComponent(item.rowKey, index, {
-                                          unit: parseLineUnit(e.target.value) ?? DEFAULT_LINE_UNIT,
-                                        })
-                                      }
-                                      aria-label={`Unit for ${componentName}`}
-                                      title="What this Component counts in"
-                                      className="h-[28px] rounded-md border border-slate-300 bg-white px-1.5 text-left text-[11px] font-medium text-slate-800 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                                    {/* A Component is a Product: its own Unit, said the same way. */}
+                                    <span
+                                      className="text-[11px] font-medium text-slate-600"
+                                      title={`This component is sold in ${componentUnitWords.choice}`}
                                     >
-                                      {LINE_UNITS.map((unit) => (
-                                        <option key={unit} value={unit}>
-                                          {UNIT_WORDS[unit].choice}
-                                        </option>
-                                      ))}
-                                    </select>
+                                      {componentUnitWords.choice}
+                                    </span>
                                     <input
                                       type="number"
                                       step={componentUnitWords.whole ? '1' : '0.01'}
                                       min={componentUnitWords.whole ? '1' : '0.01'}
-                                      value={component.component.linear_feet_input}
+                                      value={component.component.quantity_input}
                                       disabled={!editable}
                                       onChange={(e) =>
                                         updateComponent(item.rowKey, index, {
-                                          linear_feet_input: e.target.value,
+                                          quantity_input: e.target.value,
                                         })
                                       }
                                       placeholder={componentUnitWords.whole ? '0' : '0.00'}

@@ -9,7 +9,7 @@ import {
   repeatedComponentRowIndex,
 } from '../shared/quoteComponents.ts';
 import { resolvePricePerLfCents } from '../shared/size.ts';
-import { type LineUnit, parseLineUnit, UNIT_WORDS } from '../shared/unit.ts';
+import { type LineUnit, productUnit, UNIT_WORDS } from '../shared/unit.ts';
 import { getDb, type MetalColorRow, type MetalProductRow } from './db.ts';
 
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -138,7 +138,8 @@ function parseInTotal(raw: unknown): boolean {
 /**
  * Prepares the lookups once per quote rather than once per Line, and prices one payload Line
  * from the catalog as it stands at the moment of quoting — its own Material Type, its own
- * Size, its own Unit — so a changed catalog figure is read here and nowhere else (ADR-0003).
+ * Size, its own Product's Unit — so a changed catalog figure is read here and nowhere else
+ * (ADR-0003).
  * A Component prices through the same function, which is why a part cannot be billed at
  * anything but its own Price.
  */
@@ -166,14 +167,21 @@ function createLinePricer(requireAvailable: boolean) {
     // A Color is optional in the payload: the Product decides whether one can be chosen.
     const colorId = parsePositiveInt(item.color_id);
 
-    // A payload that names no Unit bills in linear feet, so everything written before a
-    // Line could choose keeps quoting unchanged; a Unit it does not bill in is refused.
-    const unit = parseLineUnit(item.unit);
-    if (!unit) {
-      throw new ValidationError('Every quote line must bill in linear feet or in pieces.');
+    const note =
+      typeof item.note === 'string' && item.note.trim() ? item.note.trim().slice(0, 500) : null;
+
+    const product = getProd.get(productId) as MetalProductRow | undefined;
+
+    if (!product || (requireAvailable && !product.is_available)) {
+      throw new ValidationError('One or more selected products are unavailable or deleted.');
     }
 
-    // The quantity is read in the Line's Unit: footage in feet, a count in pieces.
+    // The Line bills in its Product's Unit, whichever one a payload claims: the catalog's
+    // answer is the only one, so an older screen cannot bill by the piece a Product sells by
+    // the foot (ADR-0011).
+    const unit = productUnit(product);
+
+    // The quantity is read in that Unit: footage in feet, a count in pieces.
     const quantity = Number(item.quantity);
     if (!Number.isFinite(quantity) || quantity <= 0 || quantity > MAX_LINE_QUANTITY) {
       throw new ValidationError(
@@ -183,15 +191,6 @@ function createLinePricer(requireAvailable: boolean) {
     // A piece is a whole thing: half a bracket is a length someone typed into the wrong Unit.
     if (UNIT_WORDS[unit].whole && !Number.isInteger(quantity)) {
       throw new ValidationError('Every quote line billed in pieces must have a whole number of pieces.');
-    }
-
-    const note =
-      typeof item.note === 'string' && item.note.trim() ? item.note.trim().slice(0, 500) : null;
-
-    const product = getProd.get(productId) as MetalProductRow | undefined;
-
-    if (!product || (requireAvailable && !product.is_available)) {
-      throw new ValidationError('One or more selected products are unavailable or deleted.');
     }
 
     // A Product offers its own Colors (ADR-0009): a Line may name only one of them, and a

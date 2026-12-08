@@ -13,6 +13,7 @@
 import { formatCAD, todayIsoDate } from '../shared/format.ts';
 import { sizesColumnLines } from '../shared/sizeCounts.ts';
 import { type ProductStatus, productStatus, productStatusLabel } from '../shared/preview.ts';
+import { productUnit, UNIT_WORDS } from '../shared/unit.ts';
 import {
   contentWidth,
   documentColours,
@@ -59,10 +60,15 @@ function sizesColumnText(p: MetalProductWithMaterials): string {
   return sizesColumnLines(p.materials).join('\n');
 }
 
-/** Per-material price lines, e.g. "Aluminum: $5.10"; falls back to the product price. */
+/**
+ * Per-material price lines, e.g. "Aluminum: $5.10/lf"; falls back to the product price. Each
+ * figure carries its own suffix, because one Product may be sold by the foot and the next by
+ * the piece (ADR-0011).
+ */
 function productPriceText(p: MetalProductWithMaterials): string {
-  if (p.materials.length === 0) return formatCAD(p.price_per_lf_cents);
-  return p.materials.map((m) => `${m.name}: ${formatCAD(m.price_per_lf_cents)}`).join('\n');
+  const per = UNIT_WORDS[productUnit(p)].perUnit;
+  if (p.materials.length === 0) return `${formatCAD(p.price_per_lf_cents)}/${per}`;
+  return p.materials.map((m) => `${m.name}: ${formatCAD(m.price_per_lf_cents)}/${per}`).join('\n');
 }
 
 function productMaterialTypeText(p: MetalProductWithMaterials): string {
@@ -148,7 +154,7 @@ export async function buildProductsPdf(products: MetalProductWithMaterials[]): P
       cells: products.map((p, i) => CELL_OF[3](p, i)),
     },
     {
-      label: 'Price / lf',
+      label: 'Price',
       align: 'center',
       minW: 70,
       padX,

@@ -386,8 +386,9 @@ export function createQuoteRouter(): Router {
           material_type: old.material_type ?? '',
           sizeResolution: size,
           color_id: colorOk && color ? color.id : null,
-          // The Unit travels with the quantity: a piece count must not come back as a length.
-          unit: old.unit,
+          // The quantity travels, but no Unit does: a draft Line bills in the Unit its Product
+          // sells in today, so a Product that changed how it sells is not grandfathered into
+          // the measure it was issued in (ADR-0011).
           quantity: old.quantity,
           note: old.note ?? '',
           productIssue: productOk ? null : prod ? 'unavailable' : 'deleted',
@@ -408,7 +409,6 @@ export function createQuoteRouter(): Router {
           // keeps the id the catalog still sells; one it has dropped leaves the row asking.
           size_id: resolved.sizeResolution.size_id,
           color_id: resolved.color_id,
-          unit: resolved.unit,
           quantity: resolved.quantity,
           // Whether the Component was charged travels: one supplied free comes back free.
           in_total: old.in_total === 1,

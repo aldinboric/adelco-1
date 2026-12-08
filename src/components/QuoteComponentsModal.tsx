@@ -10,7 +10,7 @@ import {
   repeatedComponentRowIndex,
 } from '../../shared/quoteComponents.ts';
 import { formatSizeLabel } from '../../shared/size.ts';
-import { DEFAULT_LINE_UNIT, LINE_UNITS, parseLineUnit, UNIT_WORDS } from '../../shared/unit.ts';
+import { productUnit, UNIT_WORDS } from '../../shared/unit.ts';
 import type { MetalColor, MetalProduct, QuoteDraftComponent } from '../types';
 import { componentNameLabel } from '../utils/components';
 
@@ -19,7 +19,8 @@ import { componentNameLabel } from '../utils/components';
  * Line already carries — nothing is pre-filled from the declaration, so no part is attached
  * to the Product without being chosen — and the Product's declared Components (ADR-0005) are
  * offered through the add control. Every row it confirms is a Component priced from its own
- * Material Type, Size and Unit. A declared part that has gone Unavailable or become a Preview
+ * Material Type and Size, and billed in its own Product's Unit (ADR-0011). A declared part
+ * that has gone Unavailable or become a Preview
  * stays in the list, disabled with its reason: hiding it would make an incomplete kit look
  * complete.
  */
@@ -34,7 +35,6 @@ interface ComponentRowDraft {
   materialType: string;
   sizeId: number | null;
   colorId: number | null;
-  unit: QuoteDraftComponent['unit'];
   quantityInput: string;
   inTotal: boolean;
 }
@@ -65,7 +65,6 @@ function emptyRow(productId: number): ComponentRowDraft {
     materialType: '',
     sizeId: null,
     colorId: null,
-    unit: DEFAULT_LINE_UNIT,
     quantityInput: '',
     // Every Component starts out of the total, so attaching parts never raises a price.
     inTotal: false,
@@ -80,8 +79,7 @@ function rowFromDraft(component: QuoteDraftComponent): ComponentRowDraft {
     materialType: component.material_type,
     sizeId: component.size_id,
     colorId: component.color_id,
-    unit: component.unit,
-    quantityInput: component.linear_feet_input,
+    quantityInput: component.quantity_input,
     inTotal: component.in_total,
   };
 }
@@ -138,6 +136,10 @@ export function QuoteComponentsModal({
     const product = row.productId === null ? null : productById.get(row.productId) ?? null;
     return product ? offeredColors(product, availableColors) : [];
   };
+
+  /** The Unit the row bills in: its own Product's, and nothing the row can choose. */
+  const rowUnit = (row: ComponentRowDraft) =>
+    productUnit(row.productId === null ? null : productById.get(row.productId) ?? null);
 
   const updateRow = (key: string, patch: Partial<ComponentRowDraft>) => {
     setError(null);
@@ -196,7 +198,7 @@ export function QuoteComponentsModal({
         row.colorId !== null && colorOptions.some((c) => c.id === row.colorId) ? row.colorId : null,
       colorRequired: colorOptions.length > 0,
       quantity: Number(row.quantityInput),
-      unit: row.unit,
+      unit: rowUnit(row),
     });
   };
 
@@ -236,8 +238,7 @@ export function QuoteComponentsModal({
         material_type: row.materialType.trim(),
         size_id: row.sizeId,
         color_id: row.colorId,
-        unit: row.unit,
-        linear_feet_input: String(Number(row.quantityInput)),
+        quantity_input: String(Number(row.quantityInput)),
         in_total: row.inTotal,
       });
     }
@@ -293,7 +294,7 @@ export function QuoteComponentsModal({
                     const materials = product?.materials ?? [];
                     const material = materials.find((m) => m.name === row.materialType.trim()) ?? null;
                     const sizes = material?.sizes ?? [];
-                    const unitWords = UNIT_WORDS[row.unit];
+                    const unitWords = UNIT_WORDS[rowUnit(row)];
 
                     return (
                       <tr key={row.key} className={disabled ? 'bg-slate-50/80' : 'bg-white'}>
@@ -394,24 +395,15 @@ export function QuoteComponentsModal({
                               aria-label={`Quantity for ${name}`}
                               className="block w-20 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
                             />
-                            <select
-                              value={row.unit}
-                              disabled={disabled}
-                              onChange={(e) =>
-                                updateRow(row.key, {
-                                  unit: parseLineUnit(e.target.value) ?? DEFAULT_LINE_UNIT,
-                                })
-                              }
-                              aria-label={`Unit for ${name}`}
-                              title="What this Component counts in"
-                              className="h-[30px] rounded-md border border-slate-300 bg-white px-1.5 text-left text-xs font-medium text-slate-800 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                            {/* The Component's own Product says how it is sold. */}
+                            <span
+                              className={`text-xs font-medium ${
+                                disabled ? 'text-slate-400' : 'text-slate-600'
+                              }`}
+                              title={`This component is sold in ${unitWords.choice}`}
                             >
-                              {LINE_UNITS.map((unit) => (
-                                <option key={unit} value={unit}>
-                                  {UNIT_WORDS[unit].choice}
-                                </option>
-                              ))}
-                            </select>
+                              {unitWords.choice}
+                            </span>
                           </div>
                         </td>
 

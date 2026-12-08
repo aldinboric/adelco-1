@@ -59,6 +59,8 @@ export interface MetalProduct {
   id: number;
   name: string;
   image_path: string | null;
+  /** The measure the Product is sold in; every Line that quotes it bills in it (ADR-0011). */
+  unit: LineUnit;
   material_type: string | null;
   price_per_lf_cents: number;
   is_available: number;
@@ -93,10 +95,11 @@ export interface QuoteDraftItem {
   /** The row's Size selection and any resolution flag, as one object (shared with the server's copy). */
   sizeResolution: CopiedSizeResolution;
   color_id: number | null;
-  /** The Unit this row bills in (ADR-0008); the quantity below is read by it. */
-  unit: LineUnit;
-  /** The quantity as typed: footage when the row bills in linear feet, a count in pieces. */
-  linear_feet_input: string;
+  /**
+   * The quantity as typed, read in the Unit the Product sells in — the row has no Unit of its
+   * own to choose (ADR-0011).
+   */
+  quantity_input: string;
   note_input: string;
   /**
    * The Components supplied under this Product Line. A quote expands one level only, so a
@@ -118,9 +121,8 @@ export interface QuoteDraftComponent {
   material_type: string;
   size_id: number | null;
   color_id: number | null;
-  unit: LineUnit;
-  /** The quantity as typed, read in the Unit beside it. */
-  linear_feet_input: string;
+  /** The quantity as typed, read in the Unit the Component's own Product sells in. */
+  quantity_input: string;
   /** Whether this Component is charged on top of its Product, or already inside its Price. */
   in_total: boolean;
   /**
@@ -152,8 +154,7 @@ export interface QuotePayloadItem {
   size_id: number | null;
   /** Null when the Product offers no Colors at all: such a Line carries none (ADR-0009). */
   color_id: number | null;
-  /** The Unit the Line bills in; a payload that omits it bills in linear feet. */
-  unit: LineUnit;
+  /** Read in the Unit the Product sells in; a Unit sent beside it is ignored (ADR-0011). */
   quantity: number;
   note: string | null;
   /** The Components supplied under this Product, priced and counted on their own. */
@@ -167,7 +168,7 @@ export interface QuotePayloadComponent {
   size_id: number | null;
   /** Null when the Component's own Product offers no Colors at all (ADR-0009). */
   color_id: number | null;
-  unit: LineUnit;
+  /** Read in the Unit the Component's own Product sells in (ADR-0011). */
   quantity: number;
   in_total: boolean;
 }

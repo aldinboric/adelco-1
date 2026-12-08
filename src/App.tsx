@@ -40,7 +40,6 @@ const VIEW_FALLBACK = (
 );
 import { roleHasPermission, type PermissionKey } from '../shared/permissions.ts';
 import type { CopiedSizeResolution } from '../shared/size.ts';
-import type { LineUnit } from '../shared/unit.ts';
 import type {
   AppTab,
   AuthUser,
@@ -84,7 +83,6 @@ interface CopyQuoteApiResponse {
     material_type: string;
     sizeResolution: CopiedSizeResolution;
     color_id: number | null;
-    unit: LineUnit;
     quantity: number;
     note: string;
     productIssue: 'unavailable' | 'deleted' | null;
@@ -98,7 +96,6 @@ interface CopyQuoteApiResponse {
       material_type: string;
       size_id: number | null;
       color_id: number | null;
-      unit: LineUnit;
       quantity: number;
       in_total: boolean;
       productIssue: 'unavailable' | 'deleted' | null;
@@ -420,9 +417,9 @@ export default function App() {
         material_type: item.material_type ?? '',
         sizeResolution: item.sizeResolution,
         color_id: item.color_id,
-        // The Unit comes across with the quantity it was sold in (ADR-0008).
-        unit: item.unit,
-        linear_feet_input: String(item.quantity),
+        // The quantity comes across; the Unit is read from today's Product instead, so a
+        // Product that changed how it sells reprices honestly (ADR-0011).
+        quantity_input: String(item.quantity),
         note_input: item.note ?? '',
         // The Components come across under the Product that carried them, re-read from
         // today's catalog and flagged like any Line — never flattened into Lines of their own.
@@ -431,8 +428,7 @@ export default function App() {
           material_type: component.material_type ?? '',
           size_id: component.size_id,
           color_id: component.color_id,
-          unit: component.unit,
-          linear_feet_input: String(component.quantity),
+          quantity_input: String(component.quantity),
           in_total: component.in_total,
           // Why the catalog could not re-link the Component, so the row says Unavailable
           // rather than claiming a withheld Product was deleted.

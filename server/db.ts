@@ -27,6 +27,8 @@ export interface MetalProductRow {
   id: number;
   name: string;
   image_path: string | null;
+  /** The measure the Product is sold in (ADR-0011); every Line that quotes it bills in it. */
+  unit: LineUnit;
   material_type: string | null;
   price_per_lf_cents: number;
   is_available: number;
@@ -303,6 +305,7 @@ export function initSchema(db: Database.Database): void {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
       image_path TEXT,
+      unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'qty', 'lbs')),
       material_type TEXT,
       price_per_lf_cents INTEGER NOT NULL CHECK (price_per_lf_cents >= 0),
       is_available INTEGER NOT NULL DEFAULT 1,
@@ -457,6 +460,15 @@ export function initSchema(db: Database.Database): void {
       'UPDATE metal_colors SET sort_order = (SELECT COUNT(*) FROM metal_colors AS c2 WHERE c2.id < metal_colors.id);'
     );
   });
+  // A Product says how it is sold (ADR-0011). The column's default is the backfill: every
+  // Product recorded before the choice was sold by the foot, so nothing in the catalog starts
+  // behaving differently until someone opens it and chooses otherwise.
+  ensureColumn(
+    db,
+    'metal_products',
+    'unit',
+    "unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'qty', 'lbs'))"
+  );
   ensureColumn(db, 'metal_products', 'material_type', 'material_type TEXT');
   // Additive and defaulting to 0: every Product recorded before Components existed stays
   // unflagged, so none of them is silently offered as a part of another.

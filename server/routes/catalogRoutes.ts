@@ -38,6 +38,7 @@ import {
   parseColorIdsInput,
   replaceProductColors,
 } from '../productColors.ts';
+import { LINE_UNITS, type LineUnit, parseProductUnit, UNIT_WORDS } from '../../shared/unit.ts';
 import {
   normalizeHex,
   paramAsString,
@@ -188,6 +189,8 @@ function parseColorInput(body: unknown): { ok: true; value: ColorInput } | { ok:
 
 interface ProductInput {
   name: string;
+  /** The measure the Product is sold in (ADR-0011); a payload naming none sells by the foot. */
+  unit: LineUnit;
   materialType: string;
   /** Null when the form sends none: the legacy product-level price is then left as recorded. */
   priceCents: number | null;
@@ -210,6 +213,10 @@ function parseProductInput(req: Request): { ok: true; value: ProductInput } | { 
   const b = req.body ?? {};
   const name = typeof b.name === 'string' ? b.name.trim().slice(0, 120) : '';
   const materialType = typeof b.material_type === 'string' ? b.material_type.trim().slice(0, 200) : '';
+  // A Product says how it is sold; absent sells by the foot, which is every Product the
+  // catalog already holds, and a measure the app does not sell in is refused rather than
+  // silently recorded as linear feet (ADR-0011).
+  const unit = parseProductUnit(b.unit);
   // ADR-0001: prices live on Material Types and Sizes, so the form no longer asks for one.
   // The legacy column is still accepted, but only written when a value is actually sent.
   const priceProvided =
@@ -221,6 +228,12 @@ function parseProductInput(req: Request): { ok: true; value: ProductInput } | { 
   const saveAsPreview = b.saveAsPreview === true || b.saveAsPreview === 'true';
 
   if (!name) return { ok: false, error: 'Product name is required.' };
+  if (!unit) {
+    return {
+      ok: false,
+      error: `The product unit must be ${LINE_UNITS.map((u) => UNIT_WORDS[u].choice).join(' or ')}.`,
+    };
+  }
   if (priceProvided && priceCents === null) {
     return { ok: false, error: 'Valid non-negative price per linear ft is required.' };
   }
@@ -254,6 +267,7 @@ function parseProductInput(req: Request): { ok: true; value: ProductInput } | { 
     ok: true,
     value: {
       name,
+      unit,
       materialType,
       priceCents,
       removeImage,
@@ -445,7 +459,7 @@ export function createCatalogRouter(): Router {
           res.status(400).json({ error: parsed.error });
           return;
         }
-        const { name, materialType, priceCents, materials, isComponent, componentIds, allColors, colorIds } =
+        const { name, unit, materialType, priceCents, materials, isComponent, componentIds, allColors, colorIds } =
           parsed.value;
 
         const db = getDb();
@@ -471,11 +485,12 @@ export function createCatalogRouter(): Router {
             .get() as { m: number };
           const info = db
             .prepare(
-              'INSERT INTO metal_products (name, image_path, material_type, price_per_lf_cents, is_available, is_component, all_colors, sort_order, created_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)'
+              'INSERT INTO metal_products (name, image_path, unit, material_type, price_per_lf_cents, is_available, is_component, all_colors, sort_order, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)'
             )
             .run(
               name,
               imagePath,
+              unit,
               materialTypeColumnValue(materials, materialType),
               // The legacy column is still NOT NULL: a new product records 0 it never quotes from.
               priceCents ?? 0,
@@ -524,7 +539,7 @@ export function createCatalogRouter(): Router {
           res.status(400).json({ error: parsed.error });
           return;
         }
-        const { name, materialType, priceCents, removeImage, materials, isComponent, componentIds, allColors, colorIds } =
+        const { name, unit, materialType, priceCents, removeImage, materials, isComponent, componentIds, allColors, colorIds } =
           parsed.value;
 
         const db = getDb();
@@ -568,10 +583,11 @@ export function createCatalogRouter(): Router {
             // edit can never erase a price recorded before Material Types existed.
             if (priceCents === null) {
               db.prepare(
-                'UPDATE metal_products SET name = ?, image_path = ?, material_type = ?, is_component = ?, all_colors = ? WHERE id = ?'
+                'UPDATE metal_products SET name = ?, image_path = ?, unit = ?, material_type = ?, is_component = ?, all_colors = ? WHERE id = ?'
               ).run(
                 name,
                 nextImagePath,
+                unit,
                 materialTypeColumnValue(materials, materialType),
                 nextIsComponent,
                 allColors ? 1 : 0,
@@ -579,10 +595,11 @@ export function createCatalogRouter(): Router {
               );
             } else {
               db.prepare(
-                'UPDATE metal_products SET name = ?, image_path = ?, material_type = ?, is_component = ?, all_colors = ?, price_per_lf_cents = ? WHERE id = ?'
+                'UPDATE metal_products SET name = ?, image_path = ?, unit = ?, material_type = ?, is_component = ?, all_colors = ?, price_per_lf_cents = ? WHERE id = ?'
               ).run(
                 name,
                 nextImagePath,
+                unit,
                 materialTypeColumnValue(materials, materialType),
                 nextIsComponent,
                 allColors ? 1 : 0,

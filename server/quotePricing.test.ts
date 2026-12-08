@@ -99,9 +99,9 @@ beforeAll(async () => {
   bracketsId = Number(
     db
       .prepare(
-        'INSERT INTO metal_products (name, image_path, price_per_lf_cents, is_available, is_component, sort_order, created_at) VALUES (?, NULL, ?, 1, 1, 3, ?)'
+        'INSERT INTO metal_products (name, image_path, price_per_lf_cents, is_available, is_component, sort_order, created_at, unit) VALUES (?, NULL, ?, 1, 1, 3, ?, ?)'
       )
-      .run('Brackets', 0, now).lastInsertRowid
+      .run('Brackets', 0, now, 'qty').lastInsertRowid
   );
   const bracketMaterialId = Number(
     db
@@ -280,29 +280,30 @@ describe('quoting a Preview product', () => {
   });
 });
 
-describe('a Line billed in pieces', () => {
-  it('prices a piece count per piece from the same catalog Price', () => {
+describe("a Line's Unit", () => {
+  it("bills in its Product's Unit, whatever Unit the payload claims", () => {
     const { items, totalCents } = validateAndBuildQuoteLines(
       [
-        quoteLine(fasciaWithMaterialId, {
-          material_type: 'Aluminum',
-          size_id: size5x5Id,
+        quoteLine(bracketsId, {
+          material_type: 'Steel',
+          size_id: bracketSizeId,
           quantity: 3,
-          unit: 'qty',
+          // A screen that still offers a choice cannot overrule the catalog (ADR-0011).
+          unit: 'lf',
         }),
       ],
       { requireAvailable: true }
     );
 
-    // One catalog Price, read per piece: 3 pieces at $5.00 is $15.00.
+    // One catalog Price, read per piece: 3 brackets at $1.25 each is $3.75.
     expect(items[0].unit).toBe('qty');
     expect(items[0].quantity).toBe(3);
-    expect(items[0].product_price_per_lf_cents).toBe(500);
-    expect(items[0].line_total_cents).toBe(1_500);
-    expect(totalCents).toBe(1_500);
+    expect(items[0].product_price_per_lf_cents).toBe(125);
+    expect(items[0].line_total_cents).toBe(375);
+    expect(totalCents).toBe(375);
   });
 
-  it('bills a payload that names no Unit in linear feet, exactly as before', () => {
+  it('bills a Product that records no Unit by the foot, exactly as before', () => {
     const { items, totalCents } = validateAndBuildQuoteLines(
       [quoteLine(fasciaWithMaterialId, { material_type: 'Aluminum', size_id: size5x5Id })],
       { requireAvailable: true }
@@ -315,19 +316,20 @@ describe('a Line billed in pieces', () => {
     expect(totalCents).toBe(5_000);
   });
 
-  it('refuses a Unit the app does not bill in, rather than pricing it as feet', () => {
-    expect(() =>
-      validateAndBuildQuoteLines(
-        [
-          quoteLine(fasciaWithMaterialId, {
-            material_type: 'Aluminum',
-            size_id: size5x5Id,
-            unit: 'inches',
-          }),
-        ],
-        { requireAvailable: true }
-      )
-    ).toThrow('Every quote line must bill in linear feet or in pieces.');
+  it('reads a Unit the app does not sell in as nothing, since the Product answers for it', () => {
+    const { items } = validateAndBuildQuoteLines(
+      [
+        quoteLine(fasciaWithMaterialId, {
+          material_type: 'Aluminum',
+          size_id: size5x5Id,
+          unit: 'inches',
+        }),
+      ],
+      { requireAvailable: true }
+    );
+
+    expect(items[0].unit).toBe('lf');
+    expect(items[0].line_total_cents).toBe(5_000);
   });
 });
 
@@ -336,11 +338,10 @@ describe('a piece count is a count', () => {
     expect(() =>
       validateAndBuildQuoteLines(
         [
-          quoteLine(fasciaWithMaterialId, {
-            material_type: 'Aluminum',
-            size_id: size5x5Id,
+          quoteLine(bracketsId, {
+            material_type: 'Steel',
+            size_id: bracketSizeId,
             quantity: 2.5,
-            unit: 'qty',
           }),
         ],
         { requireAvailable: true }
@@ -356,6 +357,24 @@ describe('a piece count is a count', () => {
     expect(items[0].unit).toBe('lf');
     expect(items[0].quantity).toBe(2.5);
     expect(items[0].line_total_cents).toBe(1_250);
+  });
+});
+
+describe('a Line with nothing to bill', () => {
+  it('refuses zero and negatives, in whichever Unit its Product sells in', () => {
+    const feet = { material_type: 'Aluminum', size_id: size5x5Id };
+    const pieces = { material_type: 'Steel', size_id: bracketSizeId };
+
+    expect(() =>
+      validateAndBuildQuoteLines([quoteLine(fasciaWithMaterialId, { ...feet, quantity: 0 })], {
+        requireAvailable: true,
+      })
+    ).toThrow('Every quote line must have linear feet between 0 and 1000000.');
+    expect(() =>
+      validateAndBuildQuoteLines([quoteLine(bracketsId, { ...pieces, quantity: -3 })], {
+        requireAvailable: true,
+      })
+    ).toThrow('Every quote line must have a piece count between 0 and 1000000.');
   });
 });
 

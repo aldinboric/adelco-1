@@ -9,19 +9,24 @@ import {
   contentWidth,
   documentColours,
   documentComponentBlock,
+  documentContentTop,
   documentFonts,
   documentInsets,
+  documentNote,
   documentPage,
   documentSizes,
   documentTable,
 } from '../shared/documentStyle.ts';
 import {
   createDocument,
+  finishDocument,
   fitColumns,
   footerNoteLayout,
+  noteLayout,
   type DocumentColumnSpec,
 } from './pdfDocument.ts';
 import {
+  SIGNATURES_FOOT_GAP,
   buildSingleQuotePdf,
   fitColumnsSharingRoom,
   type ExportQuotePayload,
@@ -139,9 +144,14 @@ describe('the Customer Quote / Invoice', () => {
     const pages = printedText(pdf);
     expect(pageCount(pdf)).toBe(pages.length);
     expect(pages.length).toBeGreaterThan(1);
-    // The bar is present on the page the quote ends on, with the footage it added up.
-    expect(pages[pages.length - 1]).toContain('GRAND TOTAL');
-    expect(pages[pages.length - 1]).toContain('200 lf');
+    // The bar closes the table on the page its last Line ends on — whole, with the footage it
+    // added up. The closing block follows it: on that page while the bar leaves it the room,
+    // otherwise alone on the next one, never holding the bar back.
+    const barPage = pages.findIndex((page) => page.includes('GRAND TOTAL'));
+    expect(barPage, 'the bar').toBeGreaterThanOrEqual(0);
+    expect(pages[barPage]).toContain('200 lf');
+    expect(pages[barPage]).toContain('Product 16');
+    expect(pages.length - 1 - barPage).toBeLessThanOrEqual(1);
     // Continuation pages repeat the table's head and carry the footer.
     expect(pages[1]).toContain('Quantity');
     expect(pages[1]).toMatch(/Page 2 of \d+/);
@@ -543,18 +553,118 @@ describe('the Customer Quote / Invoice', () => {
     }
   });
 
-  it('opens the closing block with the deposit note, then Signatures and its two columns', async () => {
+  it('keeps the deposit note and its thank-you one block, under the bar or both on the next page', async () => {
+    // The note travels whole: its sentence and the thank-you under it are measured and placed
+    // together, so a break either leaves it where the bar ends it — the footer's own gap under
+    // the bar — or carries both paragraphs to the next page. The thank-you is never left behind
+    // on the page above, and never dropped alone onto the one below.
+    const sentence =
+      'To pay your invoice, please use the following email address for direct deposit:'.split(' ');
+    const thankYou = 'Thank you for your business!'.split(' ');
+    const footerNote = footerNoteLayout(createDocument(), WARRANTY_NOTE);
+    // Where the footer-note face sets a word's baseline in its line box: the note's runs are
+    // read back by baseline, and its box is what the layout places.
+    const probe = createDocument();
+    probe.font(documentFonts.body).fontSize(documentSizes.footerNote);
+    probe.text('To', documentPage.margin, 300, { lineBreak: false });
+    const probeRun = textRuns(await finishDocument(probe))[0].find((run) => run.text === 'To');
+    expect(probeRun, 'the probe word').toBeDefined();
+    const baselineInBox = documentPage.height - 300 - probeRun!.y;
+    const topOf = (run: { y: number }) => documentPage.height - run.y - baselineInBox;
+
+    for (const lines of [1, 3, 5, 6, 7, 9, 12, 15, 18]) {
+      const pdf = await buildSingleQuotePdf(
+        quote({ items: Array.from({ length: lines }, (_, i) => item(i)) })
+      );
+      const runs = textRuns(pdf);
+      const notePage = runs.findIndex((page) => page.some((run) => run.text === 'To'));
+      expect(notePage, `${lines} Lines`).toBeGreaterThanOrEqual(0);
+      const note = runs[notePage];
+      const start = note.findIndex((run) => run.text === 'To');
+      // The sentence, the address and its period, then the thank-you: one run after another on
+      // that page, in that order. A break between them would end this page's run of words.
+      expect(note.slice(start, start + sentence.length).map((run) => run.text), `${lines} Lines`).toEqual(
+        sentence
+      );
+      expect(note[start + sentence.length + 2].text, `${lines} Lines`).toBe(thankYou[0]);
+      expect(
+        note
+          .slice(start + sentence.length + 2, start + sentence.length + 2 + thankYou.length)
+          .map((run) => run.text),
+        `${lines} Lines`
+      ).toEqual(thankYou);
+
+      // It belongs directly under the table: the bar's page while it fits there — the footer's
+      // own gap below the bar — and the page after it when the bar leaves it no room.
+      const barPage = runs.findIndex((page) => page.some((run) => run.text === 'GRAND TOTAL'));
+      expect(notePage, `${lines} Lines`).toBeGreaterThanOrEqual(barPage);
+      expect(notePage, `${lines} Lines`).toBeLessThanOrEqual(barPage + 1);
+      const noteTop = topOf(note[start]);
+      if (notePage === barPage) {
+        // The bar's own box, read from the page — the lowest full-width rectangle painted on
+        // it — sets where the note starts.
+        const barBottom = Math.max(
+          ...paintedRects(pdf)[barPage]
+            .filter((rect) => Math.abs(rect.w - contentWidth()) < 0.01)
+            .map((rect) => rect.y + rect.h)
+        );
+        expect(noteTop, `${lines} Lines`).toBeCloseTo(barBottom + documentPage.footer.noteGap, 1);
+      } else {
+        // Carried over: it opens the page under the header every page carries.
+        expect(noteTop, `${lines} Lines`).toBeCloseTo(documentContentTop, 1);
+      }
+      // Its first line keeps the warranty note's own band free, whichever page it lands on.
+      expect(noteTop, `${lines} Lines`).toBeLessThan(footerNote.top);
+    }
+  });
+
+  it('sends the signatures to their own page rather than over a note that fits under the bar', async () => {
+    // The two parts of the closing block judge their pages apart: the note stays where the
+    // table ends it, and when it takes the room the signatures keep at the foot of that page,
+    // the signatures take the next one — never the note's place.
+    const pdf = await buildSingleQuotePdf(
+      quote({ items: Array.from({ length: 6 }, (_, i) => item(i)) })
+    );
+    // A note is set word by word, so its words are the runs to read it back from.
+    const pages = textRuns(pdf).map((runs) => runs.map((run) => run.text).join(' '));
+    const bar = pages.findIndex((page) => page.includes('GRAND TOTAL'));
+    expect(bar, 'the bar').toBe(0);
+    // The note under the bar, on the table's own page.
+    expect(pages[bar]).toContain('To pay your invoice');
+    expect(pages[bar]).toContain('Thank you for your business!');
+    // The signatures on the next one, at its foot above the warranty note, with nothing of the
+    // note there to crowd them.
+    expect(pages[bar + 1]).toContain('SIGNATURES:');
+    expect(pages[bar + 1]).not.toContain('To pay your invoice');
+    expect(pages[bar + 1]).toContain(WARRANTY_NOTE.link.text);
+
+    // And while both fit, they stay on the one page, the signatures under the note.
+    const short = await buildSingleQuotePdf(
+      quote({ items: Array.from({ length: 3 }, (_, i) => item(i)) })
+    );
+    const runs = textRuns(short)[0];
+    const note = runs.find((run) => run.text === 'To');
+    const heading = runs.find((run) => run.text === 'SIGNATURES:');
+    expect(note, 'the note').toBeDefined();
+    expect(heading, 'the heading').toBeDefined();
+    expect(heading!.y).toBeLessThan(note!.y);
+    expect(pageCount(short)).toBe(1);
+  });
+
+  it('opens the closing block with the deposit note, its thank-you a paragraph lower', async () => {
+    // The deposit note in the footer note's own face and inks, word by word: the sentence
+    // muted, the address green and linked, the period that closes it muted — and the thank-you
+    // under it, a paragraph of its own rather than run on from the address's line.
+    const deposit = {
+      text: 'To pay your invoice, please use the following email address for direct deposit: ',
+      link: { text: 'adel@adelcohomeservices.com', url: 'mailto:adel@adelcohomeservices.com' },
+      tail: '.',
+      closing: 'Thank you for your business!',
+    };
     const pdf = await buildSingleQuotePdf(quote());
     const runs = textRuns(pdf).flat();
     const at = (text: string) => runs.find((run) => run.text === text);
-    // The deposit note in the footer note's own face and inks, word by word: the sentence
-    // muted, the address green and linked, what follows it muted.
-    const deposit = {
-      text: 'To pay your invoice, please use the following email address for direct deposit:',
-      link: 'adel@adelcohomeservices.com',
-      tail: '. Thank you for your business!',
-    };
-    const sentence = deposit.text.split(' ');
+    const sentence = deposit.text.trim().split(' ');
     const start = runs.findIndex((_, from) =>
       sentence.every((word, i) => runs[from + i]?.text === word)
     );
@@ -565,29 +675,43 @@ describe('the Customer Quote / Invoice', () => {
     }
 
     const email = runs[start + sentence.length];
-    expect(email.text).toBe(deposit.link);
+    expect(email.text).toBe(deposit.link.text);
     expect(email.ink).toBe(documentColours.brandGreen.toUpperCase());
     expect(email.size).toBe(documentSizes.footerNote);
-    expect(pdf.toString('latin1')).toContain(`mailto:${deposit.link}`);
+    expect(pdf.toString('latin1')).toContain(deposit.link.url);
 
-    // What follows the address keeps the muted ink: it opens on the address's own line, right
-    // after it, and flows under it when the line is full.
-    const tail = deposit.tail.split(' ');
-    const printedTail = runs.slice(
-      start + sentence.length + 1,
-      start + sentence.length + 1 + tail.length
+    // The period closes the address on its own line, and that line ends there: the thank-you
+    // is set on the line under it, from the left margin, one line advance plus one paragraph
+    // gap down — the note's own measurement, not a number the builder picked.
+    const period = runs[start + sentence.length + 1];
+    expect(period.text).toBe(deposit.tail);
+    expect(period.x).toBeGreaterThan(email.x);
+    expect(period.y).toBeCloseTo(email.y, 2);
+    expect(period.ink).toBe(documentColours.textMuted.toUpperCase());
+
+    const layout = noteLayout(createDocument(), deposit, 0);
+    expect(layout.closingLines).toEqual([deposit.closing]);
+    const thankYou = deposit.closing.split(' ');
+    const printedThankYou = runs.slice(
+      start + sentence.length + 2,
+      start + sentence.length + 2 + thankYou.length
     );
-    expect(printedTail.map((run) => run.text)).toEqual(tail);
-    expect(printedTail[0].x).toBeGreaterThan(email.x);
-    expect(printedTail[0].y).toBeCloseTo(email.y, 2);
-    for (const run of printedTail) {
+    expect(printedThankYou.map((run) => run.text)).toEqual(thankYou);
+    expect(printedThankYou[0].x).toBeCloseTo(documentPage.margin, 2);
+    expect(printedThankYou[0].x).toBeLessThan(period.x);
+    // `run.y` is measured from the page's bottom edge, so the thank-you sits under the address.
+    for (const run of printedThankYou) {
+      expect(run.size).toBe(documentSizes.footerNote);
       expect(run.ink).toBe(documentColours.textMuted.toUpperCase());
-      expect(run.y).toBeLessThanOrEqual(email.y);
-      expect(run.x).toBeGreaterThanOrEqual(documentPage.margin);
+      expect(run.y).toBeCloseTo(printedThankYou[0].y, 2);
+      expect(run.y).toBeLessThan(email.y);
     }
+    expect(printedThankYou[0].y).toBeCloseTo(
+      email.y - (layout.lineStep + documentNote.paragraphGap),
+      2
+    );
 
-    // Then the heading, and under the two rules one label each. `run.y` is measured from the
-    // page's bottom edge, so a larger value sits higher on the page.
+    // Then the heading, and under the two rules one label each.
     const heading = at('SIGNATURES:');
     expect(heading).toBeDefined();
     // The metadata card carries the same two words higher up the page; the signature block's
@@ -597,8 +721,31 @@ describe('the Customer Quote / Invoice', () => {
     );
     expect(labels.map((run) => run.text)).toEqual(['CUSTOMER', 'SELLER']);
     expect(at('GRAND TOTAL')!.y).toBeGreaterThan(email!.y);
-    expect(email!.y).toBeGreaterThan(heading!.y);
+    expect(email!.y).toBeGreaterThan(printedThankYou[0].y);
+    expect(printedThankYou[0].y).toBeGreaterThan(heading!.y);
     for (const label of labels) expect(heading!.y).toBeGreaterThan(label.y);
+
+    // The block is anchored from the foot of the page, not from the note it follows: the labels'
+    // line box ends the block's own air above the warranty note's first line — a step wider than
+    // the gap the thank-you keeps above its sentence. A probe prints one label at a known line
+    // top, so where the eyebrow face sets its baseline in its box is measured rather than
+    // assumed, and the two boxes can be compared box to box.
+    const probe = createDocument();
+    const footer = footerNoteLayout(probe, WARRANTY_NOTE);
+    probe.font(documentFonts.bodySemibold).fontSize(documentSizes.eyebrow);
+    const labelH = probe.heightOfString('M', { lineBreak: false });
+    probe.text('CUSTOMER', documentPage.margin, 300, { lineBreak: false });
+    const probeRun = textRuns(await finishDocument(probe))[0].find(
+      (run) => run.text === 'CUSTOMER'
+    );
+    expect(probeRun, 'the probe label').toBeDefined();
+    const baselineInBox = documentPage.height - 300 - probeRun!.y;
+
+    expect(SIGNATURES_FOOT_GAP).toBeGreaterThan(documentNote.paragraphGap);
+    const labelsTop = footer.top - SIGNATURES_FOOT_GAP - labelH;
+    for (const label of labels) {
+      expect(label.y).toBeCloseTo(documentPage.height - labelsTop - baselineInBox, 2);
+    }
   });
 
   it('draws a Product’s Components as one block beneath it, charging only the parts In Total', async () => {

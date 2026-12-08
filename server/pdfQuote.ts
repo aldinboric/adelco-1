@@ -8,8 +8,9 @@
  * a total.
  *
  * Everything the document says is what it has always said: the same columns, the same Line
- * detail sizes, the same notes, the same Down Payment geometry, the same signature block in
- * the same place. What it wears comes from the tokens.
+ * detail sizes, the same notes, the same Down Payment geometry, and the same closing block —
+ * the payment note under the bar and the signatures at the foot of the page. What it wears
+ * comes from the tokens.
  */
 
 import { formatCAD, splitCAD, todayIsoDate } from '../shared/format.ts';
@@ -26,6 +27,7 @@ import {
   documentFonts,
   documentInsets,
   documentMoney,
+  documentNote,
   documentPage,
   documentRules,
   documentSizes,
@@ -82,12 +84,14 @@ const FOOTER_NOTE: DocumentNote = {
 
 /**
  * The note that opens the closing block under the table, set exactly as the footer note is —
- * same face, same size, same two inks — with the deposit address linked.
+ * same face, same size, same two inks — with the deposit address linked and its thank-you on
+ * a line of its own beneath it, a paragraph's gap down.
  */
 const PAYMENT_NOTE: DocumentNote = {
   text: 'To pay your invoice, please use the following email address for direct deposit: ',
   link: { text: 'adel@adelcohomeservices.com', url: 'mailto:adel@adelcohomeservices.com' },
-  tail: '. Thank you for your business!',
+  tail: '.',
+  closing: 'Thank you for your business!',
 };
 
 /** The quote's tighter cell inset, reserved on both sides of every column. */
@@ -126,17 +130,28 @@ const NOTES_COLUMN = 4;
  * above the rule.
  */
 const PAYMENT_NOTE_GAP = documentPage.footer.noteGap;
-/** Between the payment note and the Signatures heading. */
+/** The air the payment note keeps above the Signatures heading when the two share a page. */
 const SIGNATURES_GAP = 30;
 /** The heading's own line box, in the eyebrow size it is set in. */
 const SIGNATURES_HEADING_H = 10;
 /** Between the heading and the two rules: a step wider than the gaps above it. */
 const SIGNATURE_RULE_GAP = 48;
-/** From the rules down past their two labels. */
-const SIGNATURE_LABELS_H = 18;
-/** The block under the bar, from the payment note's first line to the labels' last one. */
-const closingHeight = (noteHeight: number): number =>
-  noteHeight + SIGNATURES_GAP + SIGNATURES_HEADING_H + SIGNATURE_RULE_GAP + SIGNATURE_LABELS_H;
+/** Between a rule and the label set under it. */
+const SIGNATURE_LABEL_OFFSET = 5;
+/** One label's line box, in the eyebrow face it is set in: measured, never guessed. */
+const labelLineHeight = (doc: PDFKit.PDFDocument): number => {
+  doc.font(documentFonts.bodySemibold).fontSize(documentSizes.eyebrow);
+  return doc.heightOfString('M', { lineBreak: false });
+};
+/** The signature block's own height, from its heading's line box to its labels' last one. */
+const signaturesHeight = (labelH: number): number =>
+  SIGNATURES_HEADING_H + SIGNATURE_RULE_GAP + SIGNATURE_LABEL_OFFSET + labelH;
+/**
+ * The air the signature block keeps above the footer note it closes on: the note's own paragraph
+ * gap plus a step, so the signatures stand further off the warranty note than the thank-you
+ * stands from the sentence above it.
+ */
+export const SIGNATURES_FOOT_GAP = documentNote.paragraphGap + 24;
 
 /**
  * Fits the table to the page and shares a retired column's room out: `retiredW` points, two
@@ -226,9 +241,10 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const doc = createDocument();
   // The footer note closes the document, so it is drawn on the last page only — and which
   // page that is is known only once every Line is placed. Every page therefore keeps the
-  // note's block free: no row, totalling bar or signature block is fitted past
-  // `contentBottom`.
-  const contentBottom = footerNoteLayout(doc, FOOTER_NOTE).contentBottom;
+  // note's block free: no row, totalling bar or payment note is fitted past `contentBottom`,
+  // and the signature block is anchored above the note from `footerNote.top`.
+  const footerNote = footerNoteLayout(doc, FOOTER_NOTE);
+  const contentBottom = footerNote.contentBottom;
   // The header every page carries: its identifier slot takes the generated date, in the form
   // the catalogs and the register print — the Quote Number is the metadata card's ID column
   // instead. `finishDocument` stamps it on the first page and on each continuation page
@@ -884,21 +900,37 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const totals = drawTotalsBar(doc, bar, y, contentBottom, { amountRight: totalFigureRight });
 
   // ------------------------------------------------------------------
-  // The closing block, on the page the table ends on: the payment note the same gap under the
-  // bar as the footer note keeps above the rule, then the Signatures heading, the two rules
-  // where they have always been and their two labels beneath them. The block never holds the
-  // bar back: when the bar leaves no room beneath it, it takes the next page on its own.
+  // The closing block, in the two parts it has: the payment note, which belongs directly under
+  // the table — the same gap under the bar as the footer note keeps above the rule — and the
+  // Signatures heading with the two rules and their two labels, which closes the page at its
+  // foot, anchored from the warranty note rather than from the note above it. The two judge
+  // their pages apart: the note stays where the table ends it while it fits there, and the
+  // signatures open a page of their own rather than sit on top of it.
   // ------------------------------------------------------------------
+  const labelH = labelLineHeight(doc);
+  const signaturesBottom = footerNote.top - SIGNATURES_FOOT_GAP;
+  const headingY = signaturesBottom - signaturesHeight(labelH);
+
+  // The note travels as one block: its sentence and the thank-you under it are measured
+  // together and placed together, so no page break can leave the thank-you behind on the page
+  // above. It takes the gap under the bar while it fits on that page, and only when it does not
+  // does it open the next one whole.
   let closingTop = totals.bottom + PAYMENT_NOTE_GAP;
   let payment = noteLayout(doc, PAYMENT_NOTE, closingTop);
-  if (!rowFitsOnPage(closingTop, closingHeight(payment.height), contentBottom)) {
+  if (!rowFitsOnPage(closingTop, payment.height, contentBottom)) {
     doc.addPage();
     closingTop = documentContentTop;
     payment = noteLayout(doc, PAYMENT_NOTE, closingTop);
   }
   drawNote(doc, PAYMENT_NOTE, payment);
 
-  const headingY = payment.bottom + SIGNATURES_GAP;
+  // The signatures close the document at the foot of their page, above the warranty note. The
+  // note under the table can leave them no room there, and they never sit on top of it: they
+  // take the next page, keeping the same place at its foot.
+  if (payment.bottom + SIGNATURES_GAP > headingY) {
+    doc.addPage();
+  }
+
   drawEyebrow(doc, 'Signatures:', documentPage.margin, headingY);
   const sigY = headingY + SIGNATURES_HEADING_H + SIGNATURE_RULE_GAP;
 
@@ -914,7 +946,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   }
   doc.restore();
   for (const c of sigCols) {
-    drawEyebrow(doc, c.label, c.x, sigY + 5, { width: halfW });
+    drawEyebrow(doc, c.label, c.x, sigY + SIGNATURE_LABEL_OFFSET, { width: halfW });
   }
 
   return finishDocument(doc, { header, footerNote: FOOTER_NOTE });

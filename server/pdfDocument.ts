@@ -26,6 +26,7 @@ import {
   documentHeader,
   documentInsets,
   documentMoney,
+  documentNote,
   documentPage,
   documentRules,
   documentSizes,
@@ -208,9 +209,10 @@ export function createDocument(): PDFKit.PDFDocument {
 
 /**
  * One sentence a document sets above the footer rule, or that closes the quote's table: the
- * muted ink, with `link` printed in the brand green and clickable. The footer note closes the
- * document, so it prints on the last page only; the quote's payment note opens its closing
- * block. Absent from a document that carries none.
+ * muted ink, with `link` printed in the brand green and clickable, and an optional paragraph
+ * of its own beneath it. The footer note closes the document, so it prints on the last page
+ * only; the quote's payment note opens its closing block. Absent from a document that carries
+ * none.
  */
 export interface DocumentNote {
   /** The sentence printed before the link, up to and including the space before it. */
@@ -219,6 +221,11 @@ export interface DocumentNote {
   link: { text: string; url: string };
   /** What follows the link on its line — a closing period, a thank-you. */
   tail?: string;
+  /**
+   * A paragraph of its own under the note, set after the note's paragraph gap rather than run
+   * on from its last line: what a note signs off with — the quote's thank-you.
+   */
+  closing?: string;
 }
 
 /**
@@ -319,13 +326,18 @@ function stampPageFooters(doc: PDFKit.PDFDocument, note?: DocumentNote): void {
 
 /** A note's own measurements, before it is placed: what it says and how wide it sets. */
 interface NoteMetrics {
-  /** The sentence's lines, in the order they print, wrapped to the content width. */
+  /**
+   * The sentence's lines — the note's first paragraph — in the order they print, wrapped to
+   * the content width.
+   */
   lines: string[];
+  /** The closing paragraph's lines, in the order they print; empty when the note has none. */
+  closingLines: string[];
   /** One line's advance, box to box. */
   lineStep: number;
   /** How wide the link prints, so the annotation over it covers exactly those glyphs. */
   linkWidth: number;
-  /** The block's height: its lines, box to box. */
+  /** The block's height: both paragraphs' lines, box to box, and the gap between them. */
   height: number;
 }
 
@@ -351,13 +363,18 @@ function noteMetrics(doc: PDFKit.PDFDocument, note: DocumentNote): NoteMetrics {
     `${note.text}${note.link.text}${note.tail ?? ''}`,
     contentWidth()
   ).split('\n');
+  const closing = note.closing?.trim() ?? '';
+  const closingLines = closing ? wrapTextToWidth(doc, closing, contentWidth()).split('\n') : [];
   const lineStep = doc.heightOfString('M', { lineBreak: false });
 
   return {
     lines,
+    closingLines,
     lineStep,
     linkWidth: doc.widthOfString(note.link.text),
-    height: lines.length * lineStep,
+    height:
+      lines.length * lineStep +
+      (closingLines.length ? documentNote.paragraphGap + closingLines.length * lineStep : 0),
   };
 }
 
@@ -447,7 +464,8 @@ function drawNoteLine(
 /**
  * Draws a note: its full lines flush with both margins in the muted ink, its short ones from
  * the left margin — and, on whichever line it falls, the link in the brand green with a link
- * annotation over exactly the glyphs that spell it.
+ * annotation over exactly the glyphs that spell it. A closing paragraph follows it, set from
+ * the left margin in the same ink: it is a paragraph of its own, so it is never stretched.
  */
 export function drawNote(doc: PDFKit.PDFDocument, note: DocumentNote, layout: NoteLayout): void {
   doc.font(documentFonts.body).fontSize(documentSizes.footerNote);
@@ -466,6 +484,12 @@ export function drawNote(doc: PDFKit.PDFDocument, note: DocumentNote, layout: No
 
     const linkX = drawNoteLine(doc, note, line, y, gap, layout.linkWidth);
     if (linkX >= 0) doc.link(linkX, y, layout.linkWidth, layout.lineStep, note.link.url);
+  });
+
+  const closingTop =
+    layout.top + layout.lines.length * layout.lineStep + documentNote.paragraphGap;
+  layout.closingLines.forEach((line, i) => {
+    drawNoteLine(doc, note, line, closingTop + i * layout.lineStep, naturalGap, layout.linkWidth);
   });
 }
 

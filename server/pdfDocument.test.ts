@@ -11,6 +11,7 @@ import {
   documentFonts,
   documentHeader,
   documentInsets,
+  documentNote,
   documentPage,
   documentRules,
   documentSizes,
@@ -341,6 +342,44 @@ describe('the page footer', () => {
       .toString('latin1')
       .match(new RegExp(`/URI \\(${note.link.url}\\)`, 'g'));
     expect(uris).toHaveLength(1);
+  });
+
+  it('sets a note’s closing paragraph under it, one paragraph gap below its last line', async () => {
+    // A note signs off with a paragraph of its own — the quote's thank-you — rather than running
+    // on from its last line: the block grows by the gap and by that line, and the words are set
+    // from the left margin in the note's own ink, with no link annotation of their own.
+    const signed: DocumentNote = { ...note, closing: 'Thank you for your business!' };
+    const plain = footerNoteLayout(createDocument(), note);
+    const doc = createDocument();
+    const layout = footerNoteLayout(doc, signed);
+
+    expect(layout.lines).toEqual(plain.lines);
+    expect(layout.closingLines).toEqual(['Thank you for your business!']);
+    expect(layout.height).toBeCloseTo(plain.height + documentNote.paragraphGap + layout.lineStep, 2);
+    // The block still closes on the rule from below, its closing line the last of it.
+    expect(layout.top + layout.height).toBeCloseTo(
+      documentPage.footer.ruleY - documentPage.footer.noteGap,
+      2
+    );
+
+    const printed = noteRuns(textRuns(await finishDocument(doc, { footerNote: signed }))[0]);
+    const closing = signed.closing!.split(' ');
+    const printedClosing = printed.slice(printed.length - closing.length);
+    expect(printedClosing.map((run) => run.text)).toEqual(closing);
+    expect(printedClosing[0].x).toBeCloseTo(documentPage.margin, 2);
+    for (const run of printedClosing) {
+      expect(run.y).toBeCloseTo(printedClosing[0].y, 2);
+      expect(run.ink).toBe(documentColours.textMuted.toUpperCase());
+    }
+    // One line advance and one paragraph gap under the line above it, measured baseline to
+    // baseline on the page itself.
+    expect(printedClosing[0].y).toBeCloseTo(
+      printed[printed.length - closing.length - 1].y - (layout.lineStep + documentNote.paragraphGap),
+      2
+    );
+    // The address is still the only link on the page.
+    const raw = (await finishDocument(createDocument(), { footerNote: signed })).toString('latin1');
+    expect(raw.match(new RegExp(`/URI \\(${note.link.url}\\)`, 'g'))).toHaveLength(1);
   });
 
   it('leaves the footer bare on a document that carries no note', async () => {

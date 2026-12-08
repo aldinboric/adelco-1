@@ -185,14 +185,28 @@ export const documentPage = {
     ruleY: 762,
     /** Where `Page X of Y` sits. */
     labelY: 767,
-    /** Air between the note's last line and the rule it closes on. */
-    noteGap: 6,
+    /**
+     * Air between the note's last line and the rule it closes on: a note's own step, so it
+     * stands clear of the rule rather than sitting on it. The quote's payment note takes the
+     * same gap under the table's bar.
+     */
+    noteGap: 12,
     /**
      * Air between the note's first line and the last thing the document draws above it, so
      * the note reads as the footer's own and never as part of the table.
      */
     noteContentGap: 8,
   },
+} as const;
+
+/**
+ * The air a note keeps between its own paragraphs, in points, on top of the line advance it
+ * already sets: what separates a note's sentence from the line that signs it off — the quote's
+ * thank-you under its deposit note. A signature block anchored above the footer note measures
+ * its own air from here (the quote's, in `pdfQuote.ts`).
+ */
+export const documentNote = {
+  paragraphGap: 18,
 } as const;
 
 /** Where a table row would cross the bottom margin and has to start a new page. */

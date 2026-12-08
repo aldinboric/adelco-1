@@ -9,8 +9,8 @@ import {
 } from './components.ts';
 
 describe('what a Product declares, read beside its name', () => {
-  it('says No components rather than leaving silence that looks unfinished', () => {
-    expect(componentCountLabel(0)).toBe('No components');
+  it('stays quiet for a Product that declares none, rather than announcing emptiness', () => {
+    expect(componentCountLabel(0)).toBeNull();
   });
 
   it('counts one Component in the singular and the rest in the plural', () => {

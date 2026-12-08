@@ -33,6 +33,7 @@ import {
   PRODUCT_UNIT_CHOICES,
   productUnit,
   type ProductUnit,
+  unitCellLabel,
   unitChoiceLabel,
   unitChoiceValue,
 } from '../../shared/unit.ts';
@@ -639,7 +640,7 @@ export function MetalProductsView({
         </div>
       </div>
 
-      {/* Table (ID, Product, Sizes, Status, Actions — prices stay out of Sizes) */}
+      {/* Table (ID, Product, Unit, Sizes, Colors, Status, Actions — prices stay out of Sizes) */}
       <div className="ui-card overflow-hidden">
         {loading ? (
           <TableSkeleton rows={4} cells={['h-4 w-8', 'h-10 w-10', 'h-4 w-56']} />
@@ -667,6 +668,7 @@ export function MetalProductsView({
                   {canReorder && <th className="px-2 py-3 w-10" aria-label="Reorder" />}
                   <th className="px-4 py-3 w-16 text-left">#</th>
                   <th className="px-4 py-3 text-left">Product</th>
+                  <th className="px-4 py-3 w-24 text-left">Unit</th>
                   <th className="px-4 py-3 w-56 text-left">Sizes</th>
                   <th className="px-4 py-3 w-32 text-left">Colors</th>
                   <th className="px-4 py-3 w-32 text-left">Status</th>
@@ -677,6 +679,11 @@ export function MetalProductsView({
                 {orderedProducts.map((product, idx) => {
                   const unavailable = product.is_available === 0;
                   const status = productStatus(product.materials, product.is_available === 1);
+                  // A Product declaring no Components says nothing about them: the badge is the
+                  // count of what it includes, and nothing is not a count (see componentCountLabel).
+                  const componentsLabel = componentCountLabel((product.component_ids ?? []).length);
+                  // The Unit stands as its symbol; the cell's tooltip spells the measure out.
+                  const unit = productUnit(product);
                   const isDragging = dragId === product.id;
                   const isDropTarget = overId === product.id && dragId !== null && dragId !== product.id;
                   return (
@@ -742,12 +749,22 @@ export function MetalProductsView({
                                   Component
                                 </span>
                               )}
-                              <span className="inline-flex items-center rounded-full border border-[#084091]/15 bg-[#084091]/8 px-2 py-0.5 text-[10px] font-semibold text-[#084091]">
-                                {componentCountLabel((product.component_ids ?? []).length)}
-                              </span>
+                              {componentsLabel && (
+                                <span className="inline-flex items-center rounded-full border border-[#084091]/15 bg-[#084091]/8 px-2 py-0.5 text-[10px] font-semibold text-[#084091]">
+                                  {componentsLabel}
+                                </span>
+                              )}
                             </span>
                           </div>
                         </div>
+                      </td>
+                      <td
+                        className={`px-4 py-3 text-left text-xs ${
+                          unavailable ? 'text-slate-400' : 'text-slate-600'
+                        }`}
+                        title={unitChoiceLabel(unit)}
+                      >
+                        {unitCellLabel(unit)}
                       </td>
                       <td
                         className={`px-4 py-3 text-left text-xs leading-relaxed ${

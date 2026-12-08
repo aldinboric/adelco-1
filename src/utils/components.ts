@@ -1,9 +1,12 @@
 // The one place that answers how a Product's Components read: the count shown beside its
 // name in the Products tab, and which Products may be added to a declaration there.
 
-/** `No components`, `1 component`, `3 components`. */
-export function componentCountLabel(count: number): string {
-  if (count === 0) return 'No components';
+/**
+ * `1 component`, `3 components` — or nothing at all: a Product that declares none has nothing
+ * to count, and saying so beside its name only fills the row with an absence.
+ */
+export function componentCountLabel(count: number): string | null {
+  if (count === 0) return null;
   return count === 1 ? '1 component' : `${count} components`;
 }
 

@@ -118,6 +118,23 @@ function readSettings(): SettingsPayload {
   };
 }
 
+/**
+ * Deletes the copy of the database a backup was zipped from. The archive is built in memory, so
+ * the copy is spent the moment the download is sent; deleting it now is what keeps a process
+ * that ends sooner — a test worker ends on every run — from leaving a whole copy of the
+ * catalogue in the temporary directory. The delayed retry the route used to rely on for every
+ * download stays as the fallback, for a platform still holding the file open.
+ */
+async function removeBackupCopy(dir: string): Promise<void> {
+  try {
+    await fs.promises.rm(dir, { recursive: true, force: true });
+  } catch {
+    setTimeout(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }, 5000);
+  }
+}
+
 export function createBackupRouter(): Router {
   const router = Router();
 
@@ -176,9 +193,7 @@ export function createBackupRouter(): Router {
           res.status(500).json({ error: err instanceof Error ? err.message : 'Backup failed.' });
         }
       } finally {
-        setTimeout(() => {
-          fs.rmSync(tempDir, { recursive: true, force: true });
-        }, 5000);
+        await removeBackupCopy(tempDir);
       }
     }
   );

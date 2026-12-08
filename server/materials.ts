@@ -4,13 +4,12 @@
 // The one-Size validation rule itself lives in shared/sizeValidation.ts.
 
 import type Database from 'better-sqlite3';
-import { formatSizeLabel, materialTypePriceCents } from '../shared/size.ts';
+import { materialTypePriceCents } from '../shared/size.ts';
 import { validateSize, type ValidatedSize } from '../shared/sizeValidation.ts';
-import type { ProductMaterialRow, ProductMaterialSizeRow } from './db.ts';
 import { parseCents } from './validation.ts';
 
-export const MAX_MATERIAL_TYPES_PER_PRODUCT = 50;
-export const MAX_SIZES_PER_MATERIAL_TYPE = 50;
+const MAX_MATERIAL_TYPES_PER_PRODUCT = 50;
+const MAX_SIZES_PER_MATERIAL_TYPE = 50;
 
 /**
  * One Material Type as submitted. `priceCents` is the general Price, used while the
@@ -64,31 +63,6 @@ function parseSizes(raw: unknown, materialName: string): { ok: true; sizes: Vali
     sizes.push(result.size);
   }
   return { ok: true, sizes };
-}
-
-/**
- * Validates one Size being added to an existing Material Type (the catalog editor's
- * "Add size"):
- * numbered after the Sizes the Type already has and refused when its rendered label
- * matches one of them — exactly as the catalog editor would refuse it.
- */
-export function parseNewSizeInput(
-  raw: unknown,
-  materialName: string,
-  existingSizes: readonly { gauge: string | null; width_in: number | null; length_ft: number | null }[]
-): { ok: true; size: ValidatedSize } | { ok: false; error: string } {
-  if (existingSizes.length >= MAX_SIZES_PER_MATERIAL_TYPE) {
-    return {
-      ok: false,
-      error: `Material type "${materialName}" can have at most ${MAX_SIZES_PER_MATERIAL_TYPE} sizes.`,
-    };
-  }
-  const seenLabels = new Set(
-    existingSizes
-      .map((s) => formatSizeLabel(s)?.toLowerCase())
-      .filter((label): label is string => Boolean(label))
-  );
-  return parseSizeEntry(raw, materialName, existingSizes.length + 1, seenLabels);
 }
 
 /**
@@ -186,63 +160,5 @@ export function replaceProductMaterials(
       });
     });
     sync.run(materialTypeColumnValue(materials, ''), productId);
-  })();
-}
-
-/**
- * Adds one Size to a Material Type in a single transaction: appended after the existing
- * Sizes, and — when it is the Type's first — the Type's general Price mirrors it, the same
- * rule the product editor applies when it saves its first Size. Returns the created Size
- * and the updated Material Type with all its Sizes in order.
- */
-export function addSizeToMaterial(
-  db: Database.Database,
-  material: ProductMaterialRow,
-  size: ValidatedSize
-): { size: ProductMaterialSizeRow; material: ProductMaterialRow & { sizes: ProductMaterialSizeRow[] } } {
-  const now = new Date().toISOString();
-  const insertSize = db.prepare(`
-    INSERT INTO product_material_sizes (material_id, price_per_lf_cents, width_in, gauge, length_ft, sort_order, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-  const countStmt = db.prepare('SELECT COUNT(*) AS cnt FROM product_material_sizes WHERE material_id = ?');
-  const maxSortStmt = db.prepare(
-    'SELECT COALESCE(MAX(sort_order), -1) AS m FROM product_material_sizes WHERE material_id = ?'
-  );
-  const syncTypePrice = db.prepare('UPDATE product_materials SET price_per_lf_cents = ? WHERE id = ?');
-  const getSize = db.prepare('SELECT * FROM product_material_sizes WHERE id = ?');
-  const listSizes = db.prepare(
-    'SELECT * FROM product_material_sizes WHERE material_id = ? ORDER BY sort_order ASC, id ASC'
-  );
-
-  return db.transaction(() => {
-    const materialId = material.id;
-    const count = (countStmt.get(materialId) as { cnt: number }).cnt;
-    const maxSort = (maxSortStmt.get(materialId) as { m: number }).m;
-    const info = insertSize.run(
-      materialId,
-      size.price_per_lf_cents,
-      size.width_in,
-      size.gauge,
-      size.length_ft,
-      maxSort + 1,
-      now
-    );
-    const sizeId = Number(info.lastInsertRowid);
-
-    // First Size of the Type: the general Price follows it, so removing every Size later
-    // still leaves a usable Price — the same mirror the catalog editor applies on save.
-    let materialPriceCents = material.price_per_lf_cents;
-    if (count === 0) {
-      const mirrored = materialTypePriceCents([size], material.price_per_lf_cents);
-      if (mirrored !== null) {
-        syncTypePrice.run(mirrored, materialId);
-        materialPriceCents = mirrored;
-      }
-    }
-
-    const created = getSize.get(sizeId) as ProductMaterialSizeRow;
-    const sizes = listSizes.all(materialId) as ProductMaterialSizeRow[];
-    return { size: created, material: { ...material, price_per_lf_cents: materialPriceCents, sizes } };
   })();
 }

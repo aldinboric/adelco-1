@@ -285,7 +285,7 @@ export function QuoteComponentsModal({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {rows.map((row, index) => {
+                  {rows.map((row) => {
                     const product =
                       row.productId === null ? undefined : productById.get(row.productId);
                     const name = componentName(row, productById);

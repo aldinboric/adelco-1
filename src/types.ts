@@ -168,7 +168,7 @@ export interface QuotePayloadItem {
 }
 
 /** Payload item for one Component of a Line: its own choices, and whether it is charged. */
-export interface QuotePayloadComponent {
+interface QuotePayloadComponent {
   product_id: number;
   material_type: string;
   size_id: number | null;

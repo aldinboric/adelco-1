@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { offersColor, offeredColors, productColorsLabel } from './productColor.ts';
+import { offeredColors, productColorsLabel } from './productColor.ts';
 
 const colors = [
   { id: 1, name: 'White' },
@@ -22,15 +22,6 @@ describe('offeredColors', () => {
 
   it('ignores a Color the catalog no longer holds', () => {
     expect(offeredColors({ all_colors: 0, color_ids: [2, 99] }, colors).map((c) => c.id)).toEqual([2]);
-  });
-});
-
-describe('offersColor', () => {
-  it('answers for the flag and for the chosen list', () => {
-    expect(offersColor({ all_colors: 1, color_ids: [] }, 3)).toBe(true);
-    expect(offersColor({ all_colors: 0, color_ids: [3] }, 3)).toBe(true);
-    expect(offersColor({ all_colors: 0, color_ids: [3] }, 1)).toBe(false);
-    expect(offersColor({ all_colors: 0, color_ids: [] }, 1)).toBe(false);
   });
 });
 

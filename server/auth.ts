@@ -34,8 +34,8 @@ export interface PublicAuthUser {
   last_login_at: string | null;
 }
 
-export const SESSION_COOKIE_NAME = 'adelco_session';
-export const SESSION_DURATION_MS = 8 * 60 * 60 * 1000; // 8 hours
+const SESSION_COOKIE_NAME = 'adelco_session';
+const SESSION_DURATION_MS = 8 * 60 * 60 * 1000; // 8 hours
 
 const USERNAME_REGEX = /^[a-z0-9._-]{3,32}$/;
 
@@ -165,24 +165,6 @@ function parseStoredHash(storedHash: string): {
   return { N, r, p, salt, hexDigest };
 }
 
-export function verifyPassword(password: string, storedHash: string): boolean {
-  const parsed = parseStoredHash(storedHash);
-  if (!password || !parsed) return false;
-  try {
-    const expected = Buffer.from(parsed.hexDigest, 'hex');
-    const actual = crypto.scryptSync(password, parsed.salt, 64, {
-      N: parsed.N,
-      r: parsed.r,
-      p: parsed.p,
-      maxmem: SCRYPT_MAXMEM,
-    });
-    if (expected.length !== actual.length) return false;
-    return crypto.timingSafeEqual(expected, actual);
-  } catch {
-    return false;
-  }
-}
-
 /** Async variant for request handlers — does not block the event loop. */
 export async function verifyPasswordAsync(password: string, storedHash: string): Promise<boolean> {
   const parsed = parseStoredHash(storedHash);
@@ -197,7 +179,7 @@ export async function verifyPasswordAsync(password: string, storedHash: string):
   }
 }
 
-export function parseUserPermissions(json: string, role: UserRole): UserPermissions {
+function parseUserPermissions(json: string, role: UserRole): UserPermissions {
   if (role === 'admin') {
     return { ...ALL_PERMISSIONS };
   }
@@ -225,7 +207,7 @@ export function toPublicAuthUser(row: UserRow): PublicAuthUser {
   };
 }
 
-export function userHasPermission(user: PublicAuthUser, key: PermissionKey): boolean {
+function userHasPermission(user: PublicAuthUser, key: PermissionKey): boolean {
   if (!user.is_active) return false;
   return roleHasPermission(user.role, user.permissions, key);
 }
@@ -267,7 +249,7 @@ export function revokeUserSessions(userId: number, exceptRawToken?: string): voi
   }
 }
 
-export function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
   if (!cookieHeader) return {};
   const out: Record<string, string> = {};
   for (const part of cookieHeader.split(';')) {
@@ -344,7 +326,7 @@ export function extractSessionTokenFromRequest(req: Request): string | null {
   return null;
 }
 
-export function getAuthenticatedUserFromRequest(req: Request): { user: PublicAuthUser; rawToken: string } | null {
+function getAuthenticatedUserFromRequest(req: Request): { user: PublicAuthUser; rawToken: string } | null {
   const rawToken = extractSessionTokenFromRequest(req);
   if (!rawToken) return null;
 

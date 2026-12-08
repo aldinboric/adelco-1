@@ -17,9 +17,9 @@ const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 /** User-facing validation error — safe to send to the client. Anything else is logged server-side only. */
 export class ValidationError extends Error {}
 
-export const MAX_PRICE_CENTS = 100_000_000; // $1,000,000.00 max
-export const MAX_LINE_QUANTITY = 1_000_000;
-export const MAX_QUOTE_ITEMS = 200;
+const MAX_PRICE_CENTS = 100_000_000; // $1,000,000.00 max
+const MAX_LINE_QUANTITY = 1_000_000;
+const MAX_QUOTE_ITEMS = 200;
 
 export function paramAsString(raw: string | string[] | undefined): string {
   if (Array.isArray(raw)) return raw[0] ?? '';

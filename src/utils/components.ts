@@ -11,7 +11,7 @@ export function componentCountLabel(count: number): string | null {
 }
 
 /** A Product as far as the Component picker cares: what it is called, and whether it may be included. */
-export interface ComponentCandidate {
+interface ComponentCandidate {
   id: number;
   name: string;
   is_component: number;
@@ -33,7 +33,7 @@ export function selectableComponents<T extends ComponentCandidate>(
 }
 
 /** The three states a Product Line's Components column can be in. */
-export type QuoteComponentsColumnState = 'none-declared' | 'none-added' | 'added';
+type QuoteComponentsColumnState = 'none-declared' | 'none-added' | 'added';
 
 /**
  * What the quote's Components column shows for one Line: `No components defined` where the

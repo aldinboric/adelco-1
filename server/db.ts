@@ -4,7 +4,7 @@ import path from 'path';
 import sharp from 'sharp';
 import type { ProductUnit } from '../shared/unit.ts';
 
-export const DATA_DIR = process.env.ADELCO_DATA_DIR?.trim()
+const DATA_DIR = process.env.ADELCO_DATA_DIR?.trim()
   ? path.resolve(process.env.ADELCO_DATA_DIR.trim())
   : path.resolve(process.cwd(), 'data');
 export const IMAGES_DIR = path.join(DATA_DIR, 'images');
@@ -44,7 +44,7 @@ export interface MetalProductRow {
 }
 
 /** One Color a Product offers, when it does not offer the whole catalog. */
-export interface ProductColorRow {
+interface ProductColorRow {
   id: number;
   product_id: number;
   color_id: number;
@@ -53,7 +53,7 @@ export interface ProductColorRow {
 }
 
 /** One Product's declaration that another Product is one of its Components. */
-export interface ProductComponentRow {
+interface ProductComponentRow {
   id: number;
   parent_product_id: number;
   component_product_id: number;
@@ -683,7 +683,7 @@ export function getMaterialsByProductId(
 }
 
 /** Fetch all Sizes grouped by material_id, in creation order. */
-export function getSizesByMaterialId(
+function getSizesByMaterialId(
   db: Database.Database
 ): Map<number, ProductMaterialSizeRow[]> {
   const rows = db

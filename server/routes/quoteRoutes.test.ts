@@ -155,7 +155,6 @@ describe('issued quote size label', () => {
     const created = await api('/products', { method: 'POST', form, cookie: adminCookie });
     expect(created.status).toBe(201);
     const productId = created.body.id as number;
-    const materialId = created.body.materials[0].id as number;
     const sizeId = created.body.materials[0].sizes[0].id as number;
 
     // Issue a quote selling that Size.

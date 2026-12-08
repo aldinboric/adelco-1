@@ -209,7 +209,6 @@ export function MetalProductsView({
     setDragId,
     overId,
     setOverId,
-    savingOrder,
     handleDrop,
   } = useReorderableList(products, '/api/products/reorder', 'Product', canReorder, onOrderSaved, onNotify);
 

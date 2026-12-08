@@ -11,7 +11,7 @@ export const MAX_DIMENSION_VALUE = 1_000_000;
  * One Dimension value as submitted (number or numeric string): null when absent or
  * blank, 'invalid' when not a positive number within the ceiling.
  */
-export function parseDimensionValue(raw: unknown): number | null | 'invalid' {
+function parseDimensionValue(raw: unknown): number | null | 'invalid' {
   if (raw === undefined || raw === null) return null;
   if (typeof raw === 'string' && raw.trim() === '') return null;
   const n = Number(raw);

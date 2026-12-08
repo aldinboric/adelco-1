@@ -8,7 +8,7 @@ import { getComponentIdsByProductId } from './db.ts';
 import { parsePositiveInt } from './validation.ts';
 
 /** The same guard Material Types carry: the whole list arrives in one form field. */
-export const MAX_COMPONENTS_PER_PRODUCT = 50;
+const MAX_COMPONENTS_PER_PRODUCT = 50;
 
 type ParsedComponentIds = { ok: true; ids: number[] } | { ok: false; error: string };
 

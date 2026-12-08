@@ -57,7 +57,6 @@ export function MetalColorsView({
     setDragId,
     overId,
     setOverId,
-    savingOrder,
     handleDrop,
   } = useReorderableList(colors, '/api/colors/reorder', 'Color', canReorder, onOrderSaved, onNotify);
 

@@ -318,7 +318,7 @@ export function componentBlockHeight(lines: number): number {
  * `bottom` is where the page's content has to stop: the break guard, unless the document
  * keeps a block of its own above the footer rule — the quote's note — and hands it down.
  */
-export function maxRowHeight(bottom: number = tableBreakGuardY): number {
+function maxRowHeight(bottom: number = tableBreakGuardY): number {
   return bottom - documentContentTop - documentTable.headHeight;
 }
 

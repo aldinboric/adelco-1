@@ -56,5 +56,5 @@ export function useReorderableList<T extends { id: number }>(
     }
   };
 
-  return { ordered, dragId, setDragId, overId, setOverId, savingOrder, handleDrop };
+  return { ordered, dragId, setDragId, overId, setOverId, handleDrop };
 }

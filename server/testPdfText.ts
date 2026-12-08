@@ -265,7 +265,7 @@ export function strokePaths(pdf: Buffer): Array<Array<Array<[number, number]>>> 
  * One rectangle a page painted: its bounds, in the same points-from-the-top-left corner the
  * paths above are read in, and whether it was stroked as well as filled.
  */
-export interface PaintedRect {
+interface PaintedRect {
   x: number;
   y: number;
   w: number;

@@ -234,7 +234,7 @@ export interface DocumentNote {
  * only — the note above the footer rule. A document that declares neither still gets its
  * page numbers.
  */
-export interface DocumentChrome {
+interface DocumentChrome {
   header?: DocumentHeader;
   footerNote?: DocumentNote;
 }
@@ -723,7 +723,7 @@ const imageBufferCache = new Map<string, Buffer | null>();
 const IMAGE_CACHE_MAX = 200;
 
 /** Where a tile and the text beside it sit once the pair is centred in its column. */
-export interface CentredTileCell {
+interface CentredTileCell {
   /** Left edge of the tile. */
   tileX: number;
   /** Left edge of the text block. */
@@ -878,7 +878,7 @@ async function getCompanyLogoSource(): Promise<string | null> {
   }
 }
 
-export interface DocumentHeader {
+interface DocumentHeader {
   /** The document's title, printed as an eyebrow on the right. */
   title: string;
   /** The header's one authoritative value: the quote number, or the generated date. */
@@ -909,7 +909,7 @@ export function drawEyebrow(
 }
 
 /** What a line of text puts on paper, above and below its baseline, in points. */
-export interface TextInk {
+interface TextInk {
   above: number;
   below: number;
 }
@@ -1312,7 +1312,7 @@ function measureTotalsBlock(
 
   let digitsW = 0;
   doc.font(documentFonts.mono).fontSize(size);
-  lines.forEach((line, i) => {
+  lines.forEach((_line, i) => {
     digitsW = Math.max(digitsW, doc.widthOfString(symbols[i].digits));
   });
   const symbolW = doc.widthOfString(symbols[0].symbol);
@@ -1457,7 +1457,6 @@ export function drawTotalsBar(
   doc.restore();
 
   const pad = documentTotalsBar.pad;
-  const { gap } = documentTotalsBar;
   const natural = measureTotalsBlock(doc, bar.lines);
   // The amounts end flush with the bar's right edge, unless the document anchors them on a
   // right edge of its own — the Total Price column's — and the labels then hang before them.

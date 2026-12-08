@@ -20,7 +20,7 @@ export function productPickerLabel(product: MetalProduct): string {
 }
 
 /** The longest choice each of the table's four pickers can show, column by column. */
-export interface PickerWidthFloors {
+interface PickerWidthFloors {
   product: string;
   materialType: string;
   size: string;

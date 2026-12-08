@@ -19,11 +19,6 @@ export function offeredColors<C extends { id: number }>(
   return colors.filter((color) => chosen.has(color.id));
 }
 
-/** Whether one Color is among those the Product offers. */
-export function offersColor(product: ProductColorChoice, colorId: number): boolean {
-  return product.all_colors === 1 || product.color_ids.includes(colorId);
-}
-
 /** The Products table's Colors cell: `All colors`, `No colors`, `1 color`, `4 colors`. */
 export function productColorsLabel(product: ProductColorChoice): string {
   if (product.all_colors === 1) return 'All colors';

@@ -22,7 +22,7 @@ export interface ComponentVariant {
  * a row with a choice missing has no variant yet, and is refused for being incomplete
  * instead of for repeating.
  */
-export function componentVariantKey(row: ComponentVariant): string | null {
+function componentVariantKey(row: ComponentVariant): string | null {
   const materialType = row.materialType.trim();
   if (row.productId === null || row.colorId === null || materialType === '') return null;
   return `${row.productId}|${materialType}|${row.sizeId ?? ''}|${row.colorId}`;

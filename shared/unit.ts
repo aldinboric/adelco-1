@@ -188,7 +188,7 @@ export interface UnitQuantity {
 }
 
 /** One figure in the footer: a quantity amassed in the Unit it was billed in. */
-export interface UnitTotal {
+interface UnitTotal {
   quantity: number;
   unit: LineUnit;
 }

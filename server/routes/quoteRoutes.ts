@@ -4,6 +4,7 @@ import { todayIsoDate } from '../../shared/format.ts';
 import { SENIOR_DISCOUNT_PCTS } from '../../shared/seniorDiscount.ts';
 import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
 import { offeredColors, quotableColors } from '../../shared/productColor.ts';
+import { productStatus } from '../../shared/preview.ts';
 import { resolveCopiedSize } from '../../shared/size.ts';
 import { productUnit } from '../../shared/unit.ts';
 import { type AuthenticatedRequest, requireAuth, requirePermission } from '../auth.ts';
@@ -353,7 +354,12 @@ export function createQuoteRouter(): Router {
           ? (getColor.get(old.source_color_id) as MetalColorRow | undefined)
           : undefined;
 
-        const productOk = Boolean(prod && prod.is_available === 1);
+        const materials = prod ? (materialsByProduct.get(prod.id) ?? []) : [];
+        // The copy asks the same question the Line pricer does: a Product with no Material Types
+        // is a Preview, and a Preview cannot be quoted however much stock it has (ADR-0002).
+        // Calling it ok here handed the draft a Line the issue endpoint then refused.
+        const status = prod ? productStatus(materials, prod.is_available === 1) : null;
+        const productOk = status === 'available';
         const colorChoice = prod
           ? { all_colors: prod.all_colors, color_ids: colorIdsByProduct.get(prod.id) ?? [] }
           : null;
@@ -377,9 +383,7 @@ export function createQuoteRouter(): Router {
         // matching Size where it still exists, otherwise a `deleted` flag carrying the
         // old label so the draft asks for a replacement.
         const materialTypeName = (old.material_type ?? '').trim();
-        const material = prod
-          ? (materialsByProduct.get(prod.id) ?? []).find((m) => m.name === materialTypeName) ?? null
-          : null;
+        const material = materials.find((m) => m.name === materialTypeName) ?? null;
         const size = resolveCopiedSize(material, {
           gauge: old.gauge,
           width_in: old.width_in,
@@ -387,7 +391,9 @@ export function createQuoteRouter(): Router {
         });
 
         return {
-          product_id: productOk && prod ? prod.id : null,
+          // The draft keeps the link while the catalog still holds the Product: a Preview is
+          // incomplete rather than gone, and the row must name it to say why it cannot be priced.
+          product_id: prod && status !== 'unavailable' ? prod.id : null,
           material_type: old.material_type ?? '',
           sizeResolution: size,
           color_id: colorOk && color ? color.id : null,

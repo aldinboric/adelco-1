@@ -1428,12 +1428,13 @@ describe('copying an Issued Quote that carries Components', () => {
     });
 
     // A Component that has become a Preview keeps its place and its id, so the draft can say
-    // why it cannot be priced rather than losing the row.
+    // why it cannot be priced rather than losing the row — and it comes back flagged, because
+    // the copy asks the same Status the pricer does (ADR-0002).
     expect(components[3]).toMatchObject({
       product_id: caps.id,
       material_type: 'Steel',
       in_total: false,
-      productIssue: null,
+      productIssue: 'unavailable',
     });
 
     // The archive itself is untouched by all of this: it still names the four Components and
@@ -1451,6 +1452,80 @@ describe('copying an Issued Quote that carries Components', () => {
       ['Flagged Clips', 40, 1],
       ['Flagged Caps', 60, 0],
     ]);
+  });
+});
+
+// The copy path used to ask only whether a Product was withheld, so a Product stripped of its
+// Material Types came back "ok" — and the same Line was refused the moment it was issued. Both
+// ends now read productStatus() (ADR-0002).
+describe('copying a quote whose Product has become a Preview', () => {
+  it('flags the row, and issuing that Line is refused as it always was', async () => {
+    const cookie = await login('admin', 'admin');
+    const color = await api('/colors', {
+      method: 'POST',
+      cookie,
+      body: { name: 'Previewed White', hex_code: '#f7f7f7' },
+    });
+    expect(color.status).toBe(201);
+    const colorId = color.body.id as number;
+
+    const fascia = await saveProduct(cookie, {
+      name: 'Previewed Fascia',
+      materials: [
+        { name: 'Aluminum', sizes: [{ price_per_lf_cents: 500, gauge: '26', width_in: 5, length_ft: 5 }] },
+      ],
+    });
+    const sizeId = fascia.materials[0].sizes[0].id;
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        customer_name: 'Previewed Customer',
+        items: [
+          {
+            product_id: fascia.id,
+            material_type: 'Aluminum',
+            size_id: sizeId,
+            color_id: colorId,
+            quantity: 10,
+          },
+        ],
+      },
+    });
+    expect(issued.status).toBe(201);
+
+    // The catalog strips the Material Types, which makes the Product a Preview.
+    await saveProduct(cookie, { name: 'Previewed Fascia' }, fascia.id);
+
+    const copied = await api(`/quotes/${issued.body.quote.id}/copy`, { method: 'POST', cookie });
+    expect(copied.status).toBe(200);
+    // Flagged, and still linked: the row must be able to name the Product it is asking about.
+    expect(copied.body.items[0]).toMatchObject({
+      product_id: fascia.id,
+      productIssue: 'unavailable',
+    });
+
+    const refused = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        customer_name: 'Previewed Customer',
+        items: [
+          {
+            product_id: fascia.id,
+            material_type: 'Aluminum',
+            size_id: sizeId,
+            color_id: colorId,
+            quantity: 10,
+          },
+        ],
+      },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe(
+      'Product "Previewed Fascia" has no material types yet, so it cannot be quoted.'
+    );
   });
 });
 

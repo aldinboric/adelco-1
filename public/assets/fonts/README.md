@@ -1,17 +1,36 @@
 # Fonts
 
 The six cuts below are committed here, served to the browser by `src/index.css` and embedded
-by the PDF renderer (`server/pdfDocument.ts`). One set of files serves both, so the screen and
+by the PDF renderer (`server/pdfDocument.ts`). One outline set serves both, so the screen and
 the paper a customer takes home cannot drift apart: a family changes in one place or not at all.
 
-| File | Family | Weight |
-| --- | --- | --- |
-| `Inter-Regular.ttf` | Inter | 400 |
-| `Inter-Medium.ttf` | Inter | 500 |
-| `Inter-SemiBold.ttf` | Inter | 600 |
-| `Inter-Bold.ttf` | Inter | 700 |
-| `PlusJakartaSans-Bold.ttf` | Plus Jakarta Sans | 700 |
-| `JetBrainsMono-Medium.ttf` | JetBrains Mono | 500 |
+| Cut | Family | Weight | Renderer reads | Browser reads |
+| --- | --- | --- | --- | --- |
+| `Inter-Regular` | Inter | 400 | `.ttf` | `.woff2`, else `.ttf` |
+| `Inter-Medium` | Inter | 500 | `.ttf` | `.woff2`, else `.ttf` |
+| `Inter-SemiBold` | Inter | 600 | `.ttf` | `.woff2`, else `.ttf` |
+| `Inter-Bold` | Inter | 700 | `.ttf` | `.woff2`, else `.ttf` |
+| `PlusJakartaSans-Bold` | Plus Jakarta Sans | 700 | `.ttf` | `.woff2`, else `.ttf` |
+| `JetBrainsMono-Medium` | JetBrains Mono | 500 | `.ttf` | `.woff2`, else `.ttf` |
+
+Each cut ships twice, in two containers of the same outlines: the TTF the PDF engine needs,
+and a WOFF2 generated from that TTF, which is what the browser actually downloads — 330 KB of
+TTF becomes 139 KB of WOFF2. `src/index.css` lists the WOFF2 first and keeps the TTF as its
+fallback, so a font that somehow lost its WOFF2 still renders the same cut.
+
+**Regenerating a WOFF2** after replacing or re-subsetting a TTF (`wawoff2`, run anywhere, not
+a project dependency):
+
+```sh
+npx --yes --package wawoff2 node -e "
+  const fs = require('fs');
+  const { compress } = require('wawoff2');
+  compress(fs.readFileSync('public/assets/fonts/Inter-Regular.ttf'))
+    .then((out) => fs.writeFileSync('public/assets/fonts/Inter-Regular.woff2', out));
+"
+```
+
+`shared/documentStyle.test.ts` fails if a WOFF2 is missing or is not at least half its TTF.
 
 ## Licence
 
@@ -31,8 +50,9 @@ These are static builds from Google Fonts, sublicensed through the `@expo-google
 
 That keeps `ć`, `č`, `đ`, `š` and `ž` — which is the point: a customer's name prints as typed
 instead of folded to its base letter. Hinting instructions, `gasp` and layout features were
-dropped to keep the six cuts near 400 KB in total; TrueType (not WOFF2) because the PDF engine
-needs an outline font, and the browser reads the same file.
+dropped to keep the six TTF cuts near 400 KB in total. The TTF is what the PDF engine embeds;
+each cut's WOFF2 (see above) is made from that same file, so the browser downloads the smaller
+container without ever reading a different set of outlines.
 
 A character outside those blocks is the only thing the text path still substitutes — see
 `textForCoverage` in `server/pdfDocument.ts`.

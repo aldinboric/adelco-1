@@ -9,6 +9,7 @@ import {
   rateLimitApiMutations,
   verifySameOriginForMutations,
 } from './server/auth.ts';
+import { compressResponses } from './server/compression.ts';
 import { ensureDataDirs, getDb, seedInitialDataIfEmpty } from './server/db.ts';
 import { createAuthRouter } from './server/routes/authRoutes.ts';
 import { createBackupRouter } from './server/routes/backupRoutes.ts';
@@ -48,6 +49,9 @@ async function startServer() {
   app.set('trust proxy', trustProxy);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '2mb' }));
+  // Before every route and before the static/SPA handler: what leaves the process is what
+  // gets compressed, whichever door it left by.
+  app.use(compressResponses());
 
   // Security headers
   app.use((req: Request, res: Response, next: NextFunction) => {

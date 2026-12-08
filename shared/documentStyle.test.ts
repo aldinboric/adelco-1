@@ -72,16 +72,21 @@ describe('the documents’ tokens', () => {
 
   it('serves those same six cuts from local files, and asks a font host for nothing', () => {
     const faces = declaredFaces();
+    // Each rule offers the cut twice: the WOFF2 the browser prefers, then the TTF it falls
+    // back to and the renderer embeds. Both come from the one file per cut.
     const expected = documentFontFaces.map((face) => ({
       family: face.family,
       weight: String(face.weight),
-      src: `/assets/fonts/${face.file}`,
+      sources: [
+        `/assets/fonts/${face.file.replace(/\.ttf$/, '.woff2')}`,
+        `/assets/fonts/${face.file}`,
+      ],
     }));
 
     const served = faces.map((face) => ({
       family: face.family,
       weight: face.weight,
-      src: face.src.match(/url\(["']?([^"')]+)["']?\)/)?.[1] ?? face.src,
+      sources: [...face.src.matchAll(/url\(["']?([^"')]+)["']?\)/g)].map(([, url]) => url),
     }));
 
     expect(served).toEqual(expect.arrayContaining(expected));
@@ -100,5 +105,26 @@ describe('the documents’ tokens', () => {
     const total = files.reduce((sum, file) => sum + file.bytes, 0);
     expect(total).toBeGreaterThan(200_000);
     expect(total).toBeLessThan(450_000);
+  });
+
+  it('ships the WOFF2 of every cut, at under half the TTF it was made from', () => {
+    // The browser downloads the WOFF2, so its weight is what a first visit costs; the TTF is
+    // kept only for the renderer. A WOFF2 missing or grown past half means the two stopped
+    // being the same cut, or the conversion regressed.
+    let ttfTotal = 0;
+    let woff2Total = 0;
+    for (const face of documentFontFaces) {
+      const ttf = fs.statSync(new URL(`${fontDirectory}/${face.file}`, projectRoot)).size;
+      const woff2Path = new URL(
+        `${fontDirectory}/${face.file.replace(/\.ttf$/, '.woff2')}`,
+        projectRoot
+      );
+      expect(fs.existsSync(woff2Path)).toBe(true);
+      const woff2 = fs.statSync(woff2Path).size;
+      expect(woff2).toBeLessThan(ttf / 2);
+      ttfTotal += ttf;
+      woff2Total += woff2;
+    }
+    expect(woff2Total).toBeLessThan(ttfTotal / 2);
   });
 });

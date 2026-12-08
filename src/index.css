@@ -1,10 +1,14 @@
 @import "tailwindcss";
 
-/* The three families ship with the project, in the same files the PDF renderer embeds, so
-   the screen renders identically offline and paper cannot drift from it. */
+/* The three families ship with the project, in the same cuts the PDF renderer embeds, so the
+   screen renders identically offline and paper cannot drift from it. The browser reads the
+   WOFF2 of each cut and falls back to its TTF; the renderer reads the TTF, which an outline
+   engine needs. Both come from the one file per cut, so neither can be re-drawn alone. */
 @font-face {
   font-family: "Inter";
-  src: url("/assets/fonts/Inter-Regular.ttf") format("truetype");
+  src:
+    url("/assets/fonts/Inter-Regular.woff2") format("woff2"),
+    url("/assets/fonts/Inter-Regular.ttf") format("truetype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -12,7 +16,9 @@
 
 @font-face {
   font-family: "Inter";
-  src: url("/assets/fonts/Inter-Medium.ttf") format("truetype");
+  src:
+    url("/assets/fonts/Inter-Medium.woff2") format("woff2"),
+    url("/assets/fonts/Inter-Medium.ttf") format("truetype");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -20,7 +26,9 @@
 
 @font-face {
   font-family: "Inter";
-  src: url("/assets/fonts/Inter-SemiBold.ttf") format("truetype");
+  src:
+    url("/assets/fonts/Inter-SemiBold.woff2") format("woff2"),
+    url("/assets/fonts/Inter-SemiBold.ttf") format("truetype");
   font-weight: 600;
   font-style: normal;
   font-display: swap;
@@ -28,7 +36,9 @@
 
 @font-face {
   font-family: "Inter";
-  src: url("/assets/fonts/Inter-Bold.ttf") format("truetype");
+  src:
+    url("/assets/fonts/Inter-Bold.woff2") format("woff2"),
+    url("/assets/fonts/Inter-Bold.ttf") format("truetype");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -36,7 +46,9 @@
 
 @font-face {
   font-family: "Plus Jakarta Sans";
-  src: url("/assets/fonts/PlusJakartaSans-Bold.ttf") format("truetype");
+  src:
+    url("/assets/fonts/PlusJakartaSans-Bold.woff2") format("woff2"),
+    url("/assets/fonts/PlusJakartaSans-Bold.ttf") format("truetype");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -44,7 +56,9 @@
 
 @font-face {
   font-family: "JetBrains Mono";
-  src: url("/assets/fonts/JetBrainsMono-Medium.ttf") format("truetype");
+  src:
+    url("/assets/fonts/JetBrainsMono-Medium.woff2") format("woff2"),
+    url("/assets/fonts/JetBrainsMono-Medium.ttf") format("truetype");
   font-weight: 500;
   font-style: normal;
   font-display: swap;

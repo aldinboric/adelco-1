@@ -12,7 +12,7 @@ The stored columns stay: `metal_colors.price_per_lf_cents` keeps its `NOT NULL` 
 
 ## Consequences
 
-- A quote total is now `quantity × Price` plus **Additional Costs**. Nothing else multiplies.
+- A quote total is `quantity × Price`. Nothing else multiplies.
 - `combined_price_per_lf_cents` equals the **Product** side of the figure on every new line. It stays because issued rows already have it and the PDF prints against it.
 - Historical quotes keep the colour surcharge they were sold with. Their totals do not move.
 - Anything that named a price "per linear foot" now names a price per **Unit**; the colour was the only thing that tied that wording to feet.

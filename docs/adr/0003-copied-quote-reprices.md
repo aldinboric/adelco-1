@@ -1,6 +1,6 @@
 # A Copied Quote re-prices from today's catalog, it does not inherit the snapshot
 
-`POST /quotes/:id/copy` turns an **Issued Quote** into a **Customer Quote** that carries the customer, seller, **Down Payment**, **Senior Discount**, quantities, **Additional Costs** and notes across, but re-links every **Line** to the catalog as it stands now: each **Size** is matched by its **Dimensions** label (`resolveCopiedSize`), each **Price** is read fresh, and a **Product**, **Color** or **Size** that has since gone unavailable or been deleted comes across with an issue flag asking for a replacement. Copies exist to requote a customer at current prices — reusing the old figures would have produced a quote the catalog cannot honour, priced from rows that may no longer exist.
+`POST /quotes/:id/copy` turns an **Issued Quote** into a **Customer Quote** that carries the customer, seller, **Down Payment**, **Senior Discount**, quantities and notes across, but re-links every **Line** to the catalog as it stands now: each **Size** is matched by its **Dimensions** label (`resolveCopiedSize`), each **Price** is read fresh, and a **Product**, **Color** or **Size** that has since gone unavailable or been deleted comes across with an issue flag asking for a replacement. Copies exist to requote a customer at current prices — reusing the old figures would have produced a quote the catalog cannot honour, priced from rows that may no longer exist.
 
 ## Considered Options
 

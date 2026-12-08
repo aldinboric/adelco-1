@@ -17,6 +17,6 @@ Existing rows keep working: `all_colors` defaults to 1, so every **Product** rec
 
 - A **Line**, and a **Component**'s **Line**, may carry no **Color**: `source_color_id` is nullable and an issued **Line** records an empty name and hex. The printed quote shows a dash there instead of a colourless swatch.
 - The server prices a **Line** only from a **Color** its own **Product** offers, and a refusal names the **Product** and the **Color** alike. A **Copied Quote** re-resolves each **Color** against today's offer and flags one it can no longer use, the way it already flags a **Size**.
-- The Products table gains a Colors column reading `all colors`, `no colors`, `1 color` or `n colors`, the same shape as its Sizes column.
+- The Products table gains a Colors column reading `All colors`, `No colors`, `1 color` or `n colors`, the same shape as its Sizes column.
 - A new **Product** starts offering every **Color**, so it is quotable before the offer is narrowed.
 - `shared/productColor.ts` is the one place that answers which **Colors** a **Product** offers, so the quote view, the Components window and the server read the same rule.

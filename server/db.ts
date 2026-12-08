@@ -122,8 +122,6 @@ export interface IssuedQuoteItemRow {
   /** The Unit the Line was sold in; `linear_feet` holds footage or a piece count by it. */
   unit: LineUnit;
   linear_feet: number;
-  additional_costs_cents: number;
-  additional_costs_description: string | null;
   note: string | null;
   line_total_cents: number;
   /**
@@ -272,8 +270,6 @@ export function initSchema(db: Database.Database): void {
       combined_price_per_lf_cents INTEGER NOT NULL,
       linear_feet REAL NOT NULL,
       unit TEXT NOT NULL DEFAULT 'lf' CHECK (unit IN ('lf', 'qty')),
-      additional_costs_cents INTEGER NOT NULL DEFAULT 0,
-      additional_costs_description TEXT,
       line_total_cents INTEGER NOT NULL,
       parent_item_id INTEGER,
       in_total INTEGER NOT NULL DEFAULT 1 CHECK (in_total IN (0, 1)),
@@ -352,8 +348,6 @@ export function initSchema(db: Database.Database): void {
   ensureColumn(db, 'issued_quotes', 'seller_name', 'seller_name TEXT');
   ensureColumn(db, 'issued_quotes', 'down_payment_pct', 'down_payment_pct INTEGER');
   ensureColumn(db, 'issued_quotes', 'senior_discount_pct', 'senior_discount_pct INTEGER');
-  ensureColumn(db, 'issued_quote_items', 'additional_costs_cents', 'additional_costs_cents INTEGER NOT NULL DEFAULT 0');
-  ensureColumn(db, 'issued_quote_items', 'additional_costs_description', 'additional_costs_description TEXT');
   ensureColumn(db, 'issued_quote_items', 'note', 'note TEXT');
   ensureColumn(db, 'issued_quote_items', 'material_type', 'material_type TEXT');
   ensureColumn(db, 'issued_quote_items', 'width_in', 'width_in REAL');

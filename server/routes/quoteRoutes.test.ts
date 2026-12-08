@@ -707,8 +707,8 @@ describe('an issued quote written before Colors stopped carrying money', () => {
          product_name, product_image_path, material_type, width_in, gauge, length_ft,
          color_name, color_hex,
          product_price_per_lf_cents, color_price_per_lf_cents, combined_price_per_lf_cents,
-         linear_feet, additional_costs_cents, additional_costs_description, note, line_total_cents
-       ) VALUES (?, NULL, NULL, ?, NULL, 'Aluminum', 5, '26', 5, 'Charcoal', '#333333', ?, ?, ?, ?, 0, NULL, NULL, ?)`
+         linear_feet, note, line_total_cents
+       ) VALUES (?, NULL, NULL, ?, NULL, 'Aluminum', 5, '26', 5, 'Charcoal', '#333333', ?, ?, ?, ?, NULL, ?)`
     ).run(quoteId, 'Fascia', 500, 100, 600, 10, 6000);
 
     const detail = await api(`/quotes/${quoteId}`, { cookie });
@@ -864,7 +864,7 @@ describe("a Line's Unit through issue and copy", () => {
         quote_date: new Date().toISOString().slice(0, 10),
         customer_name: 'Pieces Customer',
         items: [
-          // A counted part: 6 pieces at $5.00 plus $10.00 of Additional Costs.
+          // A counted part: 6 pieces at $5.00.
           {
             product_id: productId,
             material_type: 'Aluminum',
@@ -872,7 +872,6 @@ describe("a Line's Unit through issue and copy", () => {
             color_id: colorId,
             linear_feet: 6,
             unit: 'qty',
-            additional_costs_cents: 1_000,
           },
           // A measured run that names no Unit at all.
           { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 12 },
@@ -880,8 +879,8 @@ describe("a Line's Unit through issue and copy", () => {
       },
     });
     expect(issued.status).toBe(201);
-    expect(issued.body.quote.total_cents).toBe(10_000);
-    expect(issued.body.items[0]).toMatchObject({ unit: 'qty', linear_feet: 6, line_total_cents: 4_000 });
+    expect(issued.body.quote.total_cents).toBe(9_000);
+    expect(issued.body.items[0]).toMatchObject({ unit: 'qty', linear_feet: 6, line_total_cents: 3_000 });
     // A Line that named no Unit is issued as linear feet, exactly as before the Unit existed.
     expect(issued.body.items[1]).toMatchObject({ unit: 'lf', linear_feet: 12, line_total_cents: 6_000 });
 
@@ -978,8 +977,6 @@ function payloadFromCopy(items: any[]) {
     color_id: item.color_id,
     unit: item.unit,
     linear_feet: item.linear_feet,
-    additional_costs_cents: item.additional_costs_cents,
-    additional_costs_description: item.additional_costs_description,
     note: item.note,
     components: (item.components ?? []).map((component: any) => ({
       product_id: component.product_id,

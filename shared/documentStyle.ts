@@ -104,8 +104,6 @@ export const documentSizes = {
   quoteLineDetail: 7.6,
   /** A Line's note. */
   quoteLineNote: 7.5,
-  /** An Additional Costs description. */
-  quoteLineCostNote: 7,
   /** The totals bar's summary line: the item count and the footage added up. */
   totalSummary: 8.5,
 } as const;

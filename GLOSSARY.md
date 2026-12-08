@@ -45,7 +45,7 @@ The amount charged per **Unit**. A **Size**'s **Price** wins; a **Material Type*
 _Avoid_: Rate, Cost, Unit price
 
 **Currency**:
-Canadian dollars, the only money a **Price**, an **Additional Costs** amount, or a **Grand Total** is stated in. Never converted, never mixed.
+Canadian dollars, the only money a **Price** or a **Grand Total** is stated in. Never converted, never mixed.
 _Avoid_: Money, Denomination, FX
 
 **Preview**:
@@ -103,7 +103,7 @@ _Avoid_: Reference, Quote ID, Ticket
 
 **Line**:
 One row of a **Customer Quote**: a **Product**, **Material Type**, a **Size** when the type has any, a **Color** when the **Product** offers one, a quantity in its **Unit**, and an optional free-text note printed beside it.
-A **Component**'s **Line** sits beneath its **Product**'s and carries neither **Additional Costs** nor a note.
+A **Component**'s **Line** sits beneath its **Product**'s and carries no note.
 _Avoid_: Item, Row, Entry
 
 **Include in Price**:
@@ -111,13 +111,8 @@ A **Component**'s billing state: when set, its **Line** total counts toward the 
 Every **Component** starts out of the price.
 _Avoid_: Free, Billable, Chargeable
 
-**Additional Costs**:
-A per-**Line** amount charged outside the **Unit** **Price**, paired with a description.
-A **Product**'s **Line** may carry it; a **Component**'s **Line** never does.
-_Avoid_: Fees, Surcharges, Extras
-
 **Grand Total**:
-The sum of the **Line** totals that count: every **Product**'s, and only those **Components** marked **Include in Price**, **Additional Costs** included. The figure a **Senior Discount** reduces.
+The sum of the **Line** totals that count: every **Product**'s, and only those **Components** marked **Include in Price**. The figure a **Senior Discount** reduces.
 _Avoid_: Total, Subtotal, Sum
 
 **Down Payment**:

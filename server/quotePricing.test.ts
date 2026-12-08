@@ -281,7 +281,7 @@ describe('quoting a Preview product', () => {
 });
 
 describe('a Line billed in pieces', () => {
-  it('prices a piece count per piece from the same catalog Price, Additional Costs included', () => {
+  it('prices a piece count per piece from the same catalog Price', () => {
     const { items, totalCents } = validateAndBuildQuoteLines(
       [
         quoteLine(fasciaWithMaterialId, {
@@ -289,19 +289,17 @@ describe('a Line billed in pieces', () => {
           size_id: size5x5Id,
           linear_feet: 3,
           unit: 'qty',
-          additional_costs_cents: 2_500,
         }),
       ],
       { requireAvailable: true }
     );
 
-    // One catalog Price, read per piece: 3 pieces at $5.00 is $15.00, and the Additional
-    // Costs add $25.00 on top.
+    // One catalog Price, read per piece: 3 pieces at $5.00 is $15.00.
     expect(items[0].unit).toBe('qty');
     expect(items[0].linear_feet).toBe(3);
     expect(items[0].product_price_per_lf_cents).toBe(500);
-    expect(items[0].line_total_cents).toBe(4_000);
-    expect(totalCents).toBe(4_000);
+    expect(items[0].line_total_cents).toBe(1_500);
+    expect(totalCents).toBe(1_500);
   });
 
   it('bills a payload that names no Unit in linear feet, exactly as before', () => {
@@ -484,31 +482,6 @@ describe('a Component on a quote', () => {
         { requireAvailable: true }
       )
     ).toThrow('Component "Brackets" cannot carry Components of its own');
-  });
-
-  it('refuses a Component carrying Additional Costs rather than dropping them', () => {
-    expect(() =>
-      validateAndBuildQuoteLines(
-        [
-          quoteLine(fasciaWithMaterialId, {
-            material_type: 'Aluminum',
-            size_id: size5x5Id,
-            components: [
-              {
-                product_id: bracketsId,
-                material_type: 'Steel',
-                size_id: bracketSizeId,
-                color_id: colorId,
-                unit: 'qty',
-                linear_feet: 4,
-                additional_costs_cents: 2_500,
-              },
-            ],
-          }),
-        ],
-        { requireAvailable: true }
-      )
-    ).toThrow('Component "Brackets" cannot carry Additional Costs');
   });
 
   it('refuses a note on a Component, which prints beside a Product and never beside a part', () => {

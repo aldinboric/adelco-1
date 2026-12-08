@@ -128,9 +128,7 @@ function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuoteP
     { ...line, component: false, in_total: 1 },
     ...components.map((component) => ({
       ...component,
-      // A Component's Line carries neither Additional Costs nor a note (GLOSSARY).
-      additional_costs_cents: 0,
-      additional_costs_description: null,
+      // A Component's Line carries no note (GLOSSARY).
       note: null,
       component: true,
       in_total: component.in_total ? 1 : 0,
@@ -238,9 +236,9 @@ export function createQuoteRouter(): Router {
               product_name, product_image_path, material_type, width_in, gauge, length_ft,
               color_name, color_hex,
               product_price_per_lf_cents, color_price_per_lf_cents, combined_price_per_lf_cents,
-              unit, linear_feet, additional_costs_cents, additional_costs_description, note, line_total_cents,
+              unit, linear_feet, note, line_total_cents,
               parent_item_id, in_total
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `);
 
           // A Component is written beneath the Line that carries it, in the order it was
@@ -269,8 +267,6 @@ export function createQuoteRouter(): Router {
               line.combined_price_per_lf_cents,
               line.unit,
               line.linear_feet,
-              line.additional_costs_cents,
-              line.additional_costs_description,
               line.note,
               line.line_total_cents,
               parentItemId,
@@ -393,8 +389,6 @@ export function createQuoteRouter(): Router {
           // The Unit travels with the quantity: a piece count must not come back as a length.
           unit: old.unit,
           linear_feet: old.linear_feet,
-          additional_costs_cents: old.additional_costs_cents ?? 0,
-          additional_costs_description: old.additional_costs_description ?? '',
           note: old.note ?? '',
           productIssue: productOk ? null : prod ? 'unavailable' : 'deleted',
           colorIssue: colorOk ? null : color ? 'unavailable' : 'deleted',

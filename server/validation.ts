@@ -116,8 +116,6 @@ export interface PricedQuoteLine {
   /** The Unit the Line bills in; the quantity beside it is footage or a piece count. */
   unit: LineUnit;
   linear_feet: number;
-  additional_costs_cents: number;
-  additional_costs_description: string | null;
   note: string | null;
   line_total_cents: number;
 }
@@ -187,25 +185,6 @@ function createLinePricer(requireAvailable: boolean) {
       throw new ValidationError('Every quote line billed in pieces must have a whole number of pieces.');
     }
 
-    let additionalCostsCents = 0;
-    if (
-      item.additional_costs_cents !== undefined &&
-      item.additional_costs_cents !== null &&
-      item.additional_costs_cents !== ''
-    ) {
-      const parsedAdd = parseCents(item.additional_costs_cents);
-      if (parsedAdd === null) {
-        throw new ValidationError('Additional Costs must be a valid non-negative amount.');
-      }
-      additionalCostsCents = parsedAdd;
-    }
-
-    const additionalCostsDescription =
-      typeof item.additional_costs_description === 'string' &&
-      item.additional_costs_description.trim()
-        ? item.additional_costs_description.trim().slice(0, 200)
-        : null;
-
     const note =
       typeof item.note === 'string' && item.note.trim() ? item.note.trim().slice(0, 500) : null;
 
@@ -250,21 +229,13 @@ function createLinePricer(requireAvailable: boolean) {
       }
     }
 
-    // A Component's Line carries neither Additional Costs nor a note (GLOSSARY): it is a part
-    // supplied with its Product, and the Product's Price already covers what a part costs.
-    // Refused rather than quietly corrected — money typed onto a part would be billed
-    // nowhere or twice, and either way the seller could not tell which.
-    if (options.asComponent) {
-      if (additionalCostsCents > 0 || additionalCostsDescription !== null) {
-        throw new ValidationError(
-          `Component "${product.name}" cannot carry Additional Costs: a Component's Line is the part and nothing else.`
-        );
-      }
-      if (note !== null) {
-        throw new ValidationError(
-          `Component "${product.name}" cannot carry a note: a Component's Line is the part and nothing else.`
-        );
-      }
+    // A Component's Line carries no note (GLOSSARY): it is a part supplied with its Product,
+    // and the Product's Price already covers what a part costs. Refused rather than quietly
+    // corrected — a note on a part would print nowhere the seller could see it.
+    if (options.asComponent && note !== null) {
+      throw new ValidationError(
+        `Component "${product.name}" cannot carry a note: a Component's Line is the part and nothing else.`
+      );
     }
 
     // Material type: comes from the product's product_materials rows (each with its own
@@ -347,11 +318,7 @@ function createLinePricer(requireAvailable: boolean) {
     // The Line's money comes from the shared module, so the issued figure and the one the
     // quote view shows are the same expression. The Product carries it: a Color adds
     // nothing (ADR-0007).
-    const lineTotal = lineTotalCents({
-      quantity,
-      pricePerUnitCents: basePriceCents,
-      additionalCostsCents,
-    });
+    const lineTotal = lineTotalCents({ quantity, pricePerUnitCents: basePriceCents });
 
     return {
       source_product_id: product.id,
@@ -373,8 +340,6 @@ function createLinePricer(requireAvailable: boolean) {
       combined_price_per_lf_cents: basePriceCents,
       unit,
       linear_feet: quantity,
-      additional_costs_cents: additionalCostsCents,
-      additional_costs_description: additionalCostsDescription,
       note,
       line_total_cents: lineTotal,
     };

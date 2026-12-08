@@ -10,12 +10,22 @@ import {
   documentColours,
   documentComponentBlock,
   documentFonts,
+  documentInsets,
   documentPage,
   documentSizes,
   documentTable,
 } from '../shared/documentStyle.ts';
-import { createDocument, footerNoteLayout } from './pdfDocument.ts';
-import { buildSingleQuotePdf, type ExportQuotePayload } from './pdfQuote.ts';
+import {
+  createDocument,
+  fitColumns,
+  footerNoteLayout,
+  type DocumentColumnSpec,
+} from './pdfDocument.ts';
+import {
+  buildSingleQuotePdf,
+  fitColumnsSharingRoom,
+  type ExportQuotePayload,
+} from './pdfQuote.ts';
 import {
   paintedRects,
   pageCount,
@@ -46,8 +56,6 @@ function item(index: number, over: Partial<ExportQuotePayload['items'][number]> 
     combined_price_per_lf_cents: 600,
     unit: 'lf',
     linear_feet: 12.5,
-    additional_costs_cents: 0,
-    additional_costs_description: null,
     note: null,
     line_total_cents: 7500,
     ...over,
@@ -392,11 +400,56 @@ describe('the Customer Quote / Invoice', () => {
     const pdf = await buildSingleQuotePdf(quote());
     const words = textRuns(pdf)[0].map((run) => run.text);
     expect(words).toContain('Quantity');
-    expect(words).toContain('Additional');
-    expect(words).toContain('Costs');
+    expect(words).toContain('Notes');
+    expect(words).toContain('Total');
+    expect(words).toContain('Price');
     // A fragment would mean the fit was measured without the tracking the head prints in.
     expect(words).not.toContain('Quantity ');
-    expect(words).not.toContain('Additio');
+    expect(words).not.toContain('Tota');
+    // The Additional Costs column is gone from the document, head and all.
+    expect(words).not.toContain('Additional');
+    expect(words).not.toContain('Costs');
+  });
+
+  it('gives two thirds of the retired column to Notes and a third to the rest', () => {
+    // Six columns of the same width, as plain as the quote's own: what is under test is where
+    // the room of the column that no longer prints lands.
+    const doc = createDocument();
+    const spec: DocumentColumnSpec = {
+      label: 'Column',
+      align: 'left',
+      minW: 40,
+      padX: documentInsets.cellDense * 2,
+      headerFont: documentFonts.bodySemibold,
+      headerSize: documentSizes.tableHeadLabel,
+      cells: [],
+    };
+    const specs = Array.from({ length: 6 }, () => ({ ...spec }));
+    const wide = specs.map((_, i) => ({ ...spec, label: i === 4 ? 'Notes' : `C${i}` }));
+    const retired = 60;
+
+    const plain = fitColumns(doc, contentWidth(), specs);
+    const shared = fitColumnsSharingRoom(doc, wide, retired, 4);
+    const usable = contentWidth();
+    // Every column gives the retired room's proportional share back, then takes its own part of
+    // it: Notes two thirds, the five that remain a fifth each of the last third.
+    const scale = (usable - retired) / usable;
+    const expected = plain.map((col, i) => col.w * scale + (i === 4 ? 40 : 4));
+    expect(shared.map((col) => col.w)).toEqual(expected);
+
+    // The split is the point: Notes has two thirds of the room, each other column a fifth of
+    // the last third.
+    expect(shared[4].w - plain[4].w * scale).toBeCloseTo((retired * 2) / 3, 6);
+    expect(shared[0].w - plain[0].w * scale).toBeCloseTo(retired / 3 / 5, 6);
+
+    // The columns still tile the page: no gap, no overlap, and the table ends on the margin.
+    for (let i = 1; i < shared.length; i++) {
+      expect(shared[i].x).toBeCloseTo(shared[i - 1].x + shared[i - 1].w, 6);
+    }
+    expect(shared[shared.length - 1].x + shared[shared.length - 1].w).toBeCloseTo(
+      documentPage.width - documentPage.margin,
+      6
+    );
   });
 
   it('prints a Line billed in pieces as a count, and totals feet and pieces apart', async () => {
@@ -593,8 +646,8 @@ describe('the Customer Quote / Invoice', () => {
     expect(page).not.toContain('$12.50');
     const incl = runs.find((run) => run.text === 'incl.');
     expect(incl?.ink).toBe(documentColours.textMuted.toUpperCase());
-    // No muted `$0.00` stands where a part's charge would be: the only zero left is the
-    // Additional Costs cell, which prints in its own darker ink.
+    // No muted `$0.00` stands where a part's charge would be: a part that came inside its
+    // Product's price prints a word, never a zero.
     expect(runs.filter((run) => run.text === '0.00' && run.ink === documentColours.textMuted)).toEqual(
       []
     );

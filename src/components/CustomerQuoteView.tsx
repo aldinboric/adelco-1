@@ -49,7 +49,7 @@ import {
   quoteComponentsAddedLabel,
   quoteComponentsColumnState,
 } from '../utils/components';
-import { dollarsInputToCents, downloadBlobResponse, formatCAD, splitCAD } from '../utils/format';
+import { downloadBlobResponse, formatCAD, splitCAD } from '../utils/format';
 import { ProductThumbnail } from './ProductThumbnail';
 import { QuoteComponentsModal } from './QuoteComponentsModal';
 
@@ -156,8 +156,6 @@ export function CustomerQuoteView({
       color_id: null,
       unit: DEFAULT_LINE_UNIT,
       linear_feet_input: '',
-      additional_costs_input: '',
-      additional_costs_description: '',
       note_input: '',
       components: [],
     };
@@ -266,18 +264,8 @@ export function CustomerQuoteView({
     const validQuantity =
       Number.isFinite(parsedQuantity) && parsedQuantity > 0 ? parsedQuantity : 0;
 
-    const trimmedAddCosts = item.additional_costs_input.trim();
-    const parsedAddCostsCents =
-      trimmedAddCosts === '' ? 0 : dollarsInputToCents(trimmedAddCosts);
-    const hasInvalidAddCosts = parsedAddCostsCents === null;
-    const validAddCostsCents = parsedAddCostsCents ?? 0;
-
     // The Line's money comes from the shared module the server bills from.
-    const lineTotal = lineTotalCents({
-      quantity: validQuantity,
-      pricePerUnitCents,
-      additionalCostsCents: validAddCostsCents,
-    });
+    const lineTotal = lineTotalCents({ quantity: validQuantity, pricePerUnitCents });
 
     // Each Component prices from its own Product's Material Type and Size, and is billed in
     // its own Unit; it counts toward the Grand Total only when it is Include in Price (GLOSSARY).
@@ -385,8 +373,6 @@ export function CustomerQuoteView({
       hasColorIssue,
       unit: item.unit,
       validQuantity,
-      hasInvalidAddCosts,
-      validAddCostsCents,
       lineTotalCents: lineTotal,
       components,
       componentsTotalCents,
@@ -410,8 +396,8 @@ export function CustomerQuoteView({
     (r) => r.hasProductIssue || r.hasSizeIssue || r.hasColorIssue
   );
 
-  // The Quantity, Additional Costs and Total Price columns belong to rows that have reached
-  // pricing — which a row whose Product offers no Colors reaches without choosing one.
+  // The Quantity and Total Price columns belong to rows that have reached pricing — which a
+  // row whose Product offers no Colors reaches without choosing one.
   const anyRowReachedPricing = computedRows.some(
     (r) => (r.productUsable && (!r.colorRequired || r.colorAvailable)) || r.hasColorIssue
   );
@@ -459,12 +445,6 @@ export function CustomerQuoteView({
       // The server refuses half a piece too; asking here saves the round trip.
       if (UNIT_WORDS[r.unit].whole && !Number.isInteger(r.validQuantity)) {
         setValidationError(`Line #${i + 1}: Please enter a whole number of pieces.`);
-        return null;
-      }
-      if (r.hasInvalidAddCosts) {
-        setValidationError(
-          `Line #${i + 1}: Please enter a valid non-negative amount for Additional Costs.`
-        );
         return null;
       }
       // Every Component is checked the way the window checks one before closing, because its
@@ -539,8 +519,6 @@ export function CustomerQuoteView({
         color_id: r.colorRequired ? r.item.color_id : null,
         unit: r.unit,
         linear_feet: r.validQuantity,
-        additional_costs_cents: r.validAddCostsCents,
-        additional_costs_description: r.item.additional_costs_description.trim() || null,
         note: r.item.note_input.trim() ? r.item.note_input.trim().slice(0, 500) : null,
         // A row without a Product is refused above, and so is one missing the Color its own
         // Product offers; a Component whose Product offers none keeps no Color.
@@ -796,10 +774,7 @@ export function CustomerQuoteView({
                     <th className="px-4 py-3 min-w-[160px] text-left">Components</th>
                     <th className="px-4 py-3 min-w-[210px] text-left">Color</th>
                     {anyRowReachedPricing && (
-                      <>
-                        <th className="px-4 py-3 w-56 text-right">Quantity</th>
-                        <th className="px-4 py-3 w-48 text-right">Additional Costs</th>
-                      </>
+                      <th className="px-4 py-3 w-56 text-right">Quantity</th>
                     )}
                     <th className="px-4 py-3 w-48 text-right">Notes</th>
                     {anyRowReachedPricing && (
@@ -1145,90 +1120,45 @@ export function CustomerQuoteView({
                           )}
                         </td>
 
-                        {/* Step 3: Unit + quantity input, Additional Costs */}
+                        {/* Step 3: Unit + quantity input */}
                         {anyRowReachedPricing && (
-                          <>
-                            <td className="px-4 py-3 align-top text-right">
-                              {showPricingAndLfStage ? (
-                                <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
-                                  <select
-                                    value={row.unit}
-                                    onChange={(e) =>
-                                      updateRow(item.rowKey, {
-                                        unit: parseLineUnit(e.target.value) ?? DEFAULT_LINE_UNIT,
-                                      })
-                                    }
-                                    aria-label="Unit"
-                                    title="What this line counts in"
-                                    className="h-[30px] rounded-md border border-slate-300 bg-white px-1.5 text-left text-xs font-medium text-slate-800 focus:border-[#084091] focus:outline-none"
-                                  >
-                                    {LINE_UNITS.map((unit) => (
-                                      <option key={unit} value={unit}>
-                                        {UNIT_WORDS[unit].choice}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <input
-                                    type="number"
-                                    step={unitWords.whole ? '1' : '0.01'}
-                                    min={unitWords.whole ? '1' : '0.01'}
-                                    value={item.linear_feet_input}
-                                    onChange={(e) =>
-                                      updateRow(item.rowKey, { linear_feet_input: e.target.value })
-                                    }
-                                    placeholder={unitWords.whole ? '0' : '0.00'}
-                                    aria-label={`Quantity (${unitWords.quantitySuffix})`}
-                                    className="block w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none"
-                                  />
-                                </div>
-                              ) : (
-                                <span className="block text-xs text-slate-300">—</span>
-                              )}
-                            </td>
-
-                            <td className="px-4 py-3 align-top text-right">
-                              {showPricingAndLfStage ? (
-                                <div className="ml-auto flex w-40 flex-col gap-1.5">
-                                  <input
-                                    type="text"
-                                    value={item.additional_costs_description}
-                                    onChange={(e) =>
-                                      updateRow(item.rowKey, {
-                                        additional_costs_description: e.target.value,
-                                      })
-                                    }
-                                    placeholder="Reason / description"
-                                    aria-label="Additional Costs Description"
-                                    maxLength={120}
-                                    className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1 text-left text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
-                                  />
-                                  <div className="flex items-center gap-1">
-                                    <span className="text-xs font-medium text-slate-400">$</span>
-                                    <input
-                                      type="number"
-                                      step="0.01"
-                                      min="0"
-                                      value={item.additional_costs_input}
-                                      onChange={(e) =>
-                                        updateRow(item.rowKey, {
-                                          additional_costs_input: e.target.value,
-                                        })
-                                      }
-                                      placeholder="0.00"
-                                      aria-label="Additional Costs"
-                                      className={`w-full rounded-md border bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:outline-none ${
-                                        row.hasInvalidAddCosts
-                                          ? 'border-red-500 focus:border-red-600'
-                                          : 'border-slate-300 focus:border-[#084091]'
-                                      }`}
-                                    />
-                                  </div>
-                                </div>
-                              ) : (
-                                <span className="block text-xs text-slate-300">—</span>
-                              )}
-                            </td>
-                          </>
+                          <td className="px-4 py-3 align-top text-right">
+                            {showPricingAndLfStage ? (
+                              <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
+                                <select
+                                  value={row.unit}
+                                  onChange={(e) =>
+                                    updateRow(item.rowKey, {
+                                      unit: parseLineUnit(e.target.value) ?? DEFAULT_LINE_UNIT,
+                                    })
+                                  }
+                                  aria-label="Unit"
+                                  title="What this line counts in"
+                                  className="h-[30px] rounded-md border border-slate-300 bg-white px-1.5 text-left text-xs font-medium text-slate-800 focus:border-[#084091] focus:outline-none"
+                                >
+                                  {LINE_UNITS.map((unit) => (
+                                    <option key={unit} value={unit}>
+                                      {UNIT_WORDS[unit].choice}
+                                    </option>
+                                  ))}
+                                </select>
+                                <input
+                                  type="number"
+                                  step={unitWords.whole ? '1' : '0.01'}
+                                  min={unitWords.whole ? '1' : '0.01'}
+                                  value={item.linear_feet_input}
+                                  onChange={(e) =>
+                                    updateRow(item.rowKey, { linear_feet_input: e.target.value })
+                                  }
+                                  placeholder={unitWords.whole ? '0' : '0.00'}
+                                  aria-label={`Quantity (${unitWords.quantitySuffix})`}
+                                  className="block w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none"
+                                />
+                              </div>
+                            ) : (
+                              <span className="block text-xs text-slate-300">—</span>
+                            )}
+                          </td>
                         )}
 
                         {/* Step 3b: Notes — per-line note, printed as-is (empty stays empty) */}
@@ -1278,8 +1208,8 @@ export function CustomerQuoteView({
                           Component reads as part of the Product above it: indented, tinted,
                           and marked with a left accent. It is adjusted on its own row — the
                           window is how Components are added and removed, not the only way to
-                          change one — and it carries neither Additional Costs nor a note
-                          (GLOSSARY), so those two cells show a muted dash and take no typing. */}
+                          change one — and it carries no note (GLOSSARY), so that cell shows a
+                          muted dash and takes no typing. */}
                       {row.components.map((component, index) => {
                         const componentProduct = component.product;
                         const componentMaterials = componentProduct?.materials ?? [];
@@ -1483,12 +1413,6 @@ export function CustomerQuoteView({
                                       className="block w-20 rounded-md border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
                                     />
                                   </div>
-                                </td>
-                                <td
-                                  className="px-4 py-2 align-top text-right text-xs text-slate-400"
-                                  title="A Component carries no Additional Costs"
-                                >
-                                  —
                                 </td>
                               </>
                             )}

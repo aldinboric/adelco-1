@@ -171,7 +171,6 @@ export function QuoteViewModal({
                   <th className="px-4 py-3 text-left">Color</th>
                   <th className="px-4 py-3 text-right">Price</th>
                   <th className="px-4 py-3 text-right">Quantity</th>
-                  <th className="px-4 py-3 text-right">Additional Costs</th>
                   <th className="px-4 py-3 text-right">Total Price</th>
                 </tr>
               </thead>
@@ -209,14 +208,6 @@ export function QuoteViewModal({
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
                         {formatLineQuantity(item.linear_feet, item.unit)}
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-slate-900">
-                        {item.additional_costs_description && (
-                          <div className="mb-0.5 text-[11px] leading-tight text-slate-500">
-                            {item.additional_costs_description}
-                          </div>
-                        )}
-                        <div className="font-mono">{formatCAD(item.additional_costs_cents ?? 0)}</div>
-                      </td>
                       <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-slate-900">
                         {formatCAD(item.line_total_cents)}
                       </td>
@@ -226,7 +217,7 @@ export function QuoteViewModal({
                         and at the figures they were sold at — the archive says what came with the
                         job, including the Components nobody was charged for. Numbered nowhere:
                         the rows belong to the Product above them, and a Component carries no
-                        Additional Costs or note (GLOSSARY). */}
+                        note (GLOSSARY). */}
                     {components.map(({ item: component, detailLine: componentDetailLine }) => (
                       <tr key={component.id} className="bg-slate-50/80 text-slate-600">
                         <td className="border-l-[3px] border-l-[#084091]/35 px-4 py-2 text-left" />
@@ -264,12 +255,6 @@ export function QuoteViewModal({
                         </td>
                         <td className="px-4 py-2 text-right font-mono text-xs tabular-nums text-slate-900">
                           {formatLineQuantity(component.linear_feet, component.unit)}
-                        </td>
-                        <td
-                          className="px-4 py-2 text-right text-xs text-slate-400"
-                          title="A Component carries no Additional Costs"
-                        >
-                          —
                         </td>
                         <td
                           className={`px-4 py-2 text-right font-mono text-xs tabular-nums ${

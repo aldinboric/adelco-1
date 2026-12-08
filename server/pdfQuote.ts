@@ -111,6 +111,17 @@ const MIN_ROW_H = 56;
 const NOTE_ROW_PADDING = 10;
 
 /**
+ * The room the retired Additional Costs column held in the fitted table, in points: measured
+ * where it last printed, at the page this document is set on. The column is gone, and its room
+ * is shared out rather than left to the proportional fill — two thirds of it widen Notes, which
+ * is the one column with text to spend it on, and the last third is divided between the
+ * columns that remain.
+ */
+const RETIRED_ADDITIONAL_COSTS_W = 60;
+/** The Notes column's place in the fitted table, and the one column the room above widens. */
+const NOTES_COLUMN = 4;
+
+/**
  * The gap the payment note takes under the totals bar: the very gap the footer note keeps
  * above the rule.
  */
@@ -126,6 +137,33 @@ const SIGNATURE_LABELS_H = 18;
 /** The block under the bar, from the payment note's first line to the labels' last one. */
 const closingHeight = (noteHeight: number): number =>
   noteHeight + SIGNATURES_GAP + SIGNATURES_HEADING_H + SIGNATURE_RULE_GAP + SIGNATURE_LABELS_H;
+
+/**
+ * Fits the table to the page and shares a retired column's room out: `retiredW` points, two
+ * thirds to the column at `widenedIndex` and the last third divided evenly between the rest.
+ * `fitColumns` fills the page, so every column already holds its proportional share of that
+ * room; scaling each back out of it and handing the room out again is what turns a share into
+ * the split the document asks for. The table still ends exactly on the right margin.
+ */
+export function fitColumnsSharingRoom(
+  doc: PDFKit.PDFDocument,
+  specs: DocumentColumnSpec[],
+  retiredW: number,
+  widenedIndex: number
+): DocumentColumn[] {
+  const usable = contentWidth();
+  const fitted = fitColumns(doc, usable, specs);
+  const scale = (usable - retiredW) / usable;
+  const widenedShare = (retiredW * 2) / 3;
+  const otherShare = retiredW / 3 / (fitted.length - 1);
+  let x = documentPage.margin;
+  return fitted.map((col, i) => {
+    const w = col.w * scale + (i === widenedIndex ? widenedShare : otherShare);
+    const placed: DocumentColumn = { ...col, x, w };
+    x += w;
+    return placed;
+  });
+}
 
 export interface ExportQuotePayload {
   quote_number: string;
@@ -152,8 +190,6 @@ export interface ExportQuotePayload {
     /** The Unit the Line bills in; the quantity beside it is footage or a piece count. */
     unit: LineUnit;
     linear_feet: number;
-    additional_costs_cents: number;
-    additional_costs_description?: string | null;
     note?: string | null;
     line_total_cents: number;
     /** True when this row is a Component of the Line above it; its number reads `1.1`. */
@@ -430,25 +466,6 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       cells: quote.items.map((it) => ({ ...money, text: quantityText(it) })),
     },
     {
-      label: 'Additional\nCosts',
-      align: 'center',
-      minW: 50,
-      padX: PAD_X,
-      headerFont,
-      headerSize,
-      cells: quote.items.flatMap((it) => {
-        const desc = it.additional_costs_description?.trim();
-        return [
-          // Measure only a capped prefix of long descriptions — the full text is wrapped
-          // inside the cell at render time and must not inflate the column.
-          ...(desc
-            ? [{ text: desc.slice(0, 24), font: documentFonts.body, size: documentSizes.quoteLineCostNote }]
-            : []),
-          { ...money, text: formatCAD(it.additional_costs_cents ?? 0) },
-        ];
-      }),
-    },
-    {
       label: 'Notes',
       align: 'center',
       minW: 40,
@@ -478,7 +495,9 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     },
   ];
 
-  const cols: DocumentColumn[] = fitColumns(doc, contentWidth(), specs);
+  // The Additional Costs column is gone; the room it held widens Notes and, a third of it,
+  // the columns that remain.
+  const cols = fitColumnsSharingRoom(doc, specs, RETIRED_ADDITIONAL_COSTS_W, NOTES_COLUMN);
 
   /**
    * The one right edge every figure in the Total Price column ends on, and the widest of them
@@ -493,7 +512,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     return Math.max(widest, doc.widthOfString(symbol) + MONEY_SYMBOL_GAP + doc.widthOfString(digits));
   }, 0);
   const totalFigureRight =
-    cols[6].x + documentInsets.cellDense + (cols[6].w - PAD_X + widestFigure) / 2;
+    cols[5].x + documentInsets.cellDense + (cols[5].w - PAD_X + widestFigure) / 2;
 
   const drawHead = (topY: number) => drawTableHead(doc, topY, cols, documentInsets.cellDense);
   y = drawHead(y);
@@ -699,7 +718,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     // A row whose note wraps onto more lines grows so the full note fits. The Notes column
     // width is fitted from a capped prefix, so only the row height adapts.
     const noteText = item.note?.trim() ?? '';
-    const noteW = cols[5].w - PAD_X;
+    const noteW = cols[4].w - PAD_X;
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineNote);
     const wrappedNote = noteText ? wrapTextToWidth(doc, noteText, noteW) : '';
     const noteH = wrappedNote ? measureCellHeight(doc, wrappedNote, { width: noteW }) : 0;
@@ -815,42 +834,11 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       ellipsis: true,
     });
 
-    // Col 4: Additional Costs — the description above the amount, both centred.
-    const addCostsDesc = item.additional_costs_description?.trim();
-    const addCostsW = cols[4].w - PAD_X;
-    doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textDark);
-    if (addCostsDesc) {
-      doc.font(documentFonts.body).fontSize(documentSizes.quoteLineCostNote);
-      const descH = Math.min(measureCellHeight(doc, addCostsDesc, { width: addCostsW }), 18);
-      const amtText = formatCAD(item.additional_costs_cents ?? 0);
-      const amtH = measureCellHeight(doc, amtText, { width: addCostsW });
-      const addStackH = descH + 3 + amtH;
-      const addStartY = y + Math.max(3, (rowH - addStackH) / 2);
-
-      doc.font(documentFonts.body).fontSize(documentSizes.quoteLineCostNote).fillColor(documentColours.textMuted);
-      doc.text(addCostsDesc, cols[4].x + documentInsets.cellDense, addStartY, {
-        width: addCostsW,
-        align: 'center',
-        height: descH + 2,
-        ellipsis: true,
-      });
-      doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textDark);
-      doc.text(amtText, cols[4].x + documentInsets.cellDense, addStartY + descH + 3, {
-        width: addCostsW,
-        align: 'center',
-      });
-    } else {
-      drawCellText(doc, formatCAD(item.additional_costs_cents ?? 0), cols[4].x + documentInsets.cellDense, y, rowH, {
-        width: addCostsW,
-        align: 'center',
-      });
-    }
-
-    // Col 5: Notes — the full note, hard-wrapped to the column's inner width and centred.
+    // Col 4: Notes — the full note, hard-wrapped to the column's inner width and centred.
     // The row height was already grown above to fit it, so no ellipsis is applied.
     if (noteText) {
       doc.font(documentFonts.body).fontSize(documentSizes.quoteLineNote).fillColor(documentColours.textMuted);
-      drawCellText(doc, wrappedNote, cols[5].x + documentInsets.cellDense, y, rowH, {
+      drawCellText(doc, wrappedNote, cols[4].x + documentInsets.cellDense, y, rowH, {
         width: noteW,
         height: rowH - 8,
         align: 'center',
@@ -858,7 +846,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       });
     }
 
-    // Col 6: the Line total, on the column's one right edge — the Product's figure in the
+    // Col 5: the Line total, on the column's one right edge — the Product's figure in the
     // brand green, since it is what the Line adds to the Grand Total.
     drawFigure(formatCAD(chargedCents(item)), y, rowH, documentColours.brandGreen);
 

@@ -179,7 +179,7 @@ describe('the table head', () => {
 
   it('fits a column to its label as the head prints it, tracking included', async () => {
     const doc = createDocument();
-    const label = 'Additional\nCosts';
+    const label = 'Total\nPrice';
     // The head prints the label as the column declares it, tracked; the fit has to reserve
     // exactly that.
     doc.font(documentFonts.bodySemibold).fontSize(documentSizes.tableHeadLabel);
@@ -196,8 +196,8 @@ describe('the table head', () => {
     const words = textRuns(await finishDocument(doc))
       .flat()
       .map((run) => run.text);
-    expect(words).toEqual(expect.arrayContaining(['Additional', 'Costs']));
-    expect(words).not.toContain('Additio');
+    expect(words).toEqual(expect.arrayContaining(['Total', 'Price']));
+    expect(words).not.toContain('Tota');
   });
 });
 

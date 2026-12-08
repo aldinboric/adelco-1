@@ -110,8 +110,6 @@ describe('a database that predates the Unit', () => {
         color_price_per_lf_cents INTEGER NOT NULL,
         combined_price_per_lf_cents INTEGER NOT NULL,
         linear_feet REAL NOT NULL,
-        additional_costs_cents INTEGER NOT NULL DEFAULT 0,
-        additional_costs_description TEXT,
         note TEXT,
         line_total_cents INTEGER NOT NULL,
         FOREIGN KEY (quote_id) REFERENCES issued_quotes(id) ON DELETE CASCADE

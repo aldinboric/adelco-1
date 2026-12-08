@@ -52,7 +52,7 @@ import type {
   ToastMessage,
 } from './types';
 import { apiFetch, setUnauthorizedHandler } from './utils/api';
-import { centsToDollarsInput, todayIsoDate } from './utils/format';
+import { todayIsoDate } from './utils/format';
 import { reorderByIds } from './utils/reorder';
 
 function createEmptyDraft(): QuoteDraftState {
@@ -86,8 +86,6 @@ interface CopyQuoteApiResponse {
     color_id: number | null;
     unit: LineUnit;
     linear_feet: number;
-    additional_costs_cents: number;
-    additional_costs_description: string;
     note: string;
     productIssue: 'unavailable' | 'deleted' | null;
     colorIssue: 'unavailable' | 'deleted' | null;
@@ -425,9 +423,6 @@ export default function App() {
         // The Unit comes across with the quantity it was sold in (ADR-0008).
         unit: item.unit,
         linear_feet_input: String(item.linear_feet),
-        additional_costs_input:
-          item.additional_costs_cents > 0 ? centsToDollarsInput(item.additional_costs_cents) : '',
-        additional_costs_description: item.additional_costs_description ?? '',
         note_input: item.note ?? '',
         // The Components come across under the Product that carried them, re-read from
         // today's catalog and flagged like any Line — never flattened into Lines of their own.

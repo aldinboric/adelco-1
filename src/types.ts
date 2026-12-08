@@ -97,8 +97,6 @@ export interface QuoteDraftItem {
   unit: LineUnit;
   /** The quantity as typed: footage when the row bills in linear feet, a count in pieces. */
   linear_feet_input: string;
-  additional_costs_input: string;
-  additional_costs_description: string;
   note_input: string;
   /**
    * The Components supplied under this Product Line. A quote expands one level only, so a
@@ -157,8 +155,6 @@ export interface QuotePayloadItem {
   /** The Unit the Line bills in; a payload that omits it bills in linear feet. */
   unit: LineUnit;
   linear_feet: number;
-  additional_costs_cents: number;
-  additional_costs_description: string | null;
   note: string | null;
   /** The Components supplied under this Product, priced and counted on their own. */
   components: QuotePayloadComponent[];
@@ -210,8 +206,6 @@ export interface IssuedQuoteItem {
   /** The Unit the Line was sold in; `linear_feet` is footage or a piece count by it. */
   unit: LineUnit;
   linear_feet: number;
-  additional_costs_cents: number;
-  additional_costs_description: string | null;
   note: string | null;
   line_total_cents: number;
   /** The Product Line this row hangs off, or null when it is a Product's own Line. */

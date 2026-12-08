@@ -21,4 +21,5 @@ A **Product** that offers no **Colors** at all is a different case and unchanged
 - The quote screen's picker leaves the **Product** out, and a **Line** already carrying it reports the sentence in its **Product** cell instead of showing an empty **Color** picker.
 - Issuing is refused before anything is written, in the same words the screen shows — the same function answers both, so they cannot drift apart.
 - A **Copied Quote** brings the **Line** back flagged (`no-colors`) with no **Color** to re-resolve and no colour prompt beside it.
+- A draft that still carries such a **Line** is held rather than printed: the screen refuses to issue or export it, and the draft export refuses it for the same reason, until one of the **Product**'s **Colors** returns to **Available** or the **Line** is removed. A **Line** whose **Product** is merely **Unavailable** still exports, so this is the one state a draft cannot leave through paper.
 - Restoring one **Color** to **Available** makes the **Product** quotable again, with nothing else to change.

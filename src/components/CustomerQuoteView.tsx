@@ -9,6 +9,8 @@ import {
 import { Fragment, useMemo, useState } from 'react';
 import { DOWN_PAYMENT_PCTS, formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { lineTotalCents } from '../../shared/lineTotal.ts';
+import { soleMaterialTypeName } from '../../shared/materialType.ts';
+import { offeredColors } from '../../shared/productColor.ts';
 import { isPreview, productStatus, productStatusLabel, type ProductStatus } from '../../shared/preview.ts';
 import {
   REPEATED_COMPONENT_REASON,
@@ -39,7 +41,6 @@ import type {
   QuoteDraftItem,
   QuoteDraftState,
   QuotePayloadItem,
-  SizeFormInput,
 } from '../types';
 import { apiFetch } from '../utils/api';
 import {
@@ -48,8 +49,7 @@ import {
   quoteComponentsAddedLabel,
   quoteComponentsColumnState,
 } from '../utils/components';
-import { centsToDollarsInput, dollarsInputToCents, downloadBlobResponse, formatCAD, splitCAD } from '../utils/format';
-import { validateSize } from '../../shared/sizeValidation.ts';
+import { dollarsInputToCents, downloadBlobResponse, formatCAD, splitCAD } from '../utils/format';
 import { ProductThumbnail } from './ProductThumbnail';
 import { QuoteComponentsModal } from './QuoteComponentsModal';
 
@@ -101,20 +101,19 @@ function componentRowStatus(
   return productStatus(product.materials, product.is_available === 1);
 }
 
+/**
+ * Where a row's second line begins: the chosen value under a picker starts at the Product's
+ * name, which sits past its 36px thumbnail and the 10px gap beside it. The line is as tall as
+ * that thumbnail, so every chosen value on the row shares one line.
+ */
+const SECOND_LINE = 'flex min-h-9 items-center pt-0.5';
+
 interface CustomerQuoteViewProps {
   draft: QuoteDraftState;
   onChangeDraft: (next: QuoteDraftState) => void;
   products: MetalProduct[];
   colors: MetalColor[];
   canExport?: boolean;
-  /** Catalog-manage permission: without it the "add size" option is not shown at all. */
-  canManageCatalog?: boolean;
-  /** Reflects a Size just saved to the catalog into the local products state. */
-  onMaterialSizeAdded?: (
-    productId: number,
-    materialId: number,
-    added: { size: ProductMaterialSize; material: ProductMaterial }
-  ) => void;
   onQuoteIssued: (detail: IssuedQuoteDetail) => void;
   onClearDraftConfirmed: () => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
@@ -126,8 +125,6 @@ export function CustomerQuoteView({
   products,
   colors,
   canExport = true,
-  canManageCatalog = false,
-  onMaterialSizeAdded,
   onQuoteIssued,
   onClearDraftConfirmed,
   onNotify,
@@ -136,23 +133,15 @@ export function CustomerQuoteView({
   const [exporting, setExporting] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  // The inline "add size" form open on one row: which row, its fields, and its error.
-  const [addSizeRowKey, setAddSizeRowKey] = useState<string | null>(null);
-  const [addSizeFields, setAddSizeFields] = useState<SizeFormInput>({ price: '', width: '', gauge: '', length: '' });
-  const [addSizeError, setAddSizeError] = useState<string | null>(null);
-  const [addSizeSaving, setAddSizeSaving] = useState(false);
-
   // The Product Line whose Components window is open, by rowKey; null while it is closed.
   const [componentsRowKey, setComponentsRowKey] = useState<string | null>(null);
-
-  // The option exists only for catalog managers, and only when a saved Size can be
-  // reflected into the local catalog state (App passes both together).
-  const canAddSize = canManageCatalog && Boolean(onMaterialSizeAdded);
 
   // A Preview — a Product with no Material Types — has nothing to price a Line from, so it
   // never reaches the picker. It becomes selectable as soon as its first Material Type is saved.
   const availableProducts = products.filter((p) => p.is_available === 1 && !isPreview(p.materials));
-  const availableColors = colors.filter((c) => c.is_available === 1);
+  // A Color is offered by the Product that sells it, so the catalog list is read through each
+  // Product's own offer rather than handed to every row whole (ADR-0009).
+  const availableColors = useMemo(() => colors.filter((c) => c.is_available === 1), [colors]);
 
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const colorById = useMemo(() => new Map(colors.map((c) => [c.id, c])), [colors]);
@@ -187,7 +176,7 @@ export function CustomerQuoteView({
   };
 
   // A Component is adjusted on the row it sits on — Material Type, Size, Color, quantity,
-  // Unit and In Total — so the Product Line carrying it is the thing patched. Adding and
+  // Unit and Include in Price — so the Product Line carrying it is the thing patched. Adding and
   // removing Components stays in the window (ADR-0005).
   const updateComponent = (
     rowKey: string,
@@ -210,13 +199,8 @@ export function CustomerQuoteView({
     });
   };
 
-  const closeAddSizeFor = (rowKey: string) => {
-    setAddSizeRowKey((current) => (current === rowKey ? null : current));
-  };
-
   const removeRow = (rowKey: string) => {
     setValidationError(null);
-    closeAddSizeFor(rowKey);
     onChangeDraft({
       ...draft,
       items: draft.items.filter((item) => item.rowKey !== rowKey),
@@ -248,10 +232,20 @@ export function CustomerQuoteView({
     const productIsPreview = Boolean(product && isPreview(productMaterials));
     const colorAvailable = Boolean(color && color.is_available === 1);
 
+    // The Colors the row may choose from are the Product's own (ADR-0009): a Product offering
+    // none asks for no Color, and one offering a few offers exactly those.
+    const colorOptions = product ? offeredColors(product, availableColors) : [];
+    const colorRequired = colorOptions.length > 0;
+    const colorOffered = Boolean(
+      color && product && colorOptions.some((option) => option.id === color.id)
+    );
+
     // A Preview has nothing to quote from, so it is never usable, however much stock it has.
     const productUsable = productAvailable && !productIsPreview;
     const hasProductIssue = Boolean(item.productIssue) || (item.product_id !== null && !productUsable);
-    const hasColorIssue = Boolean(item.colorIssue) || (item.color_id !== null && !colorAvailable);
+    const hasColorIssue =
+      Boolean(item.colorIssue) ||
+      (colorRequired && item.color_id !== null && !(colorAvailable && colorOffered));
 
     // Base price comes from the shared resolver: selected Size, else Material Type,
     // else the legacy product price (products that carry no material types).
@@ -261,9 +255,11 @@ export function CustomerQuoteView({
       product,
       materialTypes: productMaterials,
     });
-    // The Product carries the money; a Color adds nothing to it (ADR-0007).
+    // The Product carries the money; a Color adds nothing to it (ADR-0007). A row whose
+    // Product offers no Colors is priced as soon as its Material Type and Size are chosen.
+    const colorSettled = colorRequired ? colorAvailable && colorOffered : true;
     const pricePerUnitCents =
-      productUsable && colorAvailable && basePriceCents !== null ? basePriceCents : null;
+      productUsable && colorSettled && basePriceCents !== null ? basePriceCents : null;
 
     // The quantity is read in the row's own Unit: footage in feet, a count in pieces.
     const parsedQuantity = Number(item.linear_feet_input);
@@ -284,7 +280,7 @@ export function CustomerQuoteView({
     });
 
     // Each Component prices from its own Product's Material Type and Size, and is billed in
-    // its own Unit; it counts toward the Grand Total only when it is In Total (GLOSSARY).
+    // its own Unit; it counts toward the Grand Total only when it is Include in Price (GLOSSARY).
     const components = (item.components ?? []).map((component) => {
       const componentProduct =
         component.product_id === null ? null : productById.get(component.product_id) ?? null;
@@ -315,11 +311,25 @@ export function CustomerQuoteView({
         component.productIssue
       );
 
+      // The Colors a Component may choose from are its own Product's (ADR-0009), offered
+      // exactly as the Product's own row offers them.
+      const componentColorOptions = componentProduct
+        ? offeredColors(componentProduct, availableColors)
+        : [];
+      const componentColorRequired = componentColorOptions.length > 0;
+      const componentColorSettled = componentColorRequired
+        ? Boolean(
+            componentColor &&
+              componentColor.is_available === 1 &&
+              componentColorOptions.some((option) => option.id === componentColor.id)
+          )
+        : true;
+
       // A declared Component that has gone Unavailable, become a Preview, or lost the Size it
       // was sold with can no longer be priced; the quote says so rather than billing a guess.
       const componentPriceable =
         componentStatus === 'available' &&
-        Boolean(componentColor && componentColor.is_available === 1) &&
+        componentColorSettled &&
         componentBasePriceCents !== null &&
         (componentSizes.length === 0 || componentSize !== null);
 
@@ -339,6 +349,8 @@ export function CustomerQuoteView({
         material: componentMaterial,
         size: componentSize,
         status: componentStatus,
+        colorOptions: componentColorOptions,
+        colorRequired: componentColorRequired,
         unit: component.unit,
         quantity: componentQuantity,
         inTotal: component.in_total,
@@ -367,6 +379,8 @@ export function CustomerQuoteView({
       productIsPreview,
       productUsable,
       colorAvailable,
+      colorOptions,
+      colorRequired,
       hasProductIssue,
       hasColorIssue,
       unit: item.unit,
@@ -377,7 +391,7 @@ export function CustomerQuoteView({
       components,
       componentsTotalCents,
     };
-  }), [draft.items, productById, colorById]);
+  }), [draft.items, productById, colorById, availableColors]);
 
   const grandTotalCents = computedRows.reduce(
     (acc, r) => acc + r.lineTotalCents + r.componentsTotalCents,
@@ -396,91 +410,11 @@ export function CustomerQuoteView({
     (r) => r.hasProductIssue || r.hasSizeIssue || r.hasColorIssue
   );
 
-  const anyRowHasColorSelected = computedRows.some(
-    (r) => (r.colorAvailable && r.productAvailable) || r.hasColorIssue
+  // The Quantity, Additional Costs and Total Price columns belong to rows that have reached
+  // pricing — which a row whose Product offers no Colors reaches without choosing one.
+  const anyRowReachedPricing = computedRows.some(
+    (r) => (r.productUsable && (!r.colorRequired || r.colorAvailable)) || r.hasColorIssue
   );
-
-  // --- Add a Size to the line's Material Type without leaving the quote ---------------
-
-  const startAddSize = (row: (typeof computedRows)[number]) => {
-    setAddSizeRowKey(row.item.rowKey);
-    // A new Size starts at the Type's price, like the catalog editor's "Add size".
-    setAddSizeFields({
-      price: row.selectedMaterial ? centsToDollarsInput(row.selectedMaterial.price_per_lf_cents) : '',
-      width: '',
-      gauge: '',
-      length: '',
-    });
-    setAddSizeError(null);
-  };
-
-  const cancelAddSize = () => {
-    setAddSizeRowKey(null);
-    setAddSizeError(null);
-  };
-
-  const handleSaveNewSize = async (row: (typeof computedRows)[number]) => {
-    const product = row.product;
-    const material = row.selectedMaterial;
-    if (!product || !material || !onMaterialSizeAdded) return;
-
-    // Validated exactly as in the catalog editor, numbered after the Sizes the Type
-    // already has; the server re-validates with the same wording before writing.
-    const seenLabels = new Set(
-      row.materialSizes
-        .map((s) => formatSizeLabel(s)?.toLowerCase())
-        .filter((label): label is string => Boolean(label))
-    );
-    const result = validateSize({
-      materialName: material.name,
-      sizeNumber: row.materialSizes.length + 1,
-      priceCents: dollarsInputToCents(addSizeFields.price),
-      dimensions: { gauge: addSizeFields.gauge, width_in: addSizeFields.width, length_ft: addSizeFields.length },
-      seenLabels,
-    });
-    if (!result.ok) {
-      setAddSizeError(result.error);
-      return;
-    }
-
-    setAddSizeSaving(true);
-    setAddSizeError(null);
-    try {
-      const res = await apiFetch(`/api/products/${product.id}/materials/${material.id}/sizes`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(result.size),
-      });
-      const data = (await res.json()) as {
-        size: ProductMaterialSize;
-        material: ProductMaterial;
-        error?: string;
-      };
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to add size.');
-      }
-
-      // The saved Size reaches the local catalog at once, so the line selects it and the
-      // total updates without a reload; the write persists for every later quote.
-      onMaterialSizeAdded(product.id, material.id, data);
-      updateRow(row.item.rowKey, {
-        sizeResolution: {
-          size_id: data.size.id,
-          sizeIssue: null,
-          fallbackSizeLabel: formatSizeLabel(data.size),
-        },
-      });
-      setAddSizeRowKey(null);
-      onNotify(
-        'success',
-        `Size ${formatSizeLabel(data.size) ?? `#${data.size.id}`} added to ${material.name} and saved to the catalog.`
-      );
-    } catch (err) {
-      setAddSizeError(err instanceof Error ? err.message : 'Failed to add size.');
-    } finally {
-      setAddSizeSaving(false);
-    }
-  };
 
   const validateBeforeSubmit = (): QuotePayloadItem[] | null => {
     if (draft.items.length === 0) {
@@ -511,7 +445,8 @@ export function CustomerQuoteView({
         );
         return null;
       }
-      if (r.hasColorIssue || !r.colorAvailable || !r.item.color_id) {
+      // A Color is required only where the Product offers one (ADR-0009).
+      if (r.colorRequired && (r.hasColorIssue || !r.colorAvailable || !r.item.color_id)) {
         setValidationError(`Line #${i + 1}: Please select an available color.`);
         return null;
       }
@@ -564,6 +499,8 @@ export function CustomerQuoteView({
           sizeCount: material?.sizes.length ?? 0,
           sizeId: chosen.size_id,
           colorId: color && color.is_available === 1 ? chosen.color_id : null,
+          // A part whose own Product offers no Colors needs none (ADR-0009).
+          colorRequired: componentRow.colorRequired,
           quantity: componentRow.quantity,
           unit: componentRow.unit,
         });
@@ -599,22 +536,23 @@ export function CustomerQuoteView({
         product_id: r.item.product_id,
         material_type: r.item.material_type.trim() || null,
         size_id: r.item.sizeResolution.size_id,
-        color_id: r.item.color_id,
+        color_id: r.colorRequired ? r.item.color_id : null,
         unit: r.unit,
         linear_feet: r.validQuantity,
         additional_costs_cents: r.validAddCostsCents,
         additional_costs_description: r.item.additional_costs_description.trim() || null,
         note: r.item.note_input.trim() ? r.item.note_input.trim().slice(0, 500) : null,
-        // A row without a Product or a Color is refused above, so every one kept here has both.
+        // A row without a Product is refused above, and so is one missing the Color its own
+        // Product offers; a Component whose Product offers none keeps no Color.
         components: r.components.flatMap((c) =>
-          c.component.product_id === null || c.component.color_id === null
+          c.component.product_id === null || (c.colorRequired && c.component.color_id === null)
             ? []
             : [
                 {
                   product_id: c.component.product_id,
                   material_type: c.component.material_type.trim(),
                   size_id: c.component.size_id,
-                  color_id: c.component.color_id,
+                  color_id: c.colorRequired ? c.component.color_id : null,
                   unit: c.unit,
                   linear_feet: c.quantity,
                   in_total: c.inTotal,
@@ -857,14 +795,14 @@ export function CustomerQuoteView({
                     <th className="px-4 py-3 min-w-[190px] text-left">Size</th>
                     <th className="px-4 py-3 min-w-[160px] text-left">Components</th>
                     <th className="px-4 py-3 min-w-[210px] text-left">Color</th>
-                    {anyRowHasColorSelected && (
+                    {anyRowReachedPricing && (
                       <>
-                        <th className="px-4 py-3 w-56 text-right">Linear Feet / Qty</th>
+                        <th className="px-4 py-3 w-56 text-right">Quantity</th>
                         <th className="px-4 py-3 w-48 text-right">Additional Costs</th>
                       </>
                     )}
                     <th className="px-4 py-3 w-48 text-right">Notes</th>
-                    {anyRowHasColorSelected && (
+                    {anyRowReachedPricing && (
                       <th className="px-4 py-3 w-36 text-right">Total Price</th>
                     )}
                     <th className="px-4 py-3 w-14 text-right" aria-label="Remove row" />
@@ -893,7 +831,7 @@ export function CustomerQuoteView({
                           Product begins without reading the names. */}
                       {idx > 0 && (
                         <tr aria-hidden="true" className="h-2">
-                          <td colSpan={anyRowHasColorSelected ? 11 : 8} className="p-0" />
+                          <td colSpan={anyRowReachedPricing ? 11 : 8} className="p-0" />
                         </tr>
                       )}
                       <tr
@@ -914,12 +852,16 @@ export function CustomerQuoteView({
                               value={item.product_id ?? ''}
                               onChange={(e) => {
                                 const val = e.target.value ? Number(e.target.value) : null;
-                                closeAddSizeFor(item.rowKey);
+                                const next = val === null ? null : productById.get(val) ?? null;
                                 updateRow(item.rowKey, {
                                   product_id: val,
                                   productIssue: null,
-                                  material_type: '',
+                                  // A Product with one Material Type answers that question itself.
+                                  material_type: next ? soleMaterialTypeName(next.materials) : '',
                                   sizeResolution: noSizeResolution(),
+                                  // Colors belong to the Product that was chosen, so the old
+                                  // one does not travel to another Product's offer (ADR-0009).
+                                  color_id: null,
                                   // Components are the old Product's; another one declares its own.
                                   components: [],
                                 });
@@ -965,7 +907,7 @@ export function CustomerQuoteView({
                             )}
 
                             {showProductDetails && product && (
-                              <div className="flex items-center gap-2.5 pt-0.5">
+                              <div className={`${SECOND_LINE} gap-2.5`}>
                                 <ProductThumbnail
                                   imagePath={product.image_path}
                                   alt={product.name}
@@ -991,7 +933,6 @@ export function CustomerQuoteView({
                               <select
                                 value={item.material_type}
                                 onChange={(e) => {
-                                  closeAddSizeFor(item.rowKey);
                                   updateRow(item.rowKey, {
                                     material_type: e.target.value,
                                     sizeResolution: noSizeResolution(),
@@ -1022,8 +963,8 @@ export function CustomerQuoteView({
 
                         {/* Step 1c: Size selection — exactly the sizes saved for the selected
                             material type. Required when the type has sizes; a type without
-                            sizes shows "No sizes (Add or Skip)" and quotes at its
-                            general price. */}
+                            sizes says "No sizes defined" and quotes at its general price.
+                            Sizes are added in the catalog, never from the quote. */}
                         <td
                           className={`px-4 py-3 align-top text-left ${
                             row.hasSizeIssue ? 'bg-red-50' : ''
@@ -1073,7 +1014,7 @@ export function CustomerQuoteView({
                                     )}
 
                                     {row.selectedSize && !row.hasSizeIssue && (
-                                      <div className="flex items-center gap-2 pt-0.5">
+                                      <div className={`${SECOND_LINE} gap-2 pl-[46px]`}>
                                         <span className="text-xs font-medium text-slate-800">
                                           {formatSizeLabel(row.selectedSize)}
                                         </span>
@@ -1085,110 +1026,9 @@ export function CustomerQuoteView({
                                   </>
                                 ) : (
                                   <span className="block text-xs text-slate-400">
-                                    No sizes (Add or Skip)
+                                    No sizes defined
                                   </span>
                                 )}
-
-                                {/* A Material Type missing the needed Size offers to add one —
-                                    only for users who can manage the catalog. */}
-                                {canAddSize &&
-                                  (addSizeRowKey === item.rowKey ? (
-                                    <div className="space-y-1.5 rounded-md border border-slate-200 bg-[#f7f7f7] p-2">
-                                      {addSizeError && (
-                                        <div className="rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-700">
-                                          {addSizeError}
-                                        </div>
-                                      )}
-                                      <div className="flex items-center gap-1">
-                                        <input
-                                          type="text"
-                                          maxLength={20}
-                                          value={addSizeFields.gauge}
-                                          onChange={(e) =>
-                                            setAddSizeFields((f) => ({ ...f, gauge: e.target.value }))
-                                          }
-                                          placeholder="Gauge"
-                                          title="Gauge — optional"
-                                          aria-label={`Gauge for new size of ${row.selectedMaterial.name}`}
-                                          className="w-[64px] rounded-md border border-slate-300 bg-white px-2 py-1 text-center font-mono text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
-                                        />
-                                        <input
-                                          type="number"
-                                          step="0.01"
-                                          min="0"
-                                          value={addSizeFields.width}
-                                          onChange={(e) =>
-                                            setAddSizeFields((f) => ({ ...f, width: e.target.value }))
-                                          }
-                                          placeholder='Width (in)'
-                                          title="Width (in) — optional"
-                                          aria-label={`Width (in) for new size of ${row.selectedMaterial.name}`}
-                                          className="w-[76px] rounded-md border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
-                                        />
-                                        <input
-                                          type="number"
-                                          step="0.01"
-                                          min="0"
-                                          value={addSizeFields.length}
-                                          onChange={(e) =>
-                                            setAddSizeFields((f) => ({ ...f, length: e.target.value }))
-                                          }
-                                          placeholder="Length (ft)"
-                                          title="Length (ft) — optional"
-                                          aria-label={`Length (ft) for new size of ${row.selectedMaterial.name}`}
-                                          className="w-[76px] rounded-md border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
-                                        />
-                                        <div className="relative w-[88px] shrink-0">
-                                          <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 font-mono text-xs text-slate-400">
-                                            $
-                                          </span>
-                                          <input
-                                            type="number"
-                                            step="0.01"
-                                            min="0"
-                                            value={addSizeFields.price}
-                                            onChange={(e) =>
-                                              setAddSizeFields((f) => ({ ...f, price: e.target.value }))
-                                            }
-                                            placeholder="0.00"
-                                            title="Price per linear ft for this size"
-                                            aria-label={`Price per linear ft for new size of ${row.selectedMaterial.name}`}
-                                            className="w-full rounded-md border border-slate-300 bg-white py-1 pl-5 pr-2 text-right font-mono text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
-                                          />
-                                        </div>
-                                      </div>
-                                      <div className="flex items-center justify-end gap-1.5">
-                                        <button
-                                          type="button"
-                                          onClick={cancelAddSize}
-                                          disabled={addSizeSaving}
-                                          className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-                                        >
-                                          Cancel
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => void handleSaveNewSize(row)}
-                                          disabled={addSizeSaving}
-                                          className="rounded bg-[#084091] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#063273] disabled:bg-slate-400"
-                                        >
-                                          {addSizeSaving ? 'Saving...' : 'Save size'}
-                                        </button>
-                                      </div>
-                                      <p className="text-[10px] leading-snug text-slate-500">
-                                        Saved to the catalog and selected on this line.
-                                      </p>
-                                    </div>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => startAddSize(row)}
-                                      className="inline-flex items-center gap-1 rounded border border-[#084091] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#084091] hover:bg-[#084091] hover:text-white transition-colors"
-                                    >
-                                      <Plus className="h-3 w-3" />
-                                      Add size
-                                    </button>
-                                  ))}
                               </div>
                             ) : (
                               <span className="block text-xs text-slate-400">
@@ -1242,6 +1082,11 @@ export function CustomerQuoteView({
                           }`}
                         >
                           {showColorStage ? (
+                            !row.colorRequired && !row.hasColorIssue ? (
+                              <span className="block text-xs text-slate-400">
+                                No colors defined
+                              </span>
+                            ) : (
                             <div className="space-y-2">
                               <select
                                 value={item.color_id ?? ''}
@@ -1259,7 +1104,7 @@ export function CustomerQuoteView({
                                 }`}
                               >
                                 <option value="">-- Select color --</option>
-                                {availableColors.map((c) => (
+                                {row.colorOptions.map((c) => (
                                   <option key={c.id} value={c.id}>
                                     {c.name}
                                   </option>
@@ -1281,17 +1126,18 @@ export function CustomerQuoteView({
                               )}
 
                               {colorAvailable && color && !row.hasColorIssue && (
-                                <div className="flex items-center gap-2 pt-0.5">
+                                <div className={`${SECOND_LINE} relative`}>
                                   <span
-                                    className="inline-block h-4 w-6 shrink-0 rounded border border-slate-200"
+                                    className="absolute left-0 top-1/2 inline-block h-4 w-6 -translate-y-1/2 rounded border border-slate-200"
                                     style={{ backgroundColor: color.hex_code }}
                                   />
-                                  <span className="text-xs font-medium text-slate-800">
+                                  <span className="pl-[46px] text-xs font-medium text-slate-800">
                                     {color.name}
                                   </span>
                                 </div>
                               )}
                             </div>
+                            )
                           ) : (
                             <span className="block text-xs text-slate-400">
                               Select product first
@@ -1300,7 +1146,7 @@ export function CustomerQuoteView({
                         </td>
 
                         {/* Step 3: Unit + quantity input, Additional Costs */}
-                        {anyRowHasColorSelected && (
+                        {anyRowReachedPricing && (
                           <>
                             <td className="px-4 py-3 align-top text-right">
                               {showPricingAndLfStage ? (
@@ -1401,7 +1247,7 @@ export function CustomerQuoteView({
                         </td>
 
                         {/* Step 3c: Line Total */}
-                        {anyRowHasColorSelected && (
+                        {anyRowReachedPricing && (
                           <>
                             <td className="px-4 py-3 align-top text-right font-mono text-sm font-semibold tabular-nums text-[#2a6f3b]">
                               {showPricingAndLfStage && row.lineTotalCents > 0 ? (
@@ -1419,11 +1265,11 @@ export function CustomerQuoteView({
                           <button
                             type="button"
                             onClick={() => removeRow(item.rowKey)}
-                            className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            className="inline-flex cursor-pointer items-center rounded-lg border border-red-200/80 bg-white p-1.5 text-red-600 hover:bg-red-50 transition-colors"
                             title="Remove line item"
                             aria-label="Remove line item"
                           >
-                            <Trash2 className="h-4 w-4" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </td>
                       </tr>
@@ -1558,24 +1404,30 @@ export function CustomerQuoteView({
 
                             <td className="px-4 py-2 align-top text-left">
                               {componentProduct ? (
-                                <select
-                                  value={component.component.color_id ?? ''}
-                                  disabled={!editable}
-                                  onChange={(e) =>
-                                    updateComponent(item.rowKey, index, {
-                                      color_id: e.target.value ? Number(e.target.value) : null,
-                                    })
-                                  }
-                                  aria-label={`Color for ${componentName}`}
-                                  className="w-full rounded-md border border-slate-300/90 bg-white px-2 py-1 text-left text-xs font-medium text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
-                                >
-                                  <option value="">-- Select color --</option>
-                                  {availableColors.map((color) => (
-                                    <option key={color.id} value={color.id}>
-                                      {color.name}
-                                    </option>
-                                  ))}
-                                </select>
+                                component.colorOptions.length === 0 ? (
+                                  <span className="block text-xs text-slate-400">
+                                    No colors defined
+                                  </span>
+                                ) : (
+                                  <select
+                                    value={component.component.color_id ?? ''}
+                                    disabled={!editable}
+                                    onChange={(e) =>
+                                      updateComponent(item.rowKey, index, {
+                                        color_id: e.target.value ? Number(e.target.value) : null,
+                                      })
+                                    }
+                                    aria-label={`Color for ${componentName}`}
+                                    className="w-full rounded-md border border-slate-300/90 bg-white px-2 py-1 text-left text-xs font-medium text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                                  >
+                                    <option value="">-- Select color --</option>
+                                    {component.colorOptions.map((color) => (
+                                      <option key={color.id} value={color.id}>
+                                        {color.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )
                               ) : (
                                 <span className="block text-xs text-slate-400">—</span>
                               )}
@@ -1593,7 +1445,7 @@ export function CustomerQuoteView({
                               )}
                             </td>
 
-                            {anyRowHasColorSelected && (
+                            {anyRowReachedPricing && (
                               <>
                                 <td className="px-4 py-2 align-top text-right">
                                   <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
@@ -1648,7 +1500,7 @@ export function CustomerQuoteView({
                               —
                             </td>
 
-                            {anyRowHasColorSelected && (
+                            {anyRowReachedPricing && (
                               <td className="px-4 py-2 align-top text-right">
                                 <span
                                   className={`font-mono text-xs tabular-nums ${
@@ -1672,7 +1524,7 @@ export function CustomerQuoteView({
                 {/* Bottom Action + Grand Total Row */}
                 <tfoot>
                   <tr className="border-t border-slate-200 bg-slate-50/90">
-                    <td colSpan={anyRowHasColorSelected ? 8 : 7} className="px-4 py-3.5 text-left">
+                    <td colSpan={anyRowReachedPricing ? 8 : 7} className="px-4 py-3.5 text-left">
                       <div className="flex flex-wrap items-center justify-between gap-4">
                         <div className="flex flex-wrap items-center gap-3">
                           <button
@@ -1744,7 +1596,7 @@ export function CustomerQuoteView({
                       </div>
                     </td>
 
-                    {anyRowHasColorSelected && (
+                    {anyRowReachedPricing && (
                       <td colSpan={2} className="px-4 py-3.5 text-right">
                         {/* One row per printed line, four columns shared by both rows — the
                             labels right-aligned, the colon, the currency symbol and the digits —

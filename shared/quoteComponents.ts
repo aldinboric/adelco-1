@@ -70,6 +70,12 @@ export interface ComponentRowChoices {
   sizeCount: number;
   sizeId: number | null;
   colorId: number | null;
+  /**
+   * Whether the Component's own Product offers any Colors (ADR-0009). A part whose Product
+   * offers none is complete without one; absent means the Product offers Colors, so the row
+   * is held to the rule it has always been held to.
+   */
+  colorRequired?: boolean;
   quantity: number;
   unit: LineUnit;
 }
@@ -97,7 +103,7 @@ export type ComponentRowGaps = Omit<ComponentRowChoices, 'rowNumber' | 'componen
 export function componentRowReason(row: ComponentRowGaps): string | null {
   if (row.materialType.trim() === '') return 'choose a Material Type.';
   if (row.sizeCount > 0 && row.sizeId === null) return 'choose a Size.';
-  if (row.colorId === null) return 'choose a Color.';
+  if (row.colorRequired !== false && row.colorId === null) return 'choose a Color.';
   if (!Number.isFinite(row.quantity) || row.quantity <= 0) {
     return 'enter a quantity greater than 0.';
   }

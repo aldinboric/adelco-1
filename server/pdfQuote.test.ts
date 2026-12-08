@@ -756,3 +756,20 @@ describe("the colour surcharge on a Line", () => {
     expect(printedText(current).join('\n')).not.toContain('(+');
   });
 });
+
+describe('a Line whose Product offers no Colors (ADR-0009)', () => {
+  it('prints a dash where the Color would be, and paints no swatch', async () => {
+    const pdf = await buildSingleQuotePdf(
+      quote({ items: [item(0, { color_name: '', color_hex: '' })] })
+    );
+
+    expect(textRuns(pdf)[0].some((run) => run.text.trim() === '—')).toBe(true);
+
+    const swatches = paintedRects(pdf)[0].filter(
+      (rect) =>
+        Math.abs(rect.w - documentTable.swatch.width) < 0.01 &&
+        Math.abs(rect.h - documentTable.swatch.height) < 0.01
+    );
+    expect(swatches).toEqual([]);
+  });
+});

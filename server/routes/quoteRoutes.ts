@@ -2,10 +2,12 @@ import { type Request, type Response, Router } from 'express';
 import { DOWN_PAYMENT_PCTS } from '../../shared/downPayment.ts';
 import { SENIOR_DISCOUNT_PCTS } from '../../shared/seniorDiscount.ts';
 import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
+import { offeredColors } from '../../shared/productColor.ts';
 import { resolveCopiedSize } from '../../shared/size.ts';
 import { type AuthenticatedRequest, requireAuth, requirePermission } from '../auth.ts';
 import {
   copyProductImageToQuoteSnapshot,
+  getColorIdsByProductId,
   getDb,
   getMaterialsByProductId,
   getNextQuoteNumber,
@@ -121,7 +123,7 @@ function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuoteP
   const { items, totalCents } = validateAndBuildQuoteLines(body.items, { requireAvailable: false });
 
   // The draft document prints the same two-level table the issued one does: each Line's
-  // Components follow it, whichever their In Total state, and only their charge differs.
+  // Components follow it, whichever their Include in Price state, and only their charge differs.
   const rows: ExportQuotePayload['items'] = items.flatMap(({ components, ...line }) => [
     { ...line, component: false, in_total: 1 },
     ...components.map((component) => ({
@@ -278,7 +280,7 @@ export function createQuoteRouter(): Router {
           };
 
           for (const item of validatedItems) {
-            // A Product's Line always counts; its Components count only when In Total.
+            // A Product's Line always counts; its Components count only when Include in Price.
             const itemId = insertLine(item, null, 1);
             for (const component of item.components) {
               insertLine(component, itemId, component.in_total ? 1 : 0);
@@ -337,6 +339,12 @@ export function createQuoteRouter(): Router {
       const getProd = db.prepare('SELECT * FROM metal_products WHERE id = ?');
       const getColor = db.prepare('SELECT * FROM metal_colors WHERE id = ?');
       const materialsByProduct = getMaterialsByProductId(db);
+      // Colors are the Product's own (ADR-0009): a copied Line comes back with one only when
+      // its Product still offers it, and a Product offering none comes back with none.
+      const catalogColors = db
+        .prepare('SELECT * FROM metal_colors ORDER BY sort_order ASC, id ASC')
+        .all() as MetalColorRow[];
+      const colorIdsByProduct = getColorIdsByProductId(db);
 
       /** Re-reads one archived Line against the catalog as it stands now. */
       const resolveArchived = (old: IssuedQuoteItemRow) => {
@@ -348,7 +356,21 @@ export function createQuoteRouter(): Router {
           : undefined;
 
         const productOk = Boolean(prod && prod.is_available === 1);
-        const colorOk = Boolean(color && color.is_available === 1);
+        const offered = prod
+          ? offeredColors(
+              {
+                all_colors: prod.all_colors,
+                color_ids: colorIdsByProduct.get(prod.id) ?? [],
+              },
+              catalogColors
+            )
+          : [];
+        // A Product that offers no Colors carries none, so its Line has nothing to re-resolve;
+        // one that offers Colors keeps only a Color still on offer and still sold.
+        const colorOk =
+          offered.length === 0
+            ? color === undefined
+            : Boolean(color && color.is_available === 1 && offered.some((o) => o.id === color.id));
 
         // Re-resolve the line's Size against the Material Type's current Sizes: the
         // matching Size where it still exists, otherwise a `deleted` flag carrying the

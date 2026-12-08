@@ -32,6 +32,20 @@ export interface MetalProductRow {
   is_available: number;
   /** 1 when other Products may declare this one as a Component; it is still quotable on its own. */
   is_component: number;
+  /**
+   * 1 when the Product offers every Color in the catalog, including ones added later. The
+   * stored Color ids below only matter while this is 0.
+   */
+  all_colors: number;
+  sort_order: number;
+  created_at: string;
+}
+
+/** One Color a Product offers, when it does not offer the whole catalog. */
+export interface ProductColorRow {
+  id: number;
+  product_id: number;
+  color_id: number;
   sort_order: number;
   created_at: string;
 }
@@ -201,6 +215,7 @@ export function initSchema(db: Database.Database): void {
       price_per_lf_cents INTEGER NOT NULL CHECK (price_per_lf_cents >= 0),
       is_available INTEGER NOT NULL DEFAULT 1,
       is_component INTEGER NOT NULL DEFAULT 0,
+      all_colors INTEGER NOT NULL DEFAULT 1,
       sort_order INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
@@ -215,6 +230,17 @@ export function initSchema(db: Database.Database): void {
       CHECK (parent_product_id <> component_product_id),
       FOREIGN KEY (parent_product_id) REFERENCES metal_products(id) ON DELETE CASCADE,
       FOREIGN KEY (component_product_id) REFERENCES metal_products(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS product_colors (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL,
+      color_id INTEGER NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      UNIQUE (product_id, color_id),
+      FOREIGN KEY (product_id) REFERENCES metal_products(id) ON DELETE CASCADE,
+      FOREIGN KEY (color_id) REFERENCES metal_colors(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS issued_quotes (
@@ -364,6 +390,11 @@ export function initSchema(db: Database.Database): void {
   // Additive and defaulting to 0: every Product recorded before Components existed stays
   // unflagged, so none of them is silently offered as a part of another.
   ensureColumn(db, 'metal_products', 'is_component', 'is_component INTEGER NOT NULL DEFAULT 0');
+  // Every Product recorded before a Product offered Colors offered all of them — that is what
+  // the quote showed — so the column defaults to 1 and the catalog reads exactly as it did.
+  // A Product saved by the editor says which Colors it offers, and the stored list holds only
+  // the Colors chosen for it.
+  ensureColumn(db, 'metal_products', 'all_colors', 'all_colors INTEGER NOT NULL DEFAULT 1');
   ensureColumn(db, 'metal_products', 'sort_order', 'sort_order INTEGER NOT NULL DEFAULT 0', () => {
     db.exec(
       'UPDATE metal_products SET sort_order = (SELECT COUNT(*) FROM metal_products AS p2 WHERE p2.id < metal_products.id);'
@@ -617,6 +648,37 @@ export function attachComponents<T extends { id: number }>(
 ): Array<T & { component_ids: number[] }> {
   const byProduct = getComponentIdsByProductId(db);
   return products.map((p) => ({ ...p, component_ids: byProduct.get(p.id) ?? [] }));
+}
+
+/**
+ * Every Product's offered Color ids, grouped by Product, in the order the editor recorded them.
+ * A Product offering the whole catalog still carries the ids it was saved with, so the editor
+ * can show what it would offer were the flag turned off.
+ */
+export function getColorIdsByProductId(db: Database.Database): Map<number, number[]> {
+  const rows = db
+    .prepare('SELECT * FROM product_colors ORDER BY product_id ASC, sort_order ASC, id ASC')
+    .all() as ProductColorRow[];
+
+  const idsByProduct = new Map<number, number[]>();
+  for (const row of rows) {
+    const ids = idsByProduct.get(row.product_id);
+    if (ids) {
+      ids.push(row.color_id);
+    } else {
+      idsByProduct.set(row.product_id, [row.color_id]);
+    }
+  }
+  return idsByProduct;
+}
+
+/** Attach the offered Color ids to product rows (empty array when it offers none). */
+export function attachColors<T extends { id: number }>(
+  db: Database.Database,
+  products: T[]
+): Array<T & { color_ids: number[] }> {
+  const byProduct = getColorIdsByProductId(db);
+  return products.map((p) => ({ ...p, color_ids: byProduct.get(p.id) ?? [] }));
 }
 
 async function createProfileThumbnail(filename: string, svgMarkup: string): Promise<string> {

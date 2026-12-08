@@ -574,3 +574,88 @@ describe('a Component on a quote', () => {
     expect(items[0].components.map((c) => c.product_price_per_lf_cents)).toEqual([125, 175]);
   });
 });
+
+describe('the Colors a Product offers (ADR-0009)', () => {
+  let bronzeColorId: number;
+  let charcoalOnlyProductId: number;
+  let noColorProductId: number;
+
+  beforeAll(() => {
+    const now = new Date().toISOString();
+    bronzeColorId = Number(
+      db
+        .prepare(
+          'INSERT INTO metal_colors (name, hex_code, price_per_lf_cents, is_available, sort_order, created_at) VALUES (?, ?, 0, 1, 1, ?)'
+        )
+        .run('Bronze', '#8c7853', now).lastInsertRowid
+    );
+
+    // A Product that offers Charcoal only: Bronze is sold in the catalog, not on this Product.
+    charcoalOnlyProductId = Number(
+      db
+        .prepare(
+          'INSERT INTO metal_products (name, image_path, price_per_lf_cents, is_available, all_colors, sort_order, created_at) VALUES (?, NULL, ?, 1, 0, 2, ?)'
+        )
+        .run('Soffit', 0, now).lastInsertRowid
+    );
+    db.prepare(
+      `INSERT INTO product_materials (product_id, name, price_per_lf_cents, sort_order, created_at)
+       VALUES (?, 'Aluminum', 600, 0, ?)`
+    ).run(charcoalOnlyProductId, now);
+    db.prepare(
+      'INSERT INTO product_colors (product_id, color_id, sort_order, created_at) VALUES (?, ?, 0, ?)'
+    ).run(charcoalOnlyProductId, colorId, now);
+
+    // A Product that offers no Colors at all: its Lines carry none.
+    noColorProductId = Number(
+      db
+        .prepare(
+          'INSERT INTO metal_products (name, image_path, price_per_lf_cents, is_available, all_colors, sort_order, created_at) VALUES (?, NULL, ?, 1, 0, 3, ?)'
+        )
+        .run('Trim', 0, now).lastInsertRowid
+    );
+    db.prepare(
+      `INSERT INTO product_materials (product_id, name, price_per_lf_cents, sort_order, created_at)
+       VALUES (?, 'Metal', 800, 0, ?)`
+    ).run(noColorProductId, now);
+  });
+
+  it('refuses a Color the Product does not offer, naming both', () => {
+    expect(() =>
+      validateAndBuildQuoteLines(
+        [quoteLine(charcoalOnlyProductId, { material_type: 'Aluminum', color_id: bronzeColorId })],
+        { requireAvailable: true }
+      )
+    ).toThrow('Color "Bronze" is not offered for product "Soffit".');
+  });
+
+  it('refuses a Line with no Color while the Product offers one', () => {
+    expect(() =>
+      validateAndBuildQuoteLines(
+        [quoteLine(charcoalOnlyProductId, { material_type: 'Aluminum', color_id: null })],
+        { requireAvailable: true }
+      )
+    ).toThrow('Every quote line for "Soffit" must have a Color selected.');
+  });
+
+  it('issues a Line whose Product offers no Colors without one, and records none', () => {
+    const { items } = validateAndBuildQuoteLines(
+      [quoteLine(noColorProductId, { material_type: 'Metal', color_id: null })],
+      { requireAvailable: true }
+    );
+
+    expect(items[0].source_color_id).toBeNull();
+    expect(items[0].color_name).toBe('');
+    expect(items[0].color_hex).toBe('');
+    expect(items[0].line_total_cents).toBe(8000);
+  });
+
+  it('refuses a Color on a Line whose Product offers none', () => {
+    expect(() =>
+      validateAndBuildQuoteLines(
+        [quoteLine(noColorProductId, { material_type: 'Metal', color_id: colorId })],
+        { requireAvailable: true }
+      )
+    ).toThrow('Product "Trim" offers no colors, so its line cannot carry one.');
+  });
+});

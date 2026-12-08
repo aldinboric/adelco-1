@@ -270,7 +270,7 @@ describe('parseNewSizeInput (in-quote size addition)', () => {
   });
 });
 
-describe('addSizeToMaterial (in-quote size addition)', () => {
+describe('addSizeToMaterial (catalog size addition)', () => {
   it('appends the Size after the existing ones and returns it with the updated Type', () => {
     const [aluminum] = savedMaterials(aluminumWithTwoSizes);
     const parsed = parseNewSizeInput(

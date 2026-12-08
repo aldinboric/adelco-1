@@ -58,6 +58,7 @@ function product(index: number, over: Partial<MetalProductWithMaterials> = {}): 
     price_per_lf_cents: 500,
     is_available: 1,
     is_component: 0,
+    all_colors: 1,
     sort_order: index,
     created_at: '2026-11-01',
     materials: [materialType(index + 1, 'Aluminum', 1)],

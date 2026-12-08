@@ -70,9 +70,9 @@ export function componentNameLabel(
 /**
  * What the pill on a Component row says: whether the Component is charged on top of its
  * Product, or its cost is already inside the Product's Price. Both states are stated, so a
- * Component left out of the total never reads as one the seller forgot to fill in
- * (GLOSSARY: In Total).
+ * Component left out of the price never reads as one the seller forgot to fill in
+ * (GLOSSARY: Include in Price).
  */
 export function inTotalPillLabel(inTotal: boolean): string {
-  return inTotal ? 'In total' : 'Not in total';
+  return inTotal ? 'Included in price' : 'Not included in price';
 }

@@ -64,11 +64,18 @@ export interface MetalProduct {
   is_available: number;
   /** 1 when other Products may declare this one as a Component; it is still quotable on its own. */
   is_component: number;
+  /**
+   * 1 when the Product offers every Color in the catalog, including ones added later; the
+   * ids below only matter while this is 0 (ADR-0009).
+   */
+  all_colors: number;
   sort_order: number;
   created_at: string;
   materials: ProductMaterial[];
   /** The ids of the Products this one declares as Components, in declaration order. */
   component_ids: number[];
+  /** The ids of the Colors this Product offers while it does not offer them all, in that order. */
+  color_ids: number[];
 }
 
 /** The editable fields of one Size row in the catalog editor and the in-quote add-size form. */
@@ -145,7 +152,8 @@ export interface QuotePayloadItem {
   product_id: number;
   material_type: string | null;
   size_id: number | null;
-  color_id: number;
+  /** Null when the Product offers no Colors at all: such a Line carries none (ADR-0009). */
+  color_id: number | null;
   /** The Unit the Line bills in; a payload that omits it bills in linear feet. */
   unit: LineUnit;
   linear_feet: number;
@@ -161,7 +169,8 @@ export interface QuotePayloadComponent {
   product_id: number;
   material_type: string;
   size_id: number | null;
-  color_id: number;
+  /** Null when the Component's own Product offers no Colors at all (ADR-0009). */
+  color_id: number | null;
   unit: LineUnit;
   linear_feet: number;
   in_total: boolean;

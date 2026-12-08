@@ -1,0 +1,33 @@
+// The one place that answers which Colors a Product offers, and how that offer reads in the
+// Products table. A Product may offer none, a chosen few, or the whole catalog — the flag
+// covers the last case, so a Color added to the catalog later is offered by every Product that
+// offers all of them, with nothing to re-save (ADR-0009).
+
+/** What the offering rule reads: the flag, and the Colors chosen while it is off. */
+export interface ProductColorChoice {
+  all_colors: number;
+  color_ids: readonly number[];
+}
+
+/** The Colors a Product offers, in the order the catalog lists them. */
+export function offeredColors<C extends { id: number }>(
+  product: ProductColorChoice,
+  colors: readonly C[]
+): C[] {
+  if (product.all_colors === 1) return [...colors];
+  const chosen = new Set(product.color_ids);
+  return colors.filter((color) => chosen.has(color.id));
+}
+
+/** Whether one Color is among those the Product offers. */
+export function offersColor(product: ProductColorChoice, colorId: number): boolean {
+  return product.all_colors === 1 || product.color_ids.includes(colorId);
+}
+
+/** The Products table's Colors cell: `All colors`, `No colors`, `1 color`, `4 colors`. */
+export function productColorsLabel(product: ProductColorChoice): string {
+  if (product.all_colors === 1) return 'All colors';
+  const count = product.color_ids.length;
+  if (count === 0) return 'No colors';
+  return count === 1 ? '1 color' : `${count} colors`;
+}

@@ -64,6 +64,12 @@ import {
 const HEADER_TITLE = 'Customer Quote / Invoice';
 
 /**
+ * What the Color column prints for a Line whose Product offers no Colors (ADR-0009): a dash,
+ * because there is no colour to square and an empty cell would read as a missing swatch.
+ */
+const NO_COLOR = '—';
+
+/**
  * The one thing the quote adds to the shared footer: the warranty note above the rule, its
  * address printed in the brand green and linked. It closes the document, so it prints on the
  * last page only.
@@ -583,7 +589,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
    * Product column's shared tile edge; its name with the Material Type and Size beside it; its
    * Color as a square of the colour with its name beside it; its quantity under the Quantity
    * head; and its amount on the column's one right edge — or `incl.`, when the part came inside
-   * its Product's price (GLOSSARY: In Total).
+   * its Product's price (GLOSSARY: Include in Price).
    */
   const drawComponentLine = (index: number, top: number): void => {
     const item = quote.items[index];
@@ -632,19 +638,24 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     );
 
     // The Color column prints the part's colour as the block's small square, left-aligned on
-    // the swatch's own edge above it, with the colour's name beside it.
+    // the swatch's own edge above it, with the colour's name beside it. A part whose Product
+    // offers no Colors has nothing to square, so the cell prints a dash instead (ADR-0009).
     const swatchSize = documentComponentBlock.swatchSize;
-    drawSwatch(doc, colorCell.tileX, top + (lineHeight - swatchSize) / 2, item.color_hex, {
-      width: swatchSize,
-      height: swatchSize,
-    });
-    const colorNameX = colorCell.tileX + swatchSize + documentComponentBlock.gap;
+    if (item.color_hex) {
+      drawSwatch(doc, colorCell.tileX, top + (lineHeight - swatchSize) / 2, item.color_hex, {
+        width: swatchSize,
+        height: swatchSize,
+      });
+    }
+    const colorNameX = item.color_hex
+      ? colorCell.tileX + swatchSize + documentComponentBlock.gap
+      : colorCell.tileX;
     const colorNameW = cols[2].x + cols[2].w - documentInsets.cellDense - colorNameX;
     doc
       .font(documentFonts.body)
       .fontSize(documentSizes.quoteLineDetail)
       .fillColor(documentColours.textDark);
-    drawCellText(doc, item.color_name, colorNameX, top, lineHeight, {
+    drawCellText(doc, item.color_name || NO_COLOR, colorNameX, top, lineHeight, {
       width: colorNameW,
       height: lineHeight - documentInsets.cellText,
       align: 'left',
@@ -760,13 +771,17 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     // one block on the column's shared left edge and centred in the row band, as the Product
     // cell is.
     const colorSurcharge = colorSurchargeText(item);
-    drawSwatch(doc, colorCell.tileX, y + (rowH - swatch.height) / 2, item.color_hex);
+    // A Product offering no Colors leaves the Line with no colour to square: the cell prints a
+    // dash where the swatch and its name would stand (ADR-0009).
+    if (item.color_hex) {
+      drawSwatch(doc, colorCell.tileX, y + (rowH - swatch.height) / 2, item.color_hex);
+    }
 
     const colorTextX = colorCell.textX;
     const colorTextW = colorCell.textW;
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineName);
     const colorNameH = Math.min(
-      measureCellHeight(doc, item.color_name, { width: colorTextW }),
+      measureCellHeight(doc, item.color_name || NO_COLOR, { width: colorTextW }),
       19
     );
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail);
@@ -777,7 +792,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     const colorStartY = y + Math.max(3, (rowH - colorStackH) / 2);
 
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineName).fillColor(documentColours.textDark);
-    doc.text(item.color_name, colorTextX, colorStartY, {
+    doc.text(item.color_name || NO_COLOR, colorTextX, colorStartY, {
       width: colorTextW,
       align: 'center',
       height: colorNameH + 2,

@@ -67,7 +67,8 @@ function parseSizes(raw: unknown, materialName: string): { ok: true; sizes: Vali
 }
 
 /**
- * Validates one Size being added to an existing Material Type (the in-quote "add size"):
+ * Validates one Size being added to an existing Material Type (the catalog editor's
+ * "Add size"):
  * numbered after the Sizes the Type already has and refused when its rendered label
  * matches one of them — exactly as the catalog editor would refuse it.
  */

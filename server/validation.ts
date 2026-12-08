@@ -2,6 +2,7 @@ import type { Response } from 'express';
 import { normalizeHexStrict } from '../shared/hex.ts';
 import { lineTotalCents } from '../shared/lineTotal.ts';
 import { isPreview } from '../shared/preview.ts';
+import { offeredColors } from '../shared/productColor.ts';
 import {
   type ComponentVariant,
   repeatedComponentMessage,
@@ -99,7 +100,8 @@ export function parseOptionalPct(
 /** One Line as the catalog prices it, before it is known whether a Product or a Component bills it. */
 export interface PricedQuoteLine {
   source_product_id: number;
-  source_color_id: number;
+  /** Null when the Product offers no Colors, so the Line carries none (ADR-0009). */
+  source_color_id: number | null;
   product_name: string;
   product_image_path: string | null;
   material_type: string | null;
@@ -125,12 +127,12 @@ export interface ValidatedQuoteLine extends PricedQuoteLine {
   components: ValidatedComponentLine[];
 }
 
-/** A Component's Line: priced exactly like a Product's, and counted only when it is In Total. */
+/** A Component's Line: priced exactly like a Product's, and counted only when it is Include in Price. */
 export interface ValidatedComponentLine extends PricedQuoteLine {
   in_total: boolean;
 }
 
-/** A Component is In Total only when the payload says so: every Component starts out of it. */
+/** A Component is Include in Price only when the payload says so: every Component starts out of it. */
 function parseInTotal(raw: unknown): boolean {
   return raw === true || raw === 'true';
 }
@@ -146,6 +148,10 @@ function createLinePricer(requireAvailable: boolean) {
   const db = getDb();
   const getProd = db.prepare('SELECT * FROM metal_products WHERE id = ?');
   const getColor = db.prepare('SELECT * FROM metal_colors WHERE id = ?');
+  const getColors = db.prepare('SELECT * FROM metal_colors ORDER BY sort_order ASC, id ASC');
+  const getProductColorIds = db.prepare(
+    'SELECT color_id FROM product_colors WHERE product_id = ? ORDER BY sort_order ASC, id ASC'
+  );
   const getProductMaterials = db.prepare(
     'SELECT * FROM product_materials WHERE product_id = ? ORDER BY sort_order ASC, id ASC'
   );
@@ -156,10 +162,11 @@ function createLinePricer(requireAvailable: boolean) {
   return (payload: unknown, options: { asComponent: boolean }): PricedQuoteLine => {
     const item = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
     const productId = parsePositiveInt(item.product_id);
-    const colorId = parsePositiveInt(item.color_id);
-    if (!productId || !colorId) {
-      throw new ValidationError('Every quote line must have both a product and a color selected.');
+    if (!productId) {
+      throw new ValidationError('Every quote line must have a product selected.');
     }
+    // A Color is optional in the payload: the Product decides whether one can be chosen.
+    const colorId = parsePositiveInt(item.color_id);
 
     // A payload that names no Unit bills in linear feet, so everything written before a
     // Line could choose keeps quoting unchanged; a Unit it does not bill in is refused.
@@ -203,13 +210,44 @@ function createLinePricer(requireAvailable: boolean) {
       typeof item.note === 'string' && item.note.trim() ? item.note.trim().slice(0, 500) : null;
 
     const product = getProd.get(productId) as MetalProductRow | undefined;
-    const color = getColor.get(colorId) as MetalColorRow | undefined;
 
     if (!product || (requireAvailable && !product.is_available)) {
       throw new ValidationError('One or more selected products are unavailable or deleted.');
     }
-    if (!color || (requireAvailable && !color.is_available)) {
-      throw new ValidationError('One or more selected colors are unavailable or deleted.');
+
+    // A Product offers its own Colors (ADR-0009): a Line may name only one of them, and a
+    // Product offering none leaves its Lines with no Color at all — nothing to pick, and
+    // nothing the quote could print beside them.
+    const productColorIds = (getProductColorIds.all(product.id) as Array<{ color_id: number }>).map(
+      (row) => row.color_id
+    );
+    const offered = offeredColors(
+      { all_colors: product.all_colors, color_ids: productColorIds },
+      getColors.all() as MetalColorRow[]
+    );
+    const color =
+      colorId === null ? undefined : (getColor.get(colorId) as MetalColorRow | undefined);
+
+    if (offered.length === 0) {
+      if (color) {
+        throw new ValidationError(
+          `Product "${product.name}" offers no colors, so its line cannot carry one.`
+        );
+      }
+    } else {
+      if (!color) {
+        throw new ValidationError(
+          `Every quote line for "${product.name}" must have a Color selected.`
+        );
+      }
+      if (!offered.some((option) => option.id === color.id)) {
+        throw new ValidationError(
+          `Color "${color.name}" is not offered for product "${product.name}".`
+        );
+      }
+      if (requireAvailable && !color.is_available) {
+        throw new ValidationError('One or more selected colors are unavailable or deleted.');
+      }
     }
 
     // A Component's Line carries neither Additional Costs nor a note (GLOSSARY): it is a part
@@ -317,15 +355,17 @@ function createLinePricer(requireAvailable: boolean) {
 
     return {
       source_product_id: product.id,
-      source_color_id: color.id,
+      source_color_id: color?.id ?? null,
       product_name: product.name,
       product_image_path: product.image_path,
       material_type: rawMaterialType,
       width_in: widthIn,
       gauge,
       length_ft: lengthFt,
-      color_name: color.name,
-      color_hex: color.hex_code,
+      // Empty when the Product offers no Colors: nothing was chosen, and the quote prints no
+      // swatch for such a Line.
+      color_name: color?.name ?? '',
+      color_hex: color?.hex_code ?? '',
       product_price_per_lf_cents: basePriceCents,
       // Zero on every Line written since Colors stopped carrying money; the column stays so
       // the rows sold with a colour surcharge still read back through this one path.
@@ -418,7 +458,7 @@ export function validateAndBuildQuoteLines(
           colorId: component.source_color_id,
         });
         // A Component already sits inside the Price of the Product it came with, so it joins
-        // the Grand Total only when it is In Total (GLOSSARY).
+        // the Grand Total only when it is Include in Price (GLOSSARY).
         if (component.in_total) totalCents += component.line_total_cents;
       }
 

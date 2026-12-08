@@ -58,10 +58,10 @@ describe('the quote table\'s Components column', () => {
   });
 });
 
-describe('the In Total pill on a Component row', () => {
+describe('the Include in Price pill on a Component row', () => {
   it('says whether the Component is charged, in the words the glossary gives it', () => {
-    expect(inTotalPillLabel(true)).toBe('In total');
-    expect(inTotalPillLabel(false)).toBe('Not in total');
+    expect(inTotalPillLabel(true)).toBe('Included in price');
+    expect(inTotalPillLabel(false)).toBe('Not included in price');
   });
 });
 

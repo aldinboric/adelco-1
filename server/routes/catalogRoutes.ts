@@ -11,6 +11,7 @@ import {
   withdrawComponent,
 } from '../components.ts';
 import {
+  attachColors,
   attachComponents,
   attachMaterials,
   ensureDataDirs,
@@ -32,6 +33,11 @@ import {
   parseNewSizeInput,
   replaceProductMaterials,
 } from '../materials.ts';
+import {
+  parseAllColorsFlag,
+  parseColorIdsInput,
+  replaceProductColors,
+} from '../productColors.ts';
 import {
   normalizeHex,
   paramAsString,
@@ -191,6 +197,10 @@ interface ProductInput {
   isComponent: boolean;
   /** The Products this one declares as Components; the editor always sends the whole list. */
   componentIds: number[];
+  /** Whether this Product offers every Color in the catalog, including ones added later. */
+  allColors: boolean;
+  /** The Colors this Product offers while it does not offer them all; sent whole every save. */
+  colorIds: number[];
   /** Explicit Preview confirmation (saveAsPreview): required to save with no material types. */
   saveAsPreview: boolean;
   imageValid: boolean;
@@ -225,6 +235,12 @@ function parseProductInput(req: Request): { ok: true; value: ProductInput } | { 
   const componentsResult = parseComponentIdsInput(b.components);
   if (!componentsResult.ok) return componentsResult;
 
+  // Colors are submitted whole as well, and the switch decides whether the list is read at
+  // all: a Product offering every Color is offered the whole catalog, however it was curated
+  // before the switch was turned on.
+  const colorsResult = parseColorIdsInput(b.colors);
+  if (!colorsResult.ok) return colorsResult;
+
   // #5: a Product with no Material Types is a Preview, and Preview is an explicit choice —
   // a client that submits no material types must say so, or the save is refused.
   if (materialsResult.materials.length === 0 && !saveAsPreview) {
@@ -244,6 +260,8 @@ function parseProductInput(req: Request): { ok: true; value: ProductInput } | { 
       materials: materialsResult.materials,
       isComponent: parseComponentFlag(b.is_component),
       componentIds: componentsResult.ids,
+      allColors: parseAllColorsFlag(b.all_colors),
+      colorIds: colorsResult.ids,
       saveAsPreview,
       imageValid: true,
     },
@@ -411,7 +429,7 @@ export function createCatalogRouter(): Router {
       // One payload answers both: what each Product declares, and which Products may be chosen
       // as a Component when editing another (ids the client resolves against this same list).
       const db = getDb();
-      res.json(attachComponents(db, attachMaterials(db, getAllProducts())));
+      res.json(attachColors(db, attachComponents(db, attachMaterials(db, getAllProducts()))));
     }
   );
 
@@ -427,7 +445,8 @@ export function createCatalogRouter(): Router {
           res.status(400).json({ error: parsed.error });
           return;
         }
-        const { name, materialType, priceCents, materials, isComponent, componentIds } = parsed.value;
+        const { name, materialType, priceCents, materials, isComponent, componentIds, allColors, colorIds } =
+          parsed.value;
 
         const db = getDb();
         // A refused declaration must not leave a Product behind, so the check runs before the
@@ -452,7 +471,7 @@ export function createCatalogRouter(): Router {
             .get() as { m: number };
           const info = db
             .prepare(
-              'INSERT INTO metal_products (name, image_path, material_type, price_per_lf_cents, is_available, is_component, sort_order, created_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?)'
+              'INSERT INTO metal_products (name, image_path, material_type, price_per_lf_cents, is_available, is_component, all_colors, sort_order, created_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)'
             )
             .run(
               name,
@@ -461,6 +480,7 @@ export function createCatalogRouter(): Router {
               // The legacy column is still NOT NULL: a new product records 0 it never quotes from.
               priceCents ?? 0,
               isComponent ? 1 : 0,
+              allColors ? 1 : 0,
               maxSort.m + 1,
               now
             );
@@ -468,11 +488,13 @@ export function createCatalogRouter(): Router {
           replaceProductMaterials(db, id, materials);
           const written = replaceProductComponents(db, id, componentIds);
           if (!written.ok) throw new DeclarationRefused(written.error);
+          const colorsWritten = replaceProductColors(db, id, colorIds);
+          if (!colorsWritten.ok) throw new DeclarationRefused(colorsWritten.error);
           return id;
         })();
 
         const created = db.prepare('SELECT * FROM metal_products WHERE id = ?').get(productId) as MetalProductRow;
-        res.status(201).json(attachComponents(db, attachMaterials(db, [created]))[0]);
+        res.status(201).json(attachColors(db, attachComponents(db, attachMaterials(db, [created])))[0]);
       } catch (err) {
         if (err instanceof DeclarationRefused) {
           res.status(400).json({ error: err.message });
@@ -502,7 +524,7 @@ export function createCatalogRouter(): Router {
           res.status(400).json({ error: parsed.error });
           return;
         }
-        const { name, materialType, priceCents, removeImage, materials, isComponent, componentIds } =
+        const { name, materialType, priceCents, removeImage, materials, isComponent, componentIds, allColors, colorIds } =
           parsed.value;
 
         const db = getDb();
@@ -546,16 +568,24 @@ export function createCatalogRouter(): Router {
             // edit can never erase a price recorded before Material Types existed.
             if (priceCents === null) {
               db.prepare(
-                'UPDATE metal_products SET name = ?, image_path = ?, material_type = ?, is_component = ? WHERE id = ?'
-              ).run(name, nextImagePath, materialTypeColumnValue(materials, materialType), nextIsComponent, id);
-            } else {
-              db.prepare(
-                'UPDATE metal_products SET name = ?, image_path = ?, material_type = ?, is_component = ?, price_per_lf_cents = ? WHERE id = ?'
+                'UPDATE metal_products SET name = ?, image_path = ?, material_type = ?, is_component = ?, all_colors = ? WHERE id = ?'
               ).run(
                 name,
                 nextImagePath,
                 materialTypeColumnValue(materials, materialType),
                 nextIsComponent,
+                allColors ? 1 : 0,
+                id
+              );
+            } else {
+              db.prepare(
+                'UPDATE metal_products SET name = ?, image_path = ?, material_type = ?, is_component = ?, all_colors = ?, price_per_lf_cents = ? WHERE id = ?'
+              ).run(
+                name,
+                nextImagePath,
+                materialTypeColumnValue(materials, materialType),
+                nextIsComponent,
+                allColors ? 1 : 0,
                 priceCents,
                 id
               );
@@ -563,6 +593,8 @@ export function createCatalogRouter(): Router {
             replaceProductMaterials(db, id, materials);
             const written = replaceProductComponents(db, id, componentIds);
             if (!written.ok) throw new DeclarationRefused(written.error);
+            const colorsWritten = replaceProductColors(db, id, colorIds);
+            if (!colorsWritten.ok) throw new DeclarationRefused(colorsWritten.error);
             return withdrawn;
           })();
         } catch (err) {
@@ -581,7 +613,7 @@ export function createCatalogRouter(): Router {
 
         const updated = db.prepare('SELECT * FROM metal_products WHERE id = ?').get(id) as MetalProductRow;
         res.json({
-          ...attachComponents(db, attachMaterials(db, [updated]))[0],
+          ...attachColors(db, attachComponents(db, attachMaterials(db, [updated])))[0],
           removed_declarations: removedDeclarations,
         });
       } catch (err) {
@@ -591,9 +623,9 @@ export function createCatalogRouter(): Router {
     }
   );
 
-  // Add one Size to a Material Type without leaving the quote: validated exactly as the
-  // catalog editor validates it (including the duplicate-label refusal), written to the
-  // catalog, and returned with the updated Material Type so the line can select it at once.
+  // Add one Size to a Material Type from the catalog editor: validated exactly as the
+  // editor validates any other Size (including the duplicate-label refusal), written to the
+  // catalog, and returned with the updated Material Type so the editor reflects it at once.
   router.post(
     '/products/:id/materials/:materialId/sizes',
     requireAuth,

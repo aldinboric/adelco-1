@@ -10,9 +10,9 @@ export interface MaterialTypeWithSizes {
 /** What a Product with no Material Types — a Preview — reads in the same column. */
 const NO_MATERIAL_TYPES = 'No material types';
 
-/** `no sizes`, `1 size`, `5 sizes`. */
+/** `No sizes`, `1 size`, `5 sizes`. */
 export function sizeCountLabel(count: number): string {
-  if (count === 0) return 'no sizes';
+  if (count === 0) return 'No sizes';
   return count === 1 ? '1 size' : `${count} sizes`;
 }
 

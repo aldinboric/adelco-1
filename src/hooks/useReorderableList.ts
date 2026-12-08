@@ -4,13 +4,16 @@ import { apiFetch } from '../utils/api';
 /**
  * Shared optimistic drag & drop reordering logic for catalog tables
  * (used by both MetalColorsView and MetalProductsView).
+ *
+ * A saved order is handed to the table's own list, so a drop never re-reads the catalog:
+ * the rows keep their place, and nothing flashes behind the drag.
  */
 export function useReorderableList<T extends { id: number }>(
   items: T[],
   endpoint: string,
   itemLabel: string,
   canReorder: boolean,
-  onRefresh: () => Promise<void>,
+  onOrderSaved: (ids: number[]) => void,
   onNotify: (type: 'success' | 'error', text: string) => void
 ) {
   const [ordered, setOrdered] = useState<T[]>(items);
@@ -41,7 +44,7 @@ export function useReorderableList<T extends { id: number }>(
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to save order.');
-      await onRefresh();
+      onOrderSaved(next.map((c) => c.id));
       onNotify('success', `${itemLabel} order saved.`);
     } catch (err) {
       setOrdered(items);

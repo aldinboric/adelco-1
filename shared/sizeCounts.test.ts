@@ -11,8 +11,8 @@ describe('Products Sizes column', () => {
     expect(sizesColumnLines([materialType('Aluminum', 5)])).toEqual(['Aluminum · 5 sizes']);
   });
 
-  it('says "no sizes" for a Material Type without any', () => {
-    expect(sizesColumnLines([materialType('Wood', 0)])).toEqual(['Wood · no sizes']);
+  it('says "No sizes" for a Material Type without any', () => {
+    expect(sizesColumnLines([materialType('Wood', 0)])).toEqual(['Wood · No sizes']);
   });
 
   it('keeps the Material Types in their own order', () => {
@@ -22,7 +22,7 @@ describe('Products Sizes column', () => {
         materialType('Aluminum', 0),
         materialType('Metal', 4),
       ])
-    ).toEqual(['Wood · 2 sizes', 'Aluminum · no sizes', 'Metal · 4 sizes']);
+    ).toEqual(['Wood · 2 sizes', 'Aluminum · No sizes', 'Metal · 4 sizes']);
   });
 
   it('uses the singular for a Material Type with one Size', () => {

@@ -1,5 +1,5 @@
-// The one rule for validating a Size, shared by the catalog editor and the in-quote
-// "add size" form (src/) and by the server's product and size endpoints (server/),
+// The one rule for validating a Size, shared by the catalog editor's "Add size" form
+// (src/) and by the server's product and size endpoints (server/),
 // so every side refuses bad input with the same wording.
 
 import { formatSizeLabel, type SizeDimensions } from './size.ts';

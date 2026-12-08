@@ -1,5 +1,7 @@
 import { Trash2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { soleMaterialTypeName } from '../../shared/materialType.ts';
+import { offeredColors } from '../../shared/productColor.ts';
 import { productStatus, type ProductStatus } from '../../shared/preview.ts';
 import {
   componentRowName,
@@ -13,11 +15,13 @@ import type { MetalColor, MetalProduct, QuoteDraftComponent } from '../types';
 import { componentNameLabel } from '../utils/components';
 
 /**
- * The window that adds a Product's Components to its Line. It holds one row per declared
- * Component — the ones the catalog says come with this Product (ADR-0005) — and every row it
- * confirms is a Component priced from its own Material Type, Size and Unit. A declared part
- * that has gone Unavailable or become a Preview stays in the list, disabled with its reason:
- * hiding it would make an incomplete kit look complete.
+ * The window that adds a Product's Components to its Line. It opens with exactly what the
+ * Line already carries — nothing is pre-filled from the declaration, so no part is attached
+ * to the Product without being chosen — and the Product's declared Components (ADR-0005) are
+ * offered through the add control. Every row it confirms is a Component priced from its own
+ * Material Type, Size and Unit. A declared part that has gone Unavailable or become a Preview
+ * stays in the list, disabled with its reason: hiding it would make an incomplete kit look
+ * complete.
  */
 
 /** One row of the window, as it is edited: choices before they become a quote Line. */
@@ -38,7 +42,7 @@ interface ComponentRowDraft {
 interface QuoteComponentsModalProps {
   /** The Product whose Components these are, for the window's title and its refusals. */
   productName: string;
-  /** The Products the catalog declares as this one's Components, in declaration order. */
+  /** The Products the catalog declares as this one's Components, offered by the add control. */
   declared: readonly MetalProduct[];
   /** What the Line already carries, so reopening the window shows it to adjust or remove. */
   existing: readonly QuoteDraftComponent[];
@@ -117,9 +121,10 @@ export function QuoteComponentsModal({
   onCancel,
 }: QuoteComponentsModalProps) {
   const [rows, setRows] = useState<ComponentRowDraft[]>(() =>
-    // What is already on the Line is what the window shows; a Line carrying none opens with
-    // one row per declared Component, since those are what it may add.
-    existing.length > 0 ? existing.map(rowFromDraft) : declared.map((product) => emptyRow(product.id))
+    // What is already on the Line is what the window shows. A Line carrying none opens empty:
+    // the declared Components are proposed by the add control below, never pre-filled, so no
+    // part rides onto the Product without being chosen.
+    existing.map(rowFromDraft)
   );
   const [error, setError] = useState<string | null>(null);
 
@@ -128,6 +133,11 @@ export function QuoteComponentsModal({
     [declared]
   );
   const availableColors = colors.filter((color) => color.is_available === 1);
+  // The Colors a row may choose from are its own Product's (ADR-0009).
+  const rowColorOptions = (row: ComponentRowDraft): typeof availableColors => {
+    const product = row.productId === null ? null : productById.get(row.productId) ?? null;
+    return product ? offeredColors(product, availableColors) : [];
+  };
 
   const updateRow = (key: string, patch: Partial<ComponentRowDraft>) => {
     setError(null);
@@ -141,7 +151,13 @@ export function QuoteComponentsModal({
 
   const addRow = (productId: number) => {
     setError(null);
-    setRows((current) => [...current, emptyRow(productId)]);
+    const product = productById.get(productId) ?? null;
+    // A Component whose Product offers one Material Type gets it chosen, like the quote's own
+    // Product picker: the row opens one answer away from complete instead of two.
+    setRows((current) => [
+      ...current,
+      { ...emptyRow(productId), materialType: product ? soleMaterialTypeName(product.materials) : '' },
+    ]);
   };
 
   /** Why the catalog says this part cannot be added, or null when it can. */
@@ -168,6 +184,7 @@ export function QuoteComponentsModal({
       (row.productId === null ? undefined : productById.get(row.productId))?.materials.find(
         (m) => m.name === row.materialType.trim()
       ) ?? null;
+    const colorOptions = rowColorOptions(row);
     return componentRowProblem({
       rowNumber: index + 1,
       componentName: componentName(row, productById),
@@ -175,9 +192,9 @@ export function QuoteComponentsModal({
       materialType: material ? row.materialType : '',
       sizeCount: material?.sizes.length ?? 0,
       sizeId: row.sizeId,
-      colorId: row.colorId !== null && availableColors.some((c) => c.id === row.colorId)
-        ? row.colorId
-        : null,
+      colorId:
+        row.colorId !== null && colorOptions.some((c) => c.id === row.colorId) ? row.colorId : null,
+      colorRequired: colorOptions.length > 0,
       quantity: Number(row.quantityInput),
       unit: row.unit,
     });
@@ -238,7 +255,7 @@ export function QuoteComponentsModal({
               </h3>
               <p className="mt-0.5 text-[11px] text-slate-500">
                 Parts supplied with this Product. Each is priced from its own Material Type and
-                Size, and counted in the Grand Total only when it is In Total.
+                Size, and counted in the Grand Total only when Include in price is on.
               </p>
             </div>
             <button type="button" onClick={onCancel} className="ui-icon-btn" aria-label="Close">
@@ -262,7 +279,7 @@ export function QuoteComponentsModal({
                     <th className="px-3 py-2 min-w-[150px] text-left">Size</th>
                     <th className="px-3 py-2 min-w-[140px] text-left">Color</th>
                     <th className="px-3 py-2 w-48 text-left">Quantity</th>
-                    <th className="px-3 py-2 w-24 text-center">In Total</th>
+                    <th className="px-3 py-2 w-24 text-center">Include in price</th>
                     <th className="px-3 py-2 w-12 text-right" aria-label="Remove component" />
                   </tr>
                 </thead>
@@ -340,24 +357,28 @@ export function QuoteComponentsModal({
                         </td>
 
                         <td className="px-3 py-2 align-top text-left">
-                          <select
-                            value={row.colorId ?? ''}
-                            disabled={disabled}
-                            onChange={(e) =>
-                              updateRow(row.key, {
-                                colorId: e.target.value ? Number(e.target.value) : null,
-                              })
-                            }
-                            aria-label={`Color for ${name}`}
-                            className="w-full rounded-lg border border-slate-300/90 bg-white px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
-                          >
-                            <option value="">-- Select color --</option>
-                            {availableColors.map((color) => (
-                              <option key={color.id} value={color.id}>
-                                {color.name}
-                              </option>
-                            ))}
-                          </select>
+                          {rowColorOptions(row).length === 0 ? (
+                            <span className="block text-xs text-slate-400">No colors defined</span>
+                          ) : (
+                            <select
+                              value={row.colorId ?? ''}
+                              disabled={disabled}
+                              onChange={(e) =>
+                                updateRow(row.key, {
+                                  colorId: e.target.value ? Number(e.target.value) : null,
+                                })
+                              }
+                              aria-label={`Color for ${name}`}
+                              className="w-full rounded-lg border border-slate-300/90 bg-white px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                            >
+                              <option value="">-- Select color --</option>
+                              {rowColorOptions(row).map((color) => (
+                                <option key={color.id} value={color.id}>
+                                  {color.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                         </td>
 
                         <td className="px-3 py-2 align-top text-left">
@@ -400,7 +421,7 @@ export function QuoteComponentsModal({
                             checked={row.inTotal}
                             disabled={disabled}
                             onChange={(e) => updateRow(row.key, { inTotal: e.target.checked })}
-                            aria-label={`In Total for ${name}`}
+                            aria-label={`Include in price for ${name}`}
                             title="Whether this part is charged on top of its Product"
                             className="h-4 w-4 accent-[#084091]"
                           />
@@ -410,7 +431,7 @@ export function QuoteComponentsModal({
                           <button
                             type="button"
                             onClick={() => removeRow(row.key)}
-                            className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            className="inline-flex cursor-pointer items-center rounded-lg border border-red-200/80 bg-white p-1.5 text-red-600 hover:bg-red-50 transition-colors"
                             title="Remove this Component"
                             aria-label={`Remove ${name}`}
                           >

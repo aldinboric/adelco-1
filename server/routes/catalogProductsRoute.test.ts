@@ -314,3 +314,81 @@ describe('Preview guard on POST/PUT /api/products (#5)', () => {
     expect(demoted.body.materials).toEqual([]);
   });
 });
+
+describe('Colors offered on a Product', () => {
+  async function createColor(cookie: string, name: string, hex: string): Promise<number> {
+    const res = await api('/colors', {
+      method: 'POST',
+      body: { name, hex_code: hex },
+      cookie,
+    });
+    expect(res.status).toBe(201);
+    return res.body.id as number;
+  }
+
+  it('saves the Colors a Product offers and reads them back with the switch', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const white = await createColor(adminCookie, 'White', '#ffffff');
+    const bronze = await createColor(adminCookie, 'Bronze', '#8c7853');
+
+    const form = new FormData();
+    form.append('name', 'Soffit');
+    form.append('materials', JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 600 }]));
+    form.append('all_colors', 'false');
+    form.append('colors', JSON.stringify([bronze, white]));
+    const created = await api('/products', { method: 'POST', form, cookie: adminCookie });
+
+    expect(created.status).toBe(201);
+    expect(created.body.all_colors).toBe(0);
+    expect(created.body.color_ids).toEqual([bronze, white]);
+
+    // The read the Products table and the quote both use carries the offer on every row.
+    const listed = await api('/products', { cookie: adminCookie });
+    const row = (listed.body as Array<{ id: number; all_colors: number; color_ids: number[] }>).find(
+      (p) => p.id === created.body.id
+    );
+    expect(row?.all_colors).toBe(0);
+    expect(row?.color_ids).toEqual([bronze, white]);
+  });
+
+  it('turns the switch on without losing the Colors already curated', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const charcoal = await createColor(adminCookie, 'Charcoal', '#333333');
+
+    const form = new FormData();
+    form.append('name', 'Fascia');
+    form.append('materials', JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 900 }]));
+    form.append('all_colors', 'false');
+    form.append('colors', JSON.stringify([charcoal]));
+    const created = await api('/products', { method: 'POST', form, cookie: adminCookie });
+    expect(created.status).toBe(201);
+
+    const switched = new FormData();
+    switched.append('name', 'Fascia');
+    switched.append('materials', JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 900 }]));
+    switched.append('all_colors', 'true');
+    switched.append('colors', JSON.stringify([charcoal]));
+    const updated = await api(`/products/${created.body.id}`, {
+      method: 'PUT',
+      form: switched,
+      cookie: adminCookie,
+    });
+
+    expect(updated.status).toBe(200);
+    expect(updated.body.all_colors).toBe(1);
+    expect(updated.body.color_ids).toEqual([charcoal]);
+  });
+
+  it('refuses a Color the catalog does not hold', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const form = new FormData();
+    form.append('name', 'Trim');
+    form.append('materials', JSON.stringify([{ name: 'Metal', price_per_lf_cents: 800 }]));
+    form.append('all_colors', 'false');
+    form.append('colors', JSON.stringify([999_999]));
+    const refused = await api('/products', { method: 'POST', form, cookie: adminCookie });
+
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe('Color #999999 is not in the catalog.');
+  });
+});

@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmModal } from './components/ConfirmModal';
 import { ForcePasswordChangeView } from './components/ForcePasswordChangeView';
 import { LoginView } from './components/LoginView';
@@ -47,14 +47,13 @@ import type {
   IssuedQuoteDetail,
   MetalColor,
   MetalProduct,
-  ProductMaterial,
-  ProductMaterialSize,
   QuoteDraftItem,
   QuoteDraftState,
   ToastMessage,
 } from './types';
 import { apiFetch, setUnauthorizedHandler } from './utils/api';
 import { centsToDollarsInput, todayIsoDate } from './utils/format';
+import { reorderByIds } from './utils/reorder';
 
 function createEmptyDraft(): QuoteDraftState {
   return {
@@ -122,6 +121,8 @@ export default function App() {
   const [colors, setColors] = useState<MetalColor[]>([]);
   const [products, setProducts] = useState<MetalProduct[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
+  // Only the newest catalog read may write state, so a slow read cannot land on top of a save.
+  const catalogReadRef = useRef(0);
 
   const [draft, setDraft] = useState<QuoteDraftState>(createEmptyDraft);
   const [pendingTabSwitch, setPendingTabSwitch] = useState<AppTab | null>(null);
@@ -217,47 +218,134 @@ export default function App() {
     }
   }, [currentUser, navItems, activeTab]);
 
-  const loadCatalogs = useCallback(async () => {
-    if (!currentUser) return;
-    const needColors = canViewColors || canCustomerQuote;
-    const needProducts = canViewProducts || canCustomerQuote;
+  const loadCatalogs = useCallback(
+    async (options: { silent?: boolean } = {}) => {
+      if (!currentUser) return;
+      const needColors = canViewColors || canCustomerQuote;
+      const needProducts = canViewProducts || canCustomerQuote;
 
-    if (!needColors && !needProducts) {
-      setColors([]);
-      setProducts([]);
-      return;
-    }
-
-    setCatalogLoading(true);
-    try {
-      const [colorsRes, productsRes] = await Promise.all([
-        needColors ? apiFetch('/api/colors') : Promise.resolve(null),
-        needProducts ? apiFetch('/api/products') : Promise.resolve(null),
-      ]);
-
-      if ((colorsRes && !colorsRes.ok) || (productsRes && !productsRes.ok)) {
-        throw new Error('Failed to load catalog data.');
+      if (!needColors && !needProducts) {
+        setColors([]);
+        setProducts([]);
+        return;
       }
 
-      const [colorsData, productsData] = await Promise.all([
-        colorsRes ? (colorsRes.json() as Promise<MetalColor[]>) : Promise.resolve([]),
-        productsRes ? (productsRes.json() as Promise<MetalProduct[]>) : Promise.resolve([]),
-      ]);
+      const read = ++catalogReadRef.current;
+      // A silent read keeps the table exactly as drawn — no skeleton — so the list can be
+      // re-read behind a save without the page appearing to reload.
+      if (!options.silent) setCatalogLoading(true);
+      try {
+        const [colorsRes, productsRes] = await Promise.all([
+          needColors ? apiFetch('/api/colors') : Promise.resolve(null),
+          needProducts ? apiFetch('/api/products') : Promise.resolve(null),
+        ]);
 
-      setColors(colorsData);
-      setProducts(productsData);
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Failed to load catalog.');
-    } finally {
-      setCatalogLoading(false);
-    }
-  }, [currentUser, canViewColors, canViewProducts, canCustomerQuote, notify]);
+        if ((colorsRes && !colorsRes.ok) || (productsRes && !productsRes.ok)) {
+          throw new Error('Failed to load catalog data.');
+        }
+
+        const [colorsData, productsData] = await Promise.all([
+          colorsRes ? (colorsRes.json() as Promise<MetalColor[]>) : Promise.resolve([]),
+          productsRes ? (productsRes.json() as Promise<MetalProduct[]>) : Promise.resolve([]),
+        ]);
+
+        if (read !== catalogReadRef.current) return;
+        setColors(colorsData);
+        setProducts(productsData);
+      } catch (err) {
+        notify('error', err instanceof Error ? err.message : 'Failed to load catalog.');
+      } finally {
+        if (!options.silent) setCatalogLoading(false);
+      }
+    },
+    [currentUser, canViewColors, canViewProducts, canCustomerQuote, notify]
+  );
 
   useEffect(() => {
     if (currentUser) {
-      loadCatalogs();
+      void loadCatalogs();
     }
   }, [currentUser, loadCatalogs]);
+
+  /** Re-reads both catalogs without touching `catalogLoading`: the table stays on screen. */
+  const refreshCatalogsSilently = useCallback(() => loadCatalogs({ silent: true }), [loadCatalogs]);
+
+  // --- Catalog writes that land in the table itself -------------------------------
+  // Every save hands back the row it wrote, so the list takes it directly. Only a change that
+  // can reach a *different* row (a Product's declarations) asks for the silent re-read above.
+  //
+  // A write also outranks every read already in flight: that read would answer with a row
+  // older than this one, so it is dropped instead of allowed to overwrite what was just saved.
+  const writeColors = useCallback((update: (prev: MetalColor[]) => MetalColor[]) => {
+    catalogReadRef.current += 1;
+    setColors(update);
+  }, []);
+
+  const writeProducts = useCallback((update: (prev: MetalProduct[]) => MetalProduct[]) => {
+    catalogReadRef.current += 1;
+    setProducts(update);
+  }, []);
+
+  const handleColorSaved = useCallback(
+    (saved: MetalColor) => {
+      writeColors((prev) => {
+        const index = prev.findIndex((c) => c.id === saved.id);
+        if (index === -1) return [...prev, saved]; // the server appends a new Color last
+        const next = [...prev];
+        next[index] = saved;
+        return next;
+      });
+    },
+    [writeColors]
+  );
+
+  const handleColorRemoved = useCallback(
+    (id: number) => {
+      writeColors((prev) => prev.filter((c) => c.id !== id));
+    },
+    [writeColors]
+  );
+
+  const handleColorOrderSaved = useCallback(
+    (ids: number[]) => {
+      writeColors((prev) => reorderByIds(prev, ids));
+    },
+    [writeColors]
+  );
+
+  const handleProductSaved = useCallback(
+    (saved: MetalProduct) => {
+      writeProducts((prev) => {
+        const index = prev.findIndex((p) => p.id === saved.id);
+        if (index === -1) return [...prev, saved]; // the server appends a new Product last
+        const next = [...prev];
+        next[index] = saved;
+        return next;
+      });
+    },
+    [writeProducts]
+  );
+
+  const handleProductPatched = useCallback(
+    (id: number, patch: Partial<MetalProduct>) => {
+      writeProducts((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+    },
+    [writeProducts]
+  );
+
+  const handleProductRemoved = useCallback(
+    (id: number) => {
+      writeProducts((prev) => prev.filter((p) => p.id !== id));
+    },
+    [writeProducts]
+  );
+
+  const handleProductOrderSaved = useCallback(
+    (ids: number[]) => {
+      writeProducts((prev) => reorderByIds(prev, ids));
+    },
+    [writeProducts]
+  );
 
   const isDraftDirty = Boolean(
     currentUser && (draft.items.length > 0 || draft.customer_name.trim() !== '')
@@ -319,28 +407,6 @@ export default function App() {
     setQuotesRefreshSignal((n) => n + 1);
     setActiveQuoteDetail(detail);
   };
-
-  // A Size saved from inside the quote lands in the local catalog state at once, so the
-  // line that added it prices and selects it without a reload.
-  const handleMaterialSizeAdded = useCallback(
-    (
-      productId: number,
-      materialId: number,
-      added: { size: ProductMaterialSize; material: ProductMaterial }
-    ) => {
-      setProducts((prev) =>
-        prev.map((p) =>
-          p.id !== productId
-            ? p
-            : {
-                ...p,
-                materials: p.materials.map((m) => (m.id === materialId ? added.material : m)),
-              }
-        )
-      );
-    },
-    []
-  );
 
   const handleCopyToNewQuote = async (quoteId: number) => {
     try {
@@ -610,8 +676,6 @@ export default function App() {
                     products={products}
                     colors={colors}
                     canExport={canExport}
-                    canManageCatalog={canManageProducts}
-                    onMaterialSizeAdded={handleMaterialSizeAdded}
                     onQuoteIssued={handleQuoteIssued}
                     onClearDraftConfirmed={() => setConfirmClearDraftOpen(true)}
                     onNotify={notify}
@@ -634,11 +698,16 @@ export default function App() {
                 {activeTab === 'products' && canViewProducts && (
                   <MetalProductsView
                     products={products}
+                    colors={colors}
                     loading={catalogLoading}
                     canManage={canManageProducts}
                     canReorder={canReorderCatalog}
                     canExport={canExport}
-                    onRefresh={loadCatalogs}
+                    onSaved={handleProductSaved}
+                    onPatched={handleProductPatched}
+                    onRemoved={handleProductRemoved}
+                    onOrderSaved={handleProductOrderSaved}
+                    onRefresh={refreshCatalogsSilently}
                     onNotify={notify}
                   />
                 )}
@@ -650,7 +719,9 @@ export default function App() {
                     canManage={canManageColors}
                     canReorder={canReorderCatalog}
                     canExport={canExport}
-                    onRefresh={loadCatalogs}
+                    onSaved={handleColorSaved}
+                    onRemoved={handleColorRemoved}
+                    onOrderSaved={handleColorOrderSaved}
                     onNotify={notify}
                   />
                 )}

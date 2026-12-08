@@ -108,7 +108,7 @@ function summarizePermissions(user: AuthUser): string {
   const enabledCount = Object.values(perms).filter(Boolean).length;
   if (enabledCount === totalKeys) return 'All Modules (9/9)';
   if (enabledCount === 0) return 'No Modules Enabled (0/9)';
-  return `${enabledCount} / ${totalKeys} permissions enabled`;
+  return `${enabledCount}/${totalKeys} Permissions Enabled`;
 }
 
 export function AdminView({

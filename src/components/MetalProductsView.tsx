@@ -14,7 +14,8 @@ import { useEffect, useState } from 'react';
 import { isPreview, productStatus, productStatusLabel } from '../../shared/preview.ts';
 import { generalPriceAfterSizeRemoval, materialTypePriceCents } from '../../shared/size.ts';
 import { useReorderableList } from '../hooks/useReorderableList';
-import type { MetalProduct, SizeFormInput } from '../types';
+import { productColorsLabel } from '../../shared/productColor.ts';
+import type { MetalColor, MetalProduct, SizeFormInput } from '../types';
 import { apiFetch } from '../utils/api';
 import { componentCountLabel, selectableComponents } from '../utils/components';
 import {
@@ -32,10 +33,20 @@ import { TableSkeleton } from './TableSkeleton';
 
 interface MetalProductsViewProps {
   products: MetalProduct[];
+  /** The catalog's Colors, offered per Product in the editor and counted in the table. */
+  colors: MetalColor[];
   loading: boolean;
   canManage?: boolean;
   canReorder?: boolean;
   canExport?: boolean;
+  /** The Product the server just returned, whole: the table takes it as-is, with no re-read. */
+  onSaved: (product: MetalProduct) => void;
+  /** A field written on one Product only — the server answers an availability change with the
+   * bare row, so the table keeps what it already knows about the Product's Sizes. */
+  onPatched: (id: number, patch: Partial<MetalProduct>) => void;
+  onRemoved: (id: number) => void;
+  onOrderSaved: (ids: number[]) => void;
+  /** Re-reads the catalog behind the table: no skeleton, nothing to wait for. */
   onRefresh: () => Promise<void>;
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
@@ -122,7 +133,7 @@ function validateSizes(
   return { ok: true, sizes };
 }
 
-/** Sizes cell: one line per Material Type, e.g. "Aluminum · 5 sizes" / "Wood · no sizes". */
+/** Sizes cell: one line per Material Type, e.g. "Aluminum · 5 sizes" / "Wood · No sizes". */
 function SizesCell({ product }: { product: MetalProduct }) {
   // A tall Product would otherwise stretch the row, so the cell scrolls past a few lines.
   return (
@@ -138,10 +149,15 @@ function SizesCell({ product }: { product: MetalProduct }) {
 
 export function MetalProductsView({
   products,
+  colors,
   loading,
   canManage = true,
   canReorder = false,
   canExport = true,
+  onSaved,
+  onPatched,
+  onRemoved,
+  onOrderSaved,
   onRefresh,
   onNotify,
 }: MetalProductsViewProps) {
@@ -153,6 +169,9 @@ export function MetalProductsView({
   // which Products it includes. Both are saved whole, so removing one is a save like any other.
   const [isComponent, setIsComponent] = useState(false);
   const [componentIds, setComponentIds] = useState<number[]>([]);
+  // The Colors this Product offers: either the whole catalog, or the ones ticked below.
+  const [allColors, setAllColors] = useState(true);
+  const [colorIds, setColorIds] = useState<number[]>([]);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [removeImage, setRemoveImage] = useState(false);
@@ -177,7 +196,7 @@ export function MetalProductsView({
     setOverId,
     savingOrder,
     handleDrop,
-  } = useReorderableList(products, '/api/products/reorder', 'Product', canReorder, onRefresh, onNotify);
+  } = useReorderableList(products, '/api/products/reorder', 'Product', canReorder, onOrderSaved, onNotify);
 
   const isModalOpen = addModalOpen || editingProduct !== null;
 
@@ -204,6 +223,10 @@ export function MetalProductsView({
     setMaterialRows([newMaterialRow()]);
     setIsComponent(false);
     setComponentIds([]);
+    // A new Product starts offering every Color, as the catalog always did; narrowing it is
+    // a choice the seller makes deliberately.
+    setAllColors(true);
+    setColorIds([]);
     setImageFile(null);
     setImagePreviewUrl(null);
     setRemoveImage(false);
@@ -246,6 +269,8 @@ export function MetalProductsView({
     setMaterialRows(rows.length > 0 ? rows : [newMaterialRow()]);
     setIsComponent(product.is_component === 1);
     setComponentIds([...(product.component_ids ?? [])]);
+    setAllColors(product.all_colors === 1);
+    setColorIds([...(product.color_ids ?? [])]);
     setImageFile(null);
     setImagePreviewUrl(getImageUrl(product.image_path));
     setRemoveImage(false);
@@ -259,6 +284,8 @@ export function MetalProductsView({
     setMaterialRows([]);
     setIsComponent(false);
     setComponentIds([]);
+    setAllColors(true);
+    setColorIds([]);
     setMaterialRemoval(null);
     setFlagClear(null);
     setImageFile(null);
@@ -450,6 +477,10 @@ export function MetalProductsView({
       // Both facts are sent whole on every save, so unchecking or removing one is recorded.
       formData.append('is_component', isComponent ? 'true' : 'false');
       formData.append('components', JSON.stringify(componentIds));
+      // Both Color facts are sent whole on every save: the switch says whether the list is
+      // read at all, and the list is what the Product offers while the switch is off.
+      formData.append('all_colors', allColors ? 'true' : 'false');
+      formData.append('colors', JSON.stringify(colorIds));
       // #5: the server only accepts a product with no material types when the Preview
       // choice is explicit (ADR-0002), so the Preview save sends the flag.
       if (willSaveAsPreview) {
@@ -465,12 +496,19 @@ export function MetalProductsView({
       const endpoint = editingProduct ? `/api/products/${editingProduct.id}` : '/api/products';
       const method = editingProduct ? 'PUT' : 'POST';
       const res = await apiFetch(endpoint, { method, body: formData });
-      const data = await res.json();
+      const data = (await res.json()) as MetalProduct & {
+        error?: string;
+        removed_declarations?: number;
+      };
       if (!res.ok) {
         throw new Error(data.error || 'Failed to save product.');
       }
 
-      await onRefresh();
+      // The saved Product comes back whole (Sizes, Components and all), so the row updates at
+      // once and the modal closes on the reply. The list is then re-read behind the table,
+      // because clearing the flag takes this Product out of the declarations naming it.
+      onSaved(data);
+      void onRefresh();
       onNotify(
         'success',
         willSaveAsPreview
@@ -498,7 +536,8 @@ export function MetalProductsView({
         body: JSON.stringify({ is_available: next }),
       });
       if (!res.ok) throw new Error('Failed to update availability.');
-      await onRefresh();
+      // Only the flag changed, so the row keeps its Sizes and Components as drawn.
+      onPatched(product.id, { is_available: next ? 1 : 0 });
       onNotify(
         'success',
         next ? `${product.name} is now Available.` : `${product.name} marked Unavailable.`
@@ -513,9 +552,11 @@ export function MetalProductsView({
     setDeleting(true);
     try {
       const res = await apiFetch(`/api/products/${deleteTarget.id}`, { method: 'DELETE' });
-      const data = await res.json();
+      const data = (await res.json()) as { error?: string; removed_declarations?: number };
       if (!res.ok) throw new Error(data.error || 'Failed to delete product.');
-      await onRefresh();
+      // The row goes at once; the re-read then drops the declarations that named it.
+      onRemoved(deleteTarget.id);
+      void onRefresh();
       onNotify('success', `${deleteTarget.name} permanently deleted.`);
       notifyWithdrawn(deleteTarget.name, Number(data.removed_declarations ?? 0));
       setDeleteTarget(null);
@@ -598,6 +639,7 @@ export function MetalProductsView({
                   <th className="px-4 py-3 w-16 text-left">#</th>
                   <th className="px-4 py-3 text-left">Product</th>
                   <th className="px-4 py-3 w-56 text-left">Sizes</th>
+                  <th className="px-4 py-3 w-32 text-left">Colors</th>
                   <th className="px-4 py-3 w-32 text-left">Status</th>
                   {canManage && <th className="px-4 py-3 w-52 text-right">Actions</th>}
                 </tr>
@@ -655,7 +697,7 @@ export function MetalProductsView({
                           <div className={`shrink-0 ${unavailable ? 'opacity-50' : ''}`}>
                             <ProductThumbnail imagePath={product.image_path} alt={product.name} />
                           </div>
-                          <div className="min-w-0">
+                          <div className="flex min-w-0 items-center gap-2">
                             <span
                               className={`font-medium ${
                                 unavailable ? 'text-slate-400 line-through' : 'text-slate-900'
@@ -663,9 +705,9 @@ export function MetalProductsView({
                             >
                               {product.name}
                             </span>
-                            {/* What it may be included in, then what it includes — both beside the
-                                name, so Status keeps its own column. */}
-                            <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {/* What it may be included in, then what it includes — beside the name
+                                on the row's own line, so every cell sits on one baseline. */}
+                            <span className="flex shrink-0 items-center gap-1.5">
                               {product.is_component === 1 && (
                                 <span className="inline-flex items-center rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600">
                                   Component
@@ -684,6 +726,13 @@ export function MetalProductsView({
                         }`}
                       >
                         <SizesCell product={product} />
+                      </td>
+                      <td
+                        className={`px-4 py-3 text-left text-xs ${
+                          unavailable ? 'text-slate-400' : 'text-slate-600'
+                        }`}
+                      >
+                        {productColorsLabel(product)}
                       </td>
                       <td className="px-4 py-3 text-left">
                         <span
@@ -989,6 +1038,76 @@ export function MetalProductsView({
                       its own price. A material type with no sizes quotes at its own price. Both appear as
                       choices in the Customer Quote.
                     </p>
+                  </div>
+
+                  {/* Colors: which of the catalog's Colors this Product offers. A Product may
+                      offer none, a few, or all of them — the switch covers the last case, so a
+                      Color added to the catalog later is offered with no re-save. */}
+                  <div>
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Colors <span className="font-normal text-slate-400">(optional)</span>
+                      </label>
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={allColors}
+                          onChange={(e) => setAllColors(e.target.checked)}
+                          aria-label="This product offers all colors"
+                          className="h-3.5 w-3.5 accent-[#084091]"
+                        />
+                        All colors
+                      </label>
+                    </div>
+
+                    {allColors ? (
+                      <p className="rounded-xl border border-dashed border-slate-300/80 px-3 py-2.5 text-[11px] text-slate-500">
+                        This product offers every color in the catalog, including colors added later.
+                      </p>
+                    ) : (
+                      <div className="max-h-56 space-y-1.5 overflow-y-auto">
+                        {colors.map((color) => (
+                          <label
+                            key={color.id}
+                            className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 text-xs text-slate-800"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={colorIds.includes(color.id)}
+                              onChange={(e) =>
+                                setColorIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, color.id]
+                                    : prev.filter((id) => id !== color.id)
+                                )
+                              }
+                              className="h-3.5 w-3.5 accent-[#084091]"
+                            />
+                            <span
+                              className="inline-block h-3.5 w-5 shrink-0 rounded border border-slate-200"
+                              style={{ backgroundColor: color.hex_code }}
+                            />
+                            <span className="min-w-0 flex-1 truncate">{color.name}</span>
+                            {color.is_available !== 1 && (
+                              <span className="shrink-0 text-[10px] font-semibold text-amber-700">
+                                Unavailable
+                              </span>
+                            )}
+                          </label>
+                        ))}
+                        {colors.length === 0 && (
+                          <p className="rounded-xl border border-dashed border-slate-300/80 px-3 py-2.5 text-[11px] text-slate-500">
+                            The catalog has no colors yet — add them in the Colors tab.
+                          </p>
+                        )}
+                        {colors.length > 0 && colorIds.length === 0 && (
+                          <p className="text-[11px] text-slate-500">
+                            No colors ticked: this product offers none, and its quote lines carry no
+                            color at all.
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Components: what this Product is made of, chosen from the Products other

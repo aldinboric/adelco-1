@@ -22,7 +22,10 @@ interface MetalColorsViewProps {
   canManage?: boolean;
   canReorder?: boolean;
   canExport?: boolean;
-  onRefresh: () => Promise<void>;
+  /** The Color the server just returned, whole: the table takes it as-is, with no re-read. */
+  onSaved: (color: MetalColor) => void;
+  onRemoved: (id: number) => void;
+  onOrderSaved: (ids: number[]) => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
@@ -32,7 +35,9 @@ export function MetalColorsView({
   canManage = true,
   canReorder = false,
   canExport = true,
-  onRefresh,
+  onSaved,
+  onRemoved,
+  onOrderSaved,
   onNotify,
 }: MetalColorsViewProps) {
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -54,7 +59,7 @@ export function MetalColorsView({
     setOverId,
     savingOrder,
     handleDrop,
-  } = useReorderableList(colors, '/api/colors/reorder', 'Color', canReorder, onRefresh, onNotify);
+  } = useReorderableList(colors, '/api/colors/reorder', 'Color', canReorder, onOrderSaved, onNotify);
 
   const isModalOpen = addModalOpen || editingColor !== null;
 
@@ -108,11 +113,13 @@ export function MetalColorsView({
         // A Color is a name and a HEX code, nothing else: no price to send (ADR-0007).
         body: JSON.stringify({ name: trimmedName, hex_code: validHex }),
       });
-      const data = await res.json();
+      const data = (await res.json()) as MetalColor & { error?: string };
       if (!res.ok) {
         throw new Error(data.error || 'Failed to save color.');
       }
-      await onRefresh();
+      // A Color is a name and a HEX code and nothing else (ADR-0007), so the row the server
+      // sends back is the whole truth: it lands in the table without re-reading the list.
+      onSaved(data);
       onNotify('success', editingColor ? 'Color updated.' : 'Color added.');
       closeModal();
     } catch (err) {
@@ -130,8 +137,9 @@ export function MetalColorsView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ is_available: next }),
       });
-      if (!res.ok) throw new Error('Failed to update availability.');
-      await onRefresh();
+      const data = (await res.json()) as MetalColor & { error?: string };
+      if (!res.ok) throw new Error(data.error || 'Failed to update availability.');
+      onSaved(data);
       onNotify(
         'success',
         next ? `${color.name} is now Available.` : `${color.name} marked Unavailable.`
@@ -146,9 +154,9 @@ export function MetalColorsView({
     setDeleting(true);
     try {
       const res = await apiFetch(`/api/colors/${deleteTarget.id}`, { method: 'DELETE' });
-      const data = await res.json();
+      const data = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(data.error || 'Failed to delete color.');
-      await onRefresh();
+      onRemoved(deleteTarget.id);
       onNotify('success', `${deleteTarget.name} permanently deleted.`);
       setDeleteTarget(null);
     } catch (err) {

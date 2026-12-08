@@ -1,5 +1,5 @@
 // Integration test for POST /api/products/:id/materials/:materialId/sizes — the endpoint
-// behind "add a size without leaving the quote". Boots the real auth + catalog routers on an
+// behind the catalog editor's "Add size". Boots the real auth + catalog routers on an
 // ephemeral port against a throwaway data directory, so permission gating, validation wording,
 // and catalog persistence are all exercised over HTTP.
 

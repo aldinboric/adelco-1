@@ -66,7 +66,14 @@ _Avoid_: Condition, State, Phase
 **Color**:
 A globally managed finish, with a hex code, chosen for a **Line** or a **Component**.
 Carries no money of its own.
+A **Product** offers its own **Colors**; a **Line** chooses among what its **Product** offers (ADR-0009).
 _Avoid_: Finish, Shade
+
+**Offered Colors**:
+The **Colors** a **Product** sells: the ones ticked for it, or every **Color** in the catalog when it offers all of them.
+The switch also covers **Colors** added later, so a **Product** offering all of them needs no re-save when the catalog grows.
+A **Product** may offer none, a few, or all; a **Line** whose **Product** offers none carries no **Color** at all.
+_Avoid_: Palette, Allowed colors, Color list
 
 ### Quotes
 
@@ -85,7 +92,7 @@ A **Customer Quote** started from an **Issued Quote** by copying it: its **Lines
 _Avoid_: Duplicate, Clone, Re-issue
 
 **Issued Quote**:
-A numbered quote that snapshots what was chosen at issue time: for each **Line** its **Product**, **Material Type**, **Size**, **Color**, **Unit**, quantity, and **Price**, with its **Components** beneath it.
+A numbered quote that snapshots what was chosen at issue time: for each **Line** its **Product**, **Material Type**, **Size**, **Color** when one was offered, **Unit**, quantity, and **Price**, with its **Components** beneath it.
 Also called an **Invoice** on the printed document.
 _Avoid_: Order
 
@@ -95,7 +102,7 @@ A **Customer Quote** has none; its documents print `DRAFT` in its place.
 _Avoid_: Reference, Quote ID, Ticket
 
 **Line**:
-One row of a **Customer Quote**: a **Product**, **Material Type**, a **Size** when the type has any, a **Color**, a quantity in its **Unit**, and an optional free-text note printed beside it.
+One row of a **Customer Quote**: a **Product**, **Material Type**, a **Size** when the type has any, a **Color** when the **Product** offers one, a quantity in its **Unit**, and an optional free-text note printed beside it.
 A **Component**'s **Line** sits beneath its **Product**'s and carries neither **Additional Costs** nor a note.
 _Avoid_: Item, Row, Entry
 

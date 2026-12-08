@@ -102,10 +102,10 @@ const PAYMENT_NOTE: DocumentNote = {
 
 /** The quote's tighter cell inset, reserved on both sides of every column. */
 const PAD_X = documentInsets.cellDense * 2;
-/** The Product column reserves its thumbnail, the gap after it, and a single cell inset. */
-const THUMBNAIL_PAD = documentInsets.cellDense + documentTable.thumbnail.width + documentTable.thumbnail.gap;
-/** The Color column reserves its swatch, the gap after it, and a single cell inset. */
-const SWATCH_PAD = documentInsets.cellDense + documentTable.swatch.width + documentTable.swatch.gap;
+/** The Product column reserves its thumbnail, the gap after it, and both cell insets. */
+export const THUMBNAIL_PAD = PAD_X + documentTable.thumbnail.width + documentTable.thumbnail.gap;
+/** The Color column reserves its swatch, the gap after it, and both cell insets. */
+export const SWATCH_PAD = PAD_X + documentTable.swatch.width + documentTable.swatch.gap;
 /** The air a Total Price cell leaves between its currency symbol and its digits. */
 const MONEY_SYMBOL_GAP = documentMoney.symbolGap;
 

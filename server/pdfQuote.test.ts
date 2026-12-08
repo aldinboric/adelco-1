@@ -18,6 +18,7 @@ import {
   documentTable,
 } from '../shared/documentStyle.ts';
 import {
+  centredTileColumn,
   createDocument,
   finishDocument,
   fitColumns,
@@ -27,6 +28,8 @@ import {
 } from './pdfDocument.ts';
 import {
   SIGNATURES_FOOT_GAP,
+  SWATCH_PAD,
+  THUMBNAIL_PAD,
   buildSingleQuotePdf,
   fitColumnsSharingRoom,
   type ExportQuotePayload,
@@ -1072,5 +1075,77 @@ describe('a Line whose Product offers no Colors (ADR-0009)', () => {
         Math.abs(rect.h - documentTable.swatch.height) < 0.01
     );
     expect(swatches).toEqual([]);
+  });
+});
+
+// The quote's two tile columns reserve both cell insets, as the Products and Colors catalogs do:
+// the fitter is told exactly the room the shared geometry then spends, so the widest name it
+// measured still fits the box that draws it. Told one inset less, the box came out narrower than
+// the name it was holding.
+describe('the tile columns', () => {
+  /**
+   * The box the shared geometry gives a name, in a column fitted to exactly one name — the
+   * tightest page there is, with nothing left over to widen the column past its content.
+   */
+  function boxFor(
+    text: string,
+    font: string,
+    size: number,
+    padX: number,
+    minW: number,
+    tile: { width: number; gap: number }
+  ): { textW: number; measured: number } {
+    const doc = createDocument();
+    const cell = { text, font, size };
+    doc.font(font).fontSize(size);
+    const measured = doc.widthOfString(text);
+    const [column] = fitColumns(doc, padX + Math.max(minW, measured), [
+      {
+        label: 'Name',
+        align: 'center',
+        minW,
+        padX,
+        headerFont: documentFonts.bodySemibold,
+        headerSize: documentSizes.tableHeadLabel,
+        cells: [cell],
+      },
+    ]);
+    const box = centredTileColumn(doc, column, documentInsets.cellDense, tile, [[cell]]);
+    return { textW: box.textW, measured };
+  }
+
+  it('leave the widest Product name the room it was measured in', () => {
+    const { textW, measured } = boxFor(
+      'Galvanized Standing Seam Fascia Panel',
+      documentFonts.bodyBold,
+      documentSizes.quoteLineName,
+      THUMBNAIL_PAD,
+      130,
+      documentTable.thumbnail
+    );
+    expect(textW).toBeGreaterThanOrEqual(measured);
+  });
+
+  it('leave the widest Color name the room it was measured in', () => {
+    const { textW, measured } = boxFor(
+      'Weathered Charcoal Bronze',
+      documentFonts.body,
+      documentSizes.quoteLineName,
+      SWATCH_PAD,
+      60,
+      documentTable.swatch
+    );
+    expect(textW).toBeGreaterThanOrEqual(measured);
+  });
+
+  it('draw the widest names on one line, never wrapped in the box', async () => {
+    const productName = 'Standing Seam Fascia Panel';
+    const colorName = 'Weathered Bronze';
+    const pdf = await buildSingleQuotePdf(
+      quote({ items: [item(0, { product_name: productName, color_name: colorName })] })
+    );
+    const drawn = textRuns(pdf).flat().map((run) => run.text);
+    expect(drawn).toContain(productName);
+    expect(drawn).toContain(colorName);
   });
 });

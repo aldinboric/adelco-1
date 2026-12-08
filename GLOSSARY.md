@@ -1,0 +1,122 @@
+# AdelCo Catalog & Quotes
+
+A catalog of products — metal or otherwise — sold by the foot or by the piece, and the customer quotes assembled from them.
+
+## Language
+
+### Catalog
+
+**Product**:
+A named offering a customer can be quoted for, such as Fascia or Downpipes.
+Groups one or more **Material Types**; a **Product** with none is a **Preview**.
+_Avoid_: Item, SKU, Group
+
+**Material Type**:
+A variation of a **Product** by material, such as Aluminum, Metal, or Wood.
+Carries the price used for all its **Sizes** when it has none of its own.
+_Avoid_: Material, Variant, Sub-product
+
+**Size**:
+One sellable variant of a **Material Type**, described by its **Dimensions** and priced on its own.
+_Avoid_: Measurement, Measure, Option, Length
+
+**Dimension**:
+One of the three parts of a **Size**: gauge, width (inches), length (feet).
+Each is optional; at least one identifies a **Size**.
+_Avoid_: Measure, Spec
+
+**Component**:
+A **Product** that another **Product** declares as one of its parts.
+Declaring it says nothing about how it sells: a **Component** is still quoted on its own like any **Product**.
+_Avoid_: Add-on, Accessory, Part, Sub-product
+
+**Components**:
+The **Products** one **Product** declares as its parts.
+A **Customer Quote** adds only **Components** the **Product** itself declares.
+_Avoid_: Kit, Assembly, BOM, Bundle
+
+**Unit**:
+The measure a **Line** counts in: linear feet or pieces.
+A **Price** is read per linear foot or per piece according to the **Unit** of the **Line** billing it.
+_Avoid_: Measure, Mode, Basis, Quantity type
+
+**Price**:
+The amount charged per **Unit**. A **Size**'s **Price** wins; a **Material Type**'s **Price** covers its **Sizes** when it has none.
+_Avoid_: Rate, Cost, Unit price
+
+**Currency**:
+Canadian dollars, the only money a **Price**, an **Additional Costs** amount, or a **Grand Total** is stated in. Never converted, never mixed.
+_Avoid_: Money, Denomination, FX
+
+**Preview**:
+A **Product** with no **Material Types**, saved for completion later.
+A **Preview** **Product** cannot be quoted.
+_Avoid_: Draft, Placeholder, Out of stock
+
+**Unavailable**:
+A **Product** or **Color** temporarily withheld from sale: excluded from new quotes, preserved in history.
+A declared **Component** that goes **Unavailable** stays declared; the quote names it as unavailable rather than quietly dropping it.
+_Avoid_: Inactive, Out of stock, Preview
+
+**Status**:
+The one state a **Product** shows: Available, **Unavailable**, or **Preview**.
+**Preview** outranks **Unavailable**: a **Product** with no **Material Types** reads as a **Preview** even while withheld from sale.
+_Avoid_: Condition, State, Phase
+
+**Color**:
+A globally managed finish, with a hex code, chosen for a **Line** or a **Component**.
+Carries no money of its own.
+_Avoid_: Finish, Shade
+
+### Quotes
+
+**Customer**:
+The person or organization a **Customer Quote** is addressed to, named in the quote itself.
+AdelCo keeps no customer records: the same customer is a new name on every quote.
+_Avoid_: Client, Buyer, Account
+
+**Customer Quote**:
+A quote under construction from the catalog. Becomes an **Issued Quote** once issued.
+_Avoid_: Draft order, Basket
+
+**Copied Quote**:
+A **Customer Quote** started from an **Issued Quote** by copying it: its **Lines** carry over, but each **Size** is re-resolved and each **Price** read from today's catalog, so a **Copied Quote** may cost more or less than the quote it came from.
+**Components** carry over with their **Product**, re-resolved the same way, even when the catalog no longer declares them.
+_Avoid_: Duplicate, Clone, Re-issue
+
+**Issued Quote**:
+A numbered quote that snapshots what was chosen at issue time: for each **Line** its **Product**, **Material Type**, **Size**, **Color**, **Unit**, quantity, and **Price**, with its **Components** beneath it.
+Also called an **Invoice** on the printed document.
+_Avoid_: Order
+
+**Quote Number**:
+The identifier an **Issued Quote** receives when it is issued: the year of its date, an optional configured prefix, and a sequence that restarts each year.
+A **Customer Quote** has none; its documents print `DRAFT` in its place.
+_Avoid_: Reference, Quote ID, Ticket
+
+**Line**:
+One row of a **Customer Quote**: a **Product**, **Material Type**, a **Size** when the type has any, a **Color**, a quantity in its **Unit**, and an optional free-text note printed beside it.
+A **Component**'s **Line** sits beneath its **Product**'s and carries neither **Additional Costs** nor a note.
+_Avoid_: Item, Row, Entry
+
+**Include in Price**:
+A **Component**'s billing state: when set, its **Line** total counts toward the **Grand Total**; when clear, the **Component** is listed and not charged, its cost already inside the **Price** of the **Product** it comes with.
+Every **Component** starts out of the price.
+_Avoid_: Free, Billable, Chargeable
+
+**Additional Costs**:
+A per-**Line** amount charged outside the **Unit** **Price**, paired with a description.
+A **Product**'s **Line** may carry it; a **Component**'s **Line** never does.
+_Avoid_: Fees, Surcharges, Extras
+
+**Grand Total**:
+The sum of the **Line** totals that count: every **Product**'s, and only those **Components** marked **Include in Price**, **Additional Costs** included. The figure a **Senior Discount** reduces.
+_Avoid_: Total, Subtotal, Sum
+
+**Down Payment**:
+The share of the **Grand Total** the customer pays on accepting the quote, chosen from fixed percentages. Printed on the quote; it never changes the **Grand Total**.
+_Avoid_: Deposit, Advance, Prepayment
+
+**Senior Discount**:
+A fixed percentage taken off the **Grand Total** for senior customers. A quote prints both the **Grand Total** and the reduced amount.
+_Avoid_: Discount, Rebate, Concession

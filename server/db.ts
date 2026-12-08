@@ -633,13 +633,22 @@ function migrateProductMaterials(db: Database.Database): void {
       }
     }
 
-    // Step 2: unpack comma-separated material_type for products without material rows.
+    // Step 2: unpack comma-separated material_type for products without material rows, reading
+    // the names the way the catalog writer reads them: trimmed, and one per spelling. A legacy
+    // column holding "Aluminum, aluminum" would otherwise yield two Material Types that differ
+    // only in case, and the quote could never select the second — the writer refuses that pair.
     for (const p of products) {
       if (existing.has(p.id)) continue;
-      const names = (p.material_type ?? '')
-        .split(',')
-        .map((m) => m.trim())
-        .filter(Boolean);
+      const seen = new Set<string>();
+      const names: string[] = [];
+      for (const part of (p.material_type ?? '').split(',')) {
+        const name = part.trim();
+        if (!name) continue;
+        const key = name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        names.push(name);
+      }
       names.forEach((name, idx) => {
         insert.run(p.id, name, p.price_per_lf_cents, idx, now);
       });

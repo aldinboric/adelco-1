@@ -156,3 +156,34 @@ describe('replaceProductMaterials', () => {
     expect(sizeRows.cnt).toBe(1);
   });
 });
+
+describe('migrateProductMaterials (the legacy comma column)', () => {
+  it('unpacks one Material Type per spelling, as the writer would refuse the duplicate', () => {
+    // The one-time migration has already run against this throwaway database; reopening it is
+    // how a Product that predates Material Types is replayed through it.
+    db.prepare("DELETE FROM app_settings WHERE key = 'product_materials_migrated'").run();
+    const info = db
+      .prepare(
+        'INSERT INTO metal_products (name, image_path, price_per_lf_cents, material_type, is_available, sort_order, created_at) VALUES (?, NULL, ?, ?, 1, 0, ?)'
+      )
+      .run('Fascia', 1200, 'Aluminum, aluminum, Wood', new Date().toISOString());
+    const legacyProductId = Number(info.lastInsertRowid);
+
+    initSchema(db);
+
+    const rows = db
+      .prepare(
+        'SELECT name, price_per_lf_cents, sort_order FROM product_materials WHERE product_id = ? ORDER BY sort_order ASC'
+      )
+      .all(legacyProductId) as Array<{
+      name: string;
+      price_per_lf_cents: number;
+      sort_order: number;
+    }>;
+    // Two Types, not three: the second spelling of Aluminum is the duplicate the catalog writer
+    // refuses, and a quote could never have selected it.
+    expect(rows.map((row) => row.name)).toEqual(['Aluminum', 'Wood']);
+    expect(rows.map((row) => row.sort_order)).toEqual([0, 1]);
+    expect(rows.every((row) => row.price_per_lf_cents === 1200)).toBe(true);
+  });
+});

@@ -30,11 +30,14 @@ describe("the Unit of a Product", () => {
     }
   });
 
-  it('reads the two Units a Product can be sold in', () => {
+  it('reads every Unit a Product can be sold in', () => {
     expect(parseProductUnit('lf')).toEqual({ ok: true, unit: 'lf' });
     expect(parseProductUnit('qty')).toEqual({ ok: true, unit: 'qty' });
+    // Pounds are a measure like the other two, so a Product sold by weight can say so.
+    expect(parseProductUnit('lbs')).toEqual({ ok: true, unit: 'lbs' });
     // A round trip of a form value keeps its surrounding blanks from breaking the save.
     expect(parseProductUnit(' qty ')).toEqual({ ok: true, unit: 'qty' });
+    expect(parseProductUnit(' lbs ')).toEqual({ ok: true, unit: 'lbs' });
   });
 
   it('reads the form’s own value for no Unit at all as Fixed Price', () => {
@@ -51,7 +54,7 @@ describe("the Unit of a Product", () => {
       });
     }
     expect(PRODUCT_UNIT_REFUSAL).toBe(
-      'The product unit must be Linear ft, Pieces, or none at all.'
+      'The product unit must be Linear ft, Pieces, LBS, or none at all.'
     );
   });
 
@@ -62,6 +65,11 @@ describe("the Unit of a Product", () => {
     // A form carries the choice as a string; the catalog echoes a Fixed Price Product as null.
     expect(unitChoiceValue(null)).toBe(NO_UNIT_CHOICE);
     expect(unitChoiceValue('qty')).toBe('qty');
+  });
+
+  it('offers pounds beside the other measures, so a Product sold by weight can be declared', () => {
+    expect(PRODUCT_UNIT_CHOICES).toContain('lbs');
+    expect(unitChoiceLabel('lbs')).toBe('LBS');
   });
 });
 
@@ -86,6 +94,7 @@ describe('the Unit a Line bills in', () => {
   it('says what one of them is called in a Price, so nothing has to slice a suffix', () => {
     expect(priceWords('lf')).toEqual({ label: 'Price per lf', suffix: '/lf' });
     expect(priceWords('qty')).toEqual({ label: 'Price per pc', suffix: '/pc' });
+    expect(priceWords('lbs')).toEqual({ label: 'Price per lb', suffix: '/lb' });
     // A flat amount is not per anything, so it is called simply a Price.
     expect(priceWords(null)).toEqual({ label: 'Price', suffix: '' });
   });
@@ -95,6 +104,11 @@ describe('a quantity read in its Unit', () => {
   it('speaks in feet or in pieces, never both', () => {
     expect(formatLineQuantity(12.5, 'lf')).toBe('12.5 lf');
     expect(formatLineQuantity(3, 'qty')).toBe('3 pcs');
+  });
+
+  it('reads a weight in pounds, decimals and all', () => {
+    expect(formatLineQuantity(12.5, 'lbs')).toBe('12.5 lbs');
+    expect(formatLineQuantity(1_200.25, 'lbs')).toBe('1,200.25 lbs');
   });
 
   it('keeps the two decimals a quote prints, and no more', () => {
@@ -110,10 +124,18 @@ describe('a quantity read in its Unit', () => {
   });
 
   it('carries the words each Unit is written in, in one place', () => {
-    // One entry per Unit, so a third Unit could not be added without saying how it reads.
+    // One entry per Unit, so the measures cannot be added without saying how each one reads.
     expect(LINE_UNITS).toEqual(Object.keys(UNIT_WORDS));
     expect(UNIT_WORDS.lf).toMatchObject({ choice: 'Linear ft', perUnit: 'lf', whole: false });
     expect(UNIT_WORDS.qty).toMatchObject({ choice: 'Pieces', perUnit: 'pc', whole: true });
+    // A pound is weighed rather than counted, so its quantity takes decimals like footage.
+    expect(UNIT_WORDS.lbs).toMatchObject({
+      choice: 'LBS',
+      quantitySuffix: 'lbs',
+      perUnit: 'lb',
+      quantityLabel: 'a weight in pounds',
+      whole: false,
+    });
   });
 });
 
@@ -147,6 +169,31 @@ describe('the quote footer totals', () => {
         { quantity: 2.5, unit: 'lf' },
       ])
     ).toBe('14.5 lf · 3 pcs');
+  });
+
+  it('reports pounds as a figure of their own, never summed with feet or pieces', () => {
+    // A load sold by weight has nothing to add to a length or a count: the footer states the
+    // three figures side by side (ADR-0011).
+    expect(
+      unitTotals([
+        { quantity: 12, unit: 'lf' },
+        { quantity: 2.5, unit: 'lf' },
+        { quantity: 3, unit: 'qty' },
+        { quantity: 12.5, unit: 'lbs' },
+      ])
+    ).toEqual([
+      { unit: 'lf', quantity: 14.5 },
+      { unit: 'qty', quantity: 3 },
+      { unit: 'lbs', quantity: 12.5 },
+    ]);
+    expect(
+      formatQuantityTotals([
+        { quantity: 12, unit: 'lf' },
+        { quantity: 2.5, unit: 'lf' },
+        { quantity: 3, unit: 'qty' },
+        { quantity: 12.5, unit: 'lbs' },
+      ])
+    ).toBe('14.5 lf · 3 pcs · 12.5 lbs');
   });
 
   it('counts a quantity that is not a number as nothing, not as a broken total', () => {

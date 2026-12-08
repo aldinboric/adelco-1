@@ -922,6 +922,44 @@ describe("a Line's Unit through issue and copy", () => {
     expect(printed).toContain('12 lf');
   });
 
+  it('issues a pounds Line with its weight, and gives it back as a weight', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Steel Plate', 'lbs');
+
+    const quoteDate = new Date().toISOString().slice(0, 10);
+    const items = [
+      // 12.5 lbs at $5.00 a pound is $62.50: a weight, not footage dressed up as one.
+      { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 12.5 },
+    ];
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: { quote_date: quoteDate, customer_name: 'Weight Customer', items },
+    });
+    expect(issued.status).toBe(201);
+    expect(issued.body.items[0]).toMatchObject({
+      unit: 'lbs',
+      quantity: 12.5,
+      line_total_cents: 6_250,
+    });
+
+    // The archive keeps the Unit and the weight it was issued in.
+    const detail = await api(`/quotes/${issued.body.quote.id}`, { cookie });
+    expect(detail.status).toBe(200);
+    expect(detail.body.items[0]).toMatchObject({ unit: 'lbs', quantity: 12.5 });
+
+    const draft = await fetch(`${baseUrl}/api/quotes/draft/export/pdf`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ quote_date: quoteDate, items }),
+    });
+    expect(draft.status).toBe(200);
+    const printed = printedText(Buffer.from(await draft.arrayBuffer())).join('\n');
+    expect(printed).toContain('($5.00/lb)');
+    expect(printed).toContain('12.5 lbs');
+  });
+
   it('carries no Unit into a copy: the draft reads the Unit the Product sells in now', async () => {
     const cookie = await login('admin', 'admin');
     const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Elbow', 'qty');

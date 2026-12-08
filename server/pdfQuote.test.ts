@@ -487,6 +487,27 @@ describe('the Customer Quote / Invoice', () => {
     expect(page).not.toContain('15 pcs');
   });
 
+  it('prints a Line sold by the pound as a weight, and totals pounds on their own', async () => {
+    // A price per lb is written per lb wherever a Price is (ADR-0011), and a weight is added
+    // to a weight — never to a length or a count.
+    const pdf = await buildSingleQuotePdf(
+      quote({
+        items: [
+          item(0, { quantity: 12, unit: 'lf' }),
+          item(1, { quantity: 3, unit: 'qty', product_price_per_lf_cents: 320 }),
+          item(2, { quantity: 12.5, unit: 'lbs', product_price_per_lf_cents: 250 }),
+        ],
+      })
+    );
+    const page = printedText(pdf).join('\n');
+    expect(page).toContain('3 pcs');
+    expect(page).toContain('12.5 lbs');
+    expect(page).toContain('($2.50/lb)');
+    // The pounds Line is never priced by the foot, nor the other way round.
+    expect(page).not.toContain('($2.50/lf)');
+    expect(page).toContain('12 lf · 3 pcs · 12.5 lbs');
+  });
+
   it('prints a Fixed Price Line with a dash for its quantity and no suffix on its Price', async () => {
     // A Product sold at a flat amount is charged once: there is no quantity to state, and a
     // Price printed bare cannot be mistaken for a rate (ADR-0011).

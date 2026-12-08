@@ -20,6 +20,7 @@ let downpipesWithGeneralPriceId: number;
 let panelWithoutMaterialsId: number;
 let bracketsId: number;
 let bracketSizeId: number;
+let weightedId: number;
 let fixedPriceId: number;
 let fixedPriceSizeId: number;
 
@@ -124,6 +125,19 @@ beforeAll(async () => {
   db.prepare(
     'INSERT INTO product_components (parent_product_id, component_product_id, sort_order, created_at) VALUES (?, ?, 0, ?)'
   ).run(fasciaWithMaterialId, bracketsId, now);
+
+  // A Product sold by the pound: its Price is read per lb, so a Line of it is a weight.
+  weightedId = Number(
+    db
+      .prepare(
+        'INSERT INTO metal_products (name, image_path, price_per_lf_cents, is_available, sort_order, created_at, unit) VALUES (?, NULL, ?, 1, 5, ?, ?)'
+      )
+      .run('Steel Plate', 0, now, 'lbs').lastInsertRowid
+  );
+  db.prepare(
+    `INSERT INTO product_materials (product_id, name, price_per_lf_cents, sort_order, created_at)
+     VALUES (?, 'Steel', 250, 0, ?)`
+  ).run(weightedId, now);
 
   // A Product sold at a flat amount: it declares no Unit at all, which is what Fixed Price is
   // (ADR-0011). Its Material Types carry the Prices, one of them with a Size of its own, so the
@@ -355,6 +369,20 @@ describe("a Line's Unit", () => {
     expect(totalCents).toBe(5_000);
   });
 
+  it('bills a Product sold by the pound in pounds, at the weight a scale reads', () => {
+    const { items, totalCents } = validateAndBuildQuoteLines(
+      [quoteLine(weightedId, { material_type: 'Steel', quantity: 12.5 })],
+      { requireAvailable: true }
+    );
+
+    // 12.5 lbs at $2.50 a pound is $31.25: a weight takes the decimals a scale shows.
+    expect(items[0].unit).toBe('lbs');
+    expect(items[0].quantity).toBe(12.5);
+    expect(items[0].product_price_per_lf_cents).toBe(250);
+    expect(items[0].line_total_cents).toBe(3_125);
+    expect(totalCents).toBe(3_125);
+  });
+
   it('reads a Unit the app does not sell in as nothing, since the Product answers for it', () => {
     const { items } = validateAndBuildQuoteLines(
       [
@@ -474,6 +502,7 @@ describe('a Line with nothing to bill', () => {
   it('refuses zero and negatives, in whichever Unit its Product sells in', () => {
     const feet = { material_type: 'Aluminum', size_id: size5x5Id };
     const pieces = { material_type: 'Steel', size_id: bracketSizeId };
+    const pounds = { material_type: 'Steel' };
 
     expect(() =>
       validateAndBuildQuoteLines([quoteLine(fasciaWithMaterialId, { ...feet, quantity: 0 })], {
@@ -485,6 +514,17 @@ describe('a Line with nothing to bill', () => {
         requireAvailable: true,
       })
     ).toThrow('Every quote line must have a piece count between 0 and 1000000.');
+    // A weight has no more of a zero than a length does.
+    expect(() =>
+      validateAndBuildQuoteLines([quoteLine(weightedId, { ...pounds, quantity: 0 })], {
+        requireAvailable: true,
+      })
+    ).toThrow('Every quote line must have a weight in pounds between 0 and 1000000.');
+    expect(() =>
+      validateAndBuildQuoteLines([quoteLine(weightedId, { ...pounds, quantity: -12.5 })], {
+        requireAvailable: true,
+      })
+    ).toThrow('Every quote line must have a weight in pounds between 0 and 1000000.');
   });
 });
 

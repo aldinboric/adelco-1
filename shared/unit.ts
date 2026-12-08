@@ -4,8 +4,8 @@
 // never an amount. A Product that declares no Unit is Fixed Price, which the absence itself
 // says: there is no fourth measure, and no flag beside it.
 
-/** The measure a Product is sold in: linear feet, or pieces. */
-export type LineUnit = 'lf' | 'qty';
+/** The measure a Product is sold in: linear feet, pieces, or pounds. */
+export type LineUnit = 'lf' | 'qty' | 'lbs';
 
 /**
  * What a Product declares it sells in: a measure, or nothing at all — and nothing at all is
@@ -17,7 +17,7 @@ export type ProductUnit = LineUnit | null;
 export const DEFAULT_LINE_UNIT: LineUnit = 'lf';
 
 /** Every Unit a Product may be sold in, in the order the quote shows their totals. */
-export const LINE_UNITS: readonly LineUnit[] = [DEFAULT_LINE_UNIT, 'qty'];
+export const LINE_UNITS: readonly LineUnit[] = [DEFAULT_LINE_UNIT, 'qty', 'lbs'];
 
 /**
  * What the catalog's Unit control sends for the choice that is no measure at all. A form
@@ -28,13 +28,6 @@ export const NO_UNIT_CHOICE = 'none';
 
 /** Every choice the Unit control offers, in the order it lists them: the measures, then none. */
 export const PRODUCT_UNIT_CHOICES: readonly ProductUnit[] = [...LINE_UNITS, null];
-
-/**
- * The refusal for a Unit the app does not sell in, kept beside the vocabulary it names so the
- * two cannot drift apart.
- */
-export const PRODUCT_UNIT_REFUSAL =
-  'The product unit must be Linear ft, Pieces, or none at all.';
 
 /** How one Unit is written, wherever a Product or a Line speaks of it. */
 export interface UnitWords {
@@ -65,7 +58,23 @@ export const UNIT_WORDS: Record<LineUnit, UnitWords> = {
     quantityLabel: 'a piece count',
     whole: true,
   },
+  lbs: {
+    choice: 'LBS',
+    quantitySuffix: 'lbs',
+    perUnit: 'lb',
+    quantityLabel: 'a weight in pounds',
+    // A pound is weighed, not counted: half a pound of something is an honest sale.
+    whole: false,
+  },
 };
+
+/**
+ * The refusal for a Unit the app does not sell in, its measures named from the vocabulary
+ * above and left beside it, so a measure cannot be added without the sentence saying so.
+ */
+export const PRODUCT_UNIT_REFUSAL = `The product unit must be ${LINE_UNITS.map(
+  (unit) => UNIT_WORDS[unit].choice
+).join(', ')}, or none at all.`;
 
 /** How a Price is written for a Product sold in that Unit: as a label, and after a figure. */
 export interface PriceWords {

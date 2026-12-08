@@ -438,6 +438,32 @@ describe('the Unit a Product is sold in (ADR-0011)', () => {
     expect(updated.body.unit).toBe('lf');
   });
 
+  it('takes pounds on an edited Product, so one that starts selling by weight keeps its id', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const created = await createProduct(adminCookie, { name: 'Steel Plate' });
+    expect(created.status).toBe(201);
+    expect(created.body.unit).toBe('lf');
+
+    const edit = new FormData();
+    edit.append('name', 'Steel Plate');
+    edit.append('materials', JSON.stringify([{ name: 'Steel', price_per_lf_cents: 250 }]));
+    edit.append('unit', 'lbs');
+    const updated = await api(`/products/${created.body.id}`, {
+      method: 'PUT',
+      form: edit,
+      cookie: adminCookie,
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.body.unit).toBe('lbs');
+
+    // What the form reopens on is the stored choice, not a default.
+    const listed = await api('/products', { cookie: adminCookie });
+    const row = (listed.body as Array<{ id: number; unit: string }>).find(
+      (p) => p.id === created.body.id
+    );
+    expect(row?.unit).toBe('lbs');
+  });
+
   it('sells a Product that names no Unit by the foot, as every Product already does', async () => {
     const adminCookie = await login('admin', 'admin');
     const created = await createProduct(adminCookie, { name: 'Downpipes' });
@@ -454,7 +480,9 @@ describe('the Unit a Product is sold in (ADR-0011)', () => {
     const adminCookie = await login('admin', 'admin');
     const refused = await createProduct(adminCookie, { name: 'Trim', unit: 'inches' });
     expect(refused.status).toBe(400);
-    expect(refused.body.error).toBe('The product unit must be Linear ft, Pieces, or none at all.');
+    expect(refused.body.error).toBe(
+      'The product unit must be Linear ft, Pieces, LBS, or none at all.'
+    );
 
     const listed = await api('/products', { cookie: adminCookie });
     expect(

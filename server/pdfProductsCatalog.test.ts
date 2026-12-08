@@ -141,6 +141,16 @@ describe('the Products catalog', () => {
     expect(text).toContain('$4.25/pc');
   });
 
+  it('says a pounds Product’s figure is per lb, so a weight is not read as a length', async () => {
+    const pdf = await buildProductsPdf([
+      product(0, { name: 'Steel Plate', unit: 'lbs', materials: [materialType(1, 'Steel', 1)] }),
+    ]);
+    const text = printedText(pdf).join('\n');
+
+    expect(text).toContain('Steel: $5.11/lb');
+    expect(text).not.toContain('$5.11/lf');
+  });
+
   it('marks a Fixed Price Product’s figure as fixed, so a flat amount is not read as a rate', async () => {
     const pdf = await buildProductsPdf([
       // No Unit at all: the Product is Fixed Price, and its figure says so instead of carrying

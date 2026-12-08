@@ -85,7 +85,7 @@ interface CopyQuoteApiResponse {
     sizeResolution: CopiedSizeResolution;
     color_id: number | null;
     unit: LineUnit;
-    linear_feet: number;
+    quantity: number;
     note: string;
     productIssue: 'unavailable' | 'deleted' | null;
     colorIssue: 'unavailable' | 'deleted' | null;
@@ -99,7 +99,7 @@ interface CopyQuoteApiResponse {
       size_id: number | null;
       color_id: number | null;
       unit: LineUnit;
-      linear_feet: number;
+      quantity: number;
       in_total: boolean;
       productIssue: 'unavailable' | 'deleted' | null;
       fallbackProductName: string;
@@ -422,7 +422,7 @@ export default function App() {
         color_id: item.color_id,
         // The Unit comes across with the quantity it was sold in (ADR-0008).
         unit: item.unit,
-        linear_feet_input: String(item.linear_feet),
+        linear_feet_input: String(item.quantity),
         note_input: item.note ?? '',
         // The Components come across under the Product that carried them, re-read from
         // today's catalog and flagged like any Line — never flattened into Lines of their own.
@@ -432,7 +432,7 @@ export default function App() {
           size_id: component.size_id,
           color_id: component.color_id,
           unit: component.unit,
-          linear_feet_input: String(component.linear_feet),
+          linear_feet_input: String(component.quantity),
           in_total: component.in_total,
           // Why the catalog could not re-link the Component, so the row says Unavailable
           // rather than claiming a withheld Product was deleted.

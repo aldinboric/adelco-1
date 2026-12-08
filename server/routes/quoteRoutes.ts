@@ -236,7 +236,7 @@ export function createQuoteRouter(): Router {
               product_name, product_image_path, material_type, width_in, gauge, length_ft,
               color_name, color_hex,
               product_price_per_lf_cents, color_price_per_lf_cents, combined_price_per_lf_cents,
-              unit, linear_feet, note, line_total_cents,
+              unit, quantity, note, line_total_cents,
               parent_item_id, in_total
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `);
@@ -266,7 +266,7 @@ export function createQuoteRouter(): Router {
               line.color_price_per_lf_cents,
               line.combined_price_per_lf_cents,
               line.unit,
-              line.linear_feet,
+              line.quantity,
               line.note,
               line.line_total_cents,
               parentItemId,
@@ -388,7 +388,7 @@ export function createQuoteRouter(): Router {
           color_id: colorOk && color ? color.id : null,
           // The Unit travels with the quantity: a piece count must not come back as a length.
           unit: old.unit,
-          linear_feet: old.linear_feet,
+          quantity: old.quantity,
           note: old.note ?? '',
           productIssue: productOk ? null : prod ? 'unavailable' : 'deleted',
           colorIssue: colorOk ? null : color ? 'unavailable' : 'deleted',
@@ -409,7 +409,7 @@ export function createQuoteRouter(): Router {
           size_id: resolved.sizeResolution.size_id,
           color_id: resolved.color_id,
           unit: resolved.unit,
-          linear_feet: resolved.linear_feet,
+          quantity: resolved.quantity,
           // Whether the Component was charged travels: one supplied free comes back free.
           in_total: old.in_total === 1,
           // What the catalog said at copy time, so a part withheld rather than deleted still

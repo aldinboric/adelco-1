@@ -170,7 +170,7 @@ describe('issued quote size label', () => {
             material_type: 'Aluminum',
             size_id: sizeId,
             color_id: colorId,
-            linear_feet: 10,
+            quantity: 10,
           },
         ],
       },
@@ -272,8 +272,8 @@ describe('copying an issued quote re-resolves Sizes (#6)', () => {
         quote_date: new Date().toISOString().slice(0, 10),
         customer_name: 'Copy Customer',
         items: [
-          { product_id: productId, material_type: 'Aluminum', size_id: sizes[0].id, color_id: colorId, linear_feet: 10 },
-          { product_id: productId, material_type: 'Aluminum', size_id: sizes[1].id, color_id: colorId, linear_feet: 12 },
+          { product_id: productId, material_type: 'Aluminum', size_id: sizes[0].id, color_id: colorId, quantity: 10 },
+          { product_id: productId, material_type: 'Aluminum', size_id: sizes[1].id, color_id: colorId, quantity: 12 },
         ],
       },
     });
@@ -330,7 +330,7 @@ describe('Down Payment on a Customer Quote', () => {
         quote_date: new Date().toISOString().slice(0, 10),
         customer_name: 'Down Payment Customer',
         down_payment_pct: 40,
-        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 10 }],
+        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 10 }],
       },
     });
     expect(issued.status).toBe(201);
@@ -353,7 +353,7 @@ describe('Down Payment on a Customer Quote', () => {
       material_type: 'Aluminum',
       size_id: sizeId,
       color_id: colorId,
-      linear_feet: 10,
+      quantity: 10,
     };
 
     // Omitted entirely: the quote simply has no Down Payment.
@@ -386,7 +386,7 @@ describe('Down Payment on a Customer Quote', () => {
       material_type: 'Aluminum',
       size_id: sizeId,
       color_id: colorId,
-      linear_feet: 10,
+      quantity: 10,
     };
 
     for (const bad of [0, 30, 45, '40.5']) {
@@ -411,7 +411,7 @@ describe('Down Payment on a Customer Quote', () => {
         quote_date: new Date().toISOString().slice(0, 10),
         customer_name: 'Copied Customer',
         down_payment_pct: 50,
-        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 10 }],
+        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 10 }],
       },
     });
     expect(issued.status).toBe(201);
@@ -432,7 +432,7 @@ describe('Down Payment on a Customer Quote', () => {
         quote_date: new Date().toISOString().slice(0, 10),
         customer_name: 'Corrupt Customer',
         down_payment_pct: 40,
-        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 10 }],
+        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 10 }],
       },
     });
     expect(issued.status).toBe(201);
@@ -453,7 +453,7 @@ describe('Down Payment on a Customer Quote', () => {
       customer_name: 'Draft Customer',
       seller_name: 'Draft Seller',
       down_payment_pct: 40,
-      items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 10 }],
+      items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 10 }],
     };
 
     const pdf = await fetch(`${baseUrl}/api/quotes/draft/export/pdf`, {
@@ -488,7 +488,7 @@ describe('Senior Discount on a Customer Quote', () => {
         quote_date: new Date().toISOString().slice(0, 10),
         customer_name: 'Senior Discount Customer',
         senior_discount_pct: 10,
-        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 10 }],
+        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 10 }],
       },
     });
     expect(issued.status).toBe(201);
@@ -511,7 +511,7 @@ describe('Senior Discount on a Customer Quote', () => {
       material_type: 'Aluminum',
       size_id: sizeId,
       color_id: colorId,
-      linear_feet: 10,
+      quantity: 10,
     };
 
     // Omitted entirely: the quote simply has no Senior Discount.
@@ -544,7 +544,7 @@ describe('Senior Discount on a Customer Quote', () => {
       material_type: 'Aluminum',
       size_id: sizeId,
       color_id: colorId,
-      linear_feet: 10,
+      quantity: 10,
     };
 
     for (const bad of [0, 5, 15, 30, '10.5']) {
@@ -567,7 +567,7 @@ describe('Senior Discount on a Customer Quote', () => {
       material_type: 'Aluminum',
       size_id: sizeId,
       color_id: colorId,
-      linear_feet: 10,
+      quantity: 10,
     };
 
     const both = await api('/quotes', {
@@ -616,7 +616,7 @@ describe('Senior Discount on a Customer Quote', () => {
         customer_name: 'Copied Customer',
         down_payment_pct: 40,
         senior_discount_pct: 20,
-        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 10 }],
+        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 10 }],
       },
     });
     expect(issued.status).toBe(201);
@@ -639,7 +639,7 @@ describe('Senior Discount on a Customer Quote', () => {
         quote_date: new Date().toISOString().slice(0, 10),
         customer_name: 'Corrupt Customer',
         senior_discount_pct: 10,
-        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 10 }],
+        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 10 }],
       },
     });
     expect(issued.status).toBe(201);
@@ -661,7 +661,7 @@ describe('Senior Discount on a Customer Quote', () => {
       seller_name: 'Draft Seller',
       down_payment_pct: 40,
       senior_discount_pct: 10,
-      items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 10 }],
+      items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 10 }],
     };
 
     const pdf = await fetch(`${baseUrl}/api/quotes/draft/export/pdf`, {
@@ -707,7 +707,7 @@ describe('an issued quote written before Colors stopped carrying money', () => {
          product_name, product_image_path, material_type, width_in, gauge, length_ft,
          color_name, color_hex,
          product_price_per_lf_cents, color_price_per_lf_cents, combined_price_per_lf_cents,
-         linear_feet, note, line_total_cents
+         quantity, note, line_total_cents
        ) VALUES (?, NULL, NULL, ?, NULL, 'Aluminum', 5, '26', 5, 'Charcoal', '#333333', ?, ?, ?, ?, NULL, ?)`
     ).run(quoteId, 'Fascia', 500, 100, 600, 10, 6000);
 
@@ -719,9 +719,18 @@ describe('an issued quote written before Colors stopped carrying money', () => {
     expect(line.combined_price_per_lf_cents).toBe(600);
     expect(line.line_total_cents).toBe(6000);
     // A row written before a Line could choose its Unit reads back as footage, which is
-    // what it was.
+    // what it was, and at the quantity it was sold in.
     expect(line.unit).toBe('lf');
+    expect(line.quantity).toBe(10);
     expect(detail.body.quote.total_cents).toBe(6000);
+
+    // The document prints the same figures the archive holds — the quantity in its Unit and
+    // the per-foot Price it was sold at.
+    const pdf = await apiBuffer(`/quotes/${quoteId}/export/pdf`, cookie);
+    expect(pdf.status).toBe(200);
+    const printed = printedText(pdf.buf).join('\n');
+    expect(printed).toContain('10 lf');
+    expect(printed).toContain('($5.00/lf)');
   });
 });
 
@@ -770,7 +779,7 @@ describe('issuing a quote that carries Components', () => {
       material_type: 'Aluminum',
       size_id: fasciaSizeId,
       color_id: fascia.colorId,
-      linear_feet: 10,
+      quantity: 10,
     };
     const bracketLine = (inTotal: boolean) => ({
       product_id: bracketId,
@@ -778,7 +787,7 @@ describe('issuing a quote that carries Components', () => {
       size_id: bracketSizeId,
       color_id: fascia.colorId,
       unit: 'qty',
-      linear_feet: 4,
+      quantity: 4,
       in_total: inTotal,
     });
     const issue = (component: Record<string, unknown>) =>
@@ -810,7 +819,7 @@ describe('issuing a quote that carries Components', () => {
     expect(bracketRow.product_name).toBe('Brackets');
     expect(bracketRow.parent_item_id).toBe(fasciaRow.id);
     expect(bracketRow.unit).toBe('qty');
-    expect(bracketRow.linear_feet).toBe(4);
+    expect(bracketRow.quantity).toBe(4);
     expect(bracketRow.in_total).toBe(1);
     expect(bracketRow.line_total_cents).toBe(500);
 
@@ -870,24 +879,24 @@ describe("a Line's Unit through issue and copy", () => {
             material_type: 'Aluminum',
             size_id: sizeId,
             color_id: colorId,
-            linear_feet: 6,
+            quantity: 6,
             unit: 'qty',
           },
           // A measured run that names no Unit at all.
-          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 12 },
+          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 12 },
         ],
       },
     });
     expect(issued.status).toBe(201);
     expect(issued.body.quote.total_cents).toBe(9_000);
-    expect(issued.body.items[0]).toMatchObject({ unit: 'qty', linear_feet: 6, line_total_cents: 3_000 });
+    expect(issued.body.items[0]).toMatchObject({ unit: 'qty', quantity: 6, line_total_cents: 3_000 });
     // A Line that named no Unit is issued as linear feet, exactly as before the Unit existed.
-    expect(issued.body.items[1]).toMatchObject({ unit: 'lf', linear_feet: 12, line_total_cents: 6_000 });
+    expect(issued.body.items[1]).toMatchObject({ unit: 'lf', quantity: 12, line_total_cents: 6_000 });
 
     const detail = await api(`/quotes/${issued.body.quote.id}`, { cookie });
     expect(detail.status).toBe(200);
-    expect(detail.body.items[0]).toMatchObject({ unit: 'qty', linear_feet: 6 });
-    expect(detail.body.items[1]).toMatchObject({ unit: 'lf', linear_feet: 12 });
+    expect(detail.body.items[0]).toMatchObject({ unit: 'qty', quantity: 6 });
+    expect(detail.body.items[1]).toMatchObject({ unit: 'lf', quantity: 12 });
   });
 
   it("carries each Line's Unit into the draft a Copy to New Quote builds", async () => {
@@ -901,8 +910,8 @@ describe("a Line's Unit through issue and copy", () => {
         quote_date: new Date().toISOString().slice(0, 10),
         customer_name: 'Copied Pieces Customer',
         items: [
-          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 4, unit: 'qty' },
-          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, linear_feet: 12, unit: 'lf' },
+          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 4, unit: 'qty' },
+          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 12, unit: 'lf' },
         ],
       },
     });
@@ -911,8 +920,8 @@ describe("a Line's Unit through issue and copy", () => {
     const copy = await api(`/quotes/${issued.body.quote.id}/copy`, { method: 'POST', cookie });
     expect(copy.status).toBe(200);
     // The piece count comes back as a count, not as four feet.
-    expect(copy.body.items[0]).toMatchObject({ unit: 'qty', linear_feet: 4 });
-    expect(copy.body.items[1]).toMatchObject({ unit: 'lf', linear_feet: 12 });
+    expect(copy.body.items[0]).toMatchObject({ unit: 'qty', quantity: 4 });
+    expect(copy.body.items[1]).toMatchObject({ unit: 'lf', quantity: 12 });
   });
 });
 
@@ -963,7 +972,7 @@ function componentLine(
     size_id: product.materials[0].sizes[0].id,
     color_id: colorId,
     unit: 'qty',
-    linear_feet: quantity,
+    quantity,
     in_total: inTotal,
   };
 }
@@ -976,7 +985,7 @@ function payloadFromCopy(items: any[]) {
     size_id: item.sizeResolution.size_id,
     color_id: item.color_id,
     unit: item.unit,
-    linear_feet: item.linear_feet,
+    quantity: item.quantity,
     note: item.note,
     components: (item.components ?? []).map((component: any) => ({
       product_id: component.product_id,
@@ -984,7 +993,7 @@ function payloadFromCopy(items: any[]) {
       size_id: component.size_id,
       color_id: component.color_id,
       unit: component.unit,
-      linear_feet: component.linear_feet,
+      quantity: component.quantity,
       in_total: component.in_total,
     })),
   }));
@@ -1032,7 +1041,7 @@ describe('copying an Issued Quote that carries Components', () => {
             material_type: 'Aluminum',
             size_id: fascia.materials[0].sizes[0].id,
             color_id: colorId,
-            linear_feet: 10,
+            quantity: 10,
             // One part charged, one supplied free: only the one In Total counts.
             components: [componentLine(brackets, colorId, true, 4), componentLine(straps, colorId, false, 2)],
           },
@@ -1071,14 +1080,14 @@ describe('copying an Issued Quote that carries Components', () => {
       // Re-resolved to the Size the catalog holds today, so the draft prices at $1.50.
       size_id: bracketSizeId,
       unit: 'qty',
-      linear_feet: 4,
+      quantity: 4,
       in_total: true,
       productIssue: null,
     });
     expect(line.components[1]).toMatchObject({
       product_id: straps.id,
       unit: 'qty',
-      linear_feet: 2,
+      quantity: 2,
       // A part that was supplied free stays free when the quote is copied.
       in_total: false,
     });
@@ -1091,7 +1100,7 @@ describe('copying an Issued Quote that carries Components', () => {
       product_name: 'Copy Brackets',
       parent_item_id: fasciaRow.id,
       unit: 'qty',
-      linear_feet: 4,
+      quantity: 4,
       in_total: 1,
       line_total_cents: 500,
     });
@@ -1099,7 +1108,7 @@ describe('copying an Issued Quote that carries Components', () => {
       product_name: 'Copy Straps',
       parent_item_id: fasciaRow.id,
       unit: 'qty',
-      linear_feet: 2,
+      quantity: 2,
       in_total: 0,
     });
 
@@ -1154,7 +1163,7 @@ describe('copying an Issued Quote that carries Components', () => {
             material_type: 'Aluminum',
             size_id: fascia.materials[0].sizes[0].id,
             color_id: colorId,
-            linear_feet: 10,
+            quantity: 10,
             components: [
               componentLine(elbows, colorId, true),
               componentLine(straps, colorId, false),
@@ -1209,7 +1218,7 @@ describe('copying an Issued Quote that carries Components', () => {
       product_id: null,
       productIssue: 'unavailable',
       unit: 'qty',
-      linear_feet: 1,
+      quantity: 1,
       in_total: true,
     });
     expect(components[1]).toMatchObject({

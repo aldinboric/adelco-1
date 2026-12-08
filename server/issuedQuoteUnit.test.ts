@@ -1,6 +1,7 @@
-// The Unit column arrives on databases that already hold issued quotes, so the migration is
-// the part with history behind it: an older build's rows have no Unit at all, and they must
-// read back as the footage they were sold as once the column is added.
+// The archive's Line has to hold every measure a Product sells in, and no measure at all for a
+// Fixed Price Line, so its table is rebuilt once: `unit` accepts pounds and null, and the
+// quantity column stops being called footage. What history it already holds must read back
+// exactly as it was sold, whichever build wrote it.
 
 import Database from 'better-sqlite3';
 import fs from 'fs';
@@ -27,55 +28,273 @@ afterAll(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-function columnNames(table: string): string[] {
-  return (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(
+function columnNames(database: Database.Database, table: string): string[] {
+  return (database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(
     (column) => column.name
   );
 }
 
-describe('the Unit column on issued Lines', () => {
-  it('is closed to anything but the two Units a Line bills in', () => {
-    expect(columnNames('issued_quote_items')).toContain('unit');
+/** The table's stored definition, which is how a rebuild changes the shape a reader sees. */
+function tableSql(database: Database.Database, table: string): string {
+  const row = database
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(table) as { sql: string } | undefined;
+  return row?.sql ?? '';
+}
+
+/** One Line as a row writer hands it over, with a Unit or with none at all (a Fixed Price Line). */
+function insertLine(
+  database: Database.Database,
+  quoteId: number,
+  fields: {
+    product_name: string;
+    unit: string | null;
+    quantity: number | null;
+    price: number;
+    lineTotal: number;
+    parentItemId?: number | null;
+  }
+): number {
+  const info = database
+    .prepare(
+      `INSERT INTO issued_quote_items (
+         quote_id, product_name, color_name, color_hex, product_price_per_lf_cents,
+         color_price_per_lf_cents, combined_price_per_lf_cents, quantity, unit,
+         line_total_cents, parent_item_id
+       ) VALUES (?, ?, 'Charcoal', '#333333', ?, 0, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      quoteId,
+      fields.product_name,
+      fields.price,
+      fields.price,
+      fields.quantity,
+      fields.unit,
+      fields.lineTotal,
+      fields.parentItemId ?? null
+    );
+  return Number(info.lastInsertRowid);
+}
+
+function insertQuote(database: Database.Database, quoteNumber: string, date: string): number {
+  const info = database
+    .prepare(
+      'INSERT INTO issued_quotes (quote_number, quote_date, customer_name, total_cents, created_at) VALUES (?, ?, ?, ?, ?)'
+    )
+    .run(quoteNumber, date, 'A Customer', 0, `${date}T00:00:00.000Z`);
+  return Number(info.lastInsertRowid);
+}
+
+describe('the Line table a fresh database is born with', () => {
+  it('calls the quantity what it is, and knows nothing of footage', () => {
+    expect(columnNames(db, 'issued_quote_items')).toContain('quantity');
+    expect(columnNames(db, 'issued_quote_items')).not.toContain('linear_feet');
+  });
+
+  it('takes a Line billed in feet, in pieces, in pounds, or in no Unit at all', () => {
+    const quoteId = insertQuote(db, '2026-0091', '2026-12-04');
+    insertLine(db, quoteId, { product_name: 'Bracket', unit: 'qty', quantity: 3, price: 500, lineTotal: 1_500 });
+    insertLine(db, quoteId, { product_name: 'Weights', unit: 'lbs', quantity: 2.5, price: 200, lineTotal: 500 });
+    insertLine(db, quoteId, {
+      product_name: 'Install Kit',
+      unit: null,
+      quantity: null,
+      price: 4_000,
+      lineTotal: 4_000,
+    });
+
+    const rows = db
+      .prepare(
+        'SELECT product_name, unit, quantity, parent_item_id FROM issued_quote_items WHERE quote_id = ? ORDER BY id ASC'
+      )
+      .all(quoteId) as Array<Record<string, unknown>>;
+
+    expect(rows).toEqual([
+      { product_name: 'Bracket', unit: 'qty', quantity: 3, parent_item_id: null },
+      { product_name: 'Weights', unit: 'lbs', quantity: 2.5, parent_item_id: null },
+      { product_name: 'Install Kit', unit: null, quantity: null, parent_item_id: null },
+    ]);
+  });
+
+  it('is closed to any other measure', () => {
+    const quoteId = insertQuote(db, '2026-0092', '2026-12-04');
     expect(() =>
-      db
-        .prepare(
-          `INSERT INTO issued_quote_items (
-             quote_id, product_name, color_name, color_hex, product_price_per_lf_cents,
-             color_price_per_lf_cents, combined_price_per_lf_cents, linear_feet, unit, line_total_cents
-           ) VALUES (1, 'Fascia', 'Charcoal', '#333333', 500, 0, 500, 10, 'inches', 5000)`
-        )
-        .run()
+      insertLine(db, quoteId, { product_name: 'Fascia', unit: 'inches', quantity: 10, price: 500, lineTotal: 5_000 })
     ).toThrow(/CHECK/i);
   });
 
-  it('writes on every new issued Line, and defaults to footage when a row names none', () => {
-    const quoteId = Number(
-      db
-        .prepare(
-          'INSERT INTO issued_quotes (quote_number, quote_date, customer_name, total_cents, created_at) VALUES (?, ?, ?, ?, ?)'
-        )
-        .run('2026-0001', '2026-12-04', 'Pieces Customer', 4_000, new Date().toISOString())
-        .lastInsertRowid
-    );
+  it('is not rebuilt when it is opened again', () => {
+    const before = tableSql(db, 'issued_quote_items');
+    initSchema(db);
+    expect(tableSql(db, 'issued_quote_items')).toBe(before);
+  });
+});
 
-    const insertWithoutUnit = db.prepare(
-      `INSERT INTO issued_quote_items (
-         quote_id, product_name, color_name, color_hex, product_price_per_lf_cents,
-         color_price_per_lf_cents, combined_price_per_lf_cents, linear_feet, line_total_cents
-       ) VALUES (?, ?, 'Charcoal', '#333333', 500, 0, 500, ?, ?)`
-    );
-    insertWithoutUnit.run(quoteId, 'Fascia', 12, 6_000);
-    insertWithoutUnit.run(quoteId, 'Bracket', 3, 1_500);
+describe('a database the current build left behind', () => {
+  it('is rebuilt on open, and every Line reads back with its Unit, quantity and total intact', () => {
+    // The table exactly as the build before this one created it: footage by name, two Units,
+    // a Component hanging off the Line that carried it.
+    const oldDb = new Database(':memory:');
+    oldDb.exec(`
+      CREATE TABLE issued_quotes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        quote_number TEXT UNIQUE NOT NULL,
+        quote_date TEXT NOT NULL,
+        customer_name TEXT,
+        seller_name TEXT,
+        down_payment_pct INTEGER,
+        senior_discount_pct INTEGER,
+        total_cents INTEGER NOT NULL,
+        created_by TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE issued_quote_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        quote_id INTEGER NOT NULL,
+        source_product_id INTEGER,
+        source_color_id INTEGER,
+        product_name TEXT NOT NULL,
+        product_image_path TEXT,
+        material_type TEXT,
+        width_in REAL,
+        gauge TEXT,
+        length_ft REAL,
+        color_name TEXT NOT NULL,
+        color_hex TEXT NOT NULL,
+        product_price_per_lf_cents INTEGER NOT NULL,
+        color_price_per_lf_cents INTEGER NOT NULL,
+        combined_price_per_lf_cents INTEGER NOT NULL,
+        linear_feet REAL NOT NULL,
+        unit TEXT NOT NULL DEFAULT 'lf' CHECK (unit IN ('lf', 'qty')),
+        line_total_cents INTEGER NOT NULL,
+        parent_item_id INTEGER,
+        in_total INTEGER NOT NULL DEFAULT 1 CHECK (in_total IN (0, 1)),
+        note TEXT,
+        FOREIGN KEY (quote_id) REFERENCES issued_quotes(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_quote_items_quote ON issued_quote_items(quote_id);
+      INSERT INTO issued_quotes (quote_number, quote_date, customer_name, total_cents, created_at)
+        VALUES ('2026-0004', '2026-11-20', 'Sold Customer', 7480, '2026-11-20T00:00:00.000Z');
+      INSERT INTO issued_quote_items (
+        quote_id, product_name, color_name, color_hex, product_price_per_lf_cents,
+        color_price_per_lf_cents, combined_price_per_lf_cents, linear_feet, unit,
+        line_total_cents, parent_item_id, in_total, note
+      ) VALUES (1, 'Fascia', 'Charcoal', '#333333', 500, 0, 500, 10, 'lf', 5000, NULL, 1, 'Match the shed');
+      INSERT INTO issued_quote_items (
+        quote_id, product_name, color_name, color_hex, product_price_per_lf_cents,
+        color_price_per_lf_cents, combined_price_per_lf_cents, linear_feet, unit,
+        line_total_cents, parent_item_id, in_total
+      ) VALUES (1, 'Bracket', 'Charcoal', '#333333', 310, 0, 310, 8, 'qty', 2480, 1, 1);
+    `);
 
-    const rows = db
-      .prepare('SELECT product_name, unit, linear_feet FROM issued_quote_items WHERE quote_id = ? ORDER BY id ASC')
-      .all(quoteId) as Array<{ product_name: string; unit: string; linear_feet: number }>;
+    initSchema(oldDb);
 
-    // A row written without a Unit was footage, which is what the column default makes of it.
+    // The names say what the columns hold now, and the old ones are gone.
+    expect(columnNames(oldDb, 'issued_quote_items')).toContain('quantity');
+    expect(columnNames(oldDb, 'issued_quote_items')).not.toContain('linear_feet');
+
+    // Nothing the quote was sold as has moved: same ids, same tree, same figures, same notes.
+    const rows = oldDb
+      .prepare(
+        'SELECT id, product_name, unit, quantity, line_total_cents, parent_item_id, note FROM issued_quote_items ORDER BY id ASC'
+      )
+      .all();
     expect(rows).toEqual([
-      { product_name: 'Fascia', unit: 'lf', linear_feet: 12 },
-      { product_name: 'Bracket', unit: 'lf', linear_feet: 3 },
+      {
+        id: 1,
+        product_name: 'Fascia',
+        unit: 'lf',
+        quantity: 10,
+        line_total_cents: 5000,
+        parent_item_id: null,
+        note: 'Match the shed',
+      },
+      {
+        id: 2,
+        product_name: 'Bracket',
+        unit: 'qty',
+        quantity: 8,
+        line_total_cents: 2480,
+        parent_item_id: 1,
+        note: null,
+      },
     ]);
+
+    // The rebuilt archive takes the measures it was rebuilt for, and no Unit at all.
+    const productLineId = insertLine(oldDb, 1, {
+      product_name: 'Hangers',
+      unit: 'lbs',
+      quantity: 1.25,
+      price: 400,
+      lineTotal: 500,
+      parentItemId: 1,
+    });
+    insertLine(oldDb, 1, {
+      product_name: 'Install Kit',
+      unit: null,
+      quantity: null,
+      price: 4_000,
+      lineTotal: 4_000,
+      parentItemId: 1,
+    });
+    expect(productLineId).toBe(3);
+
+    oldDb.close();
+  });
+
+  it('is rebuilt once: a database that already took pounds is left alone when opened again', () => {
+    const oldDb = new Database(':memory:');
+    oldDb.exec(`
+      CREATE TABLE issued_quotes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        quote_number TEXT UNIQUE NOT NULL,
+        quote_date TEXT NOT NULL,
+        customer_name TEXT,
+        total_cents INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE issued_quote_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        quote_id INTEGER NOT NULL,
+        source_product_id INTEGER,
+        source_color_id INTEGER,
+        product_name TEXT NOT NULL,
+        product_image_path TEXT,
+        material_type TEXT,
+        width_in REAL,
+        gauge TEXT,
+        length_ft REAL,
+        color_name TEXT NOT NULL,
+        color_hex TEXT NOT NULL,
+        product_price_per_lf_cents INTEGER NOT NULL,
+        color_price_per_lf_cents INTEGER NOT NULL,
+        combined_price_per_lf_cents INTEGER NOT NULL,
+        quantity REAL,
+        unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'qty', 'lbs')),
+        line_total_cents INTEGER NOT NULL,
+        parent_item_id INTEGER,
+        in_total INTEGER NOT NULL DEFAULT 1 CHECK (in_total IN (0, 1))
+      );
+      INSERT INTO issued_quotes (quote_number, quote_date, total_cents, created_at)
+        VALUES ('2026-0005', '2026-12-01', 500, '2026-12-01T00:00:00.000Z');
+      INSERT INTO issued_quote_items (
+        quote_id, product_name, color_name, color_hex, product_price_per_lf_cents,
+        color_price_per_lf_cents, combined_price_per_lf_cents, quantity, unit, line_total_cents
+      ) VALUES (1, 'Fasteners', 'Charcoal', '#333333', 200, 0, 200, NULL, NULL, 200);
+    `);
+
+    initSchema(oldDb);
+    const opened = tableSql(oldDb, 'issued_quote_items');
+    initSchema(oldDb);
+
+    // The second open neither rebuilds the table nor moves the Fixed Price Line inside it.
+    expect(tableSql(oldDb, 'issued_quote_items')).toBe(opened);
+    expect(oldDb.prepare('SELECT unit, quantity FROM issued_quote_items WHERE id = 1').get()).toEqual({
+      unit: null,
+      quantity: null,
+    });
+
+    oldDb.close();
   });
 });
 
@@ -128,16 +347,14 @@ describe('a database that predates the Unit', () => {
       string,
       unknown
     >;
-    // The Unit is added with its default, and nothing the old build recorded has moved.
+    // The Unit arrived with its default, and nothing the old build recorded has moved.
     expect(row.unit).toBe('lf');
-    expect(row.linear_feet).toBe(10);
+    expect(row.quantity).toBe(10);
     expect(row.combined_price_per_lf_cents).toBe(600);
     expect(row.line_total_cents).toBe(6000);
 
     // The migrated database takes a pieces Line from here on.
-    oldDb
-      .prepare('UPDATE issued_quote_items SET unit = ? WHERE id = 1')
-      .run('qty');
+    oldDb.prepare('UPDATE issued_quote_items SET unit = ? WHERE id = 1').run('qty');
     expect(oldDb.prepare('SELECT unit FROM issued_quote_items WHERE id = 1').get()).toEqual({
       unit: 'qty',
     });

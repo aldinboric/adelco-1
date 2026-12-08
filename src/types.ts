@@ -154,7 +154,7 @@ export interface QuotePayloadItem {
   color_id: number | null;
   /** The Unit the Line bills in; a payload that omits it bills in linear feet. */
   unit: LineUnit;
-  linear_feet: number;
+  quantity: number;
   note: string | null;
   /** The Components supplied under this Product, priced and counted on their own. */
   components: QuotePayloadComponent[];
@@ -168,7 +168,7 @@ export interface QuotePayloadComponent {
   /** Null when the Component's own Product offers no Colors at all (ADR-0009). */
   color_id: number | null;
   unit: LineUnit;
-  linear_feet: number;
+  quantity: number;
   in_total: boolean;
 }
 
@@ -203,9 +203,9 @@ export interface IssuedQuoteItem {
   product_price_per_lf_cents: number;
   color_price_per_lf_cents: number;
   combined_price_per_lf_cents: number;
-  /** The Unit the Line was sold in; `linear_feet` is footage or a piece count by it. */
+  /** The Unit the Line was sold in; `quantity` is footage, a piece count or pounds by it. */
   unit: LineUnit;
-  linear_feet: number;
+  quantity: number;
   note: string | null;
   line_total_cents: number;
   /** The Product Line this row hangs off, or null when it is a Product's own Line. */

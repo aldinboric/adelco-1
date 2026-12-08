@@ -202,9 +202,9 @@ export interface ExportQuotePayload {
     product_price_per_lf_cents: number;
     color_price_per_lf_cents: number;
     combined_price_per_lf_cents: number;
-    /** The Unit the Line bills in; the quantity beside it is footage or a piece count. */
+    /** The Unit the Line bills in; the quantity beside it is footage, a piece count or pounds. */
     unit: LineUnit;
-    linear_feet: number;
+    quantity: number;
     note?: string | null;
     line_total_cents: number;
     /** True when this row is a Component of the Line above it; its number reads `1.1`. */
@@ -438,7 +438,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
 
   /** A Line's quantity as the table prints it, in the Unit it bills in. */
   const quantityText = (it: ExportQuotePayload['items'][number]): string =>
-    formatLineQuantity(it.linear_feet, it.unit);
+    formatLineQuantity(it.quantity, it.unit);
 
   const specs: DocumentColumnSpec[] = [
     {
@@ -893,7 +893,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     // The count is of Products: a Component is a part of the Line above it, not an item. The
     // footage and piece totals still take every row, since a part is supplied like any other.
     summary: `${productNumber} item(s)  ·  ${formatQuantityTotals(
-      quote.items.map((it) => ({ quantity: it.linear_feet, unit: it.unit }))
+      quote.items.map((it) => ({ quantity: it.quantity, unit: it.unit }))
     )}`,
     lines: grandTotalLines,
   };

@@ -546,7 +546,7 @@ export function CustomerQuoteView({
         size_id: r.item.sizeResolution.size_id,
         color_id: r.colorRequired ? r.item.color_id : null,
         unit: r.unit,
-        linear_feet: r.validQuantity,
+        quantity: r.validQuantity,
         note: r.item.note_input.trim() ? r.item.note_input.trim().slice(0, 500) : null,
         // A row without a Product is refused above, and so is one missing the Color its own
         // Product offers; a Component whose Product offers none keeps no Color.
@@ -560,7 +560,7 @@ export function CustomerQuoteView({
                   size_id: c.component.size_id,
                   color_id: c.colorRequired ? c.component.color_id : null,
                   unit: c.unit,
-                  linear_feet: c.quantity,
+                  quantity: c.quantity,
                   in_total: c.inTotal,
                 },
               ]

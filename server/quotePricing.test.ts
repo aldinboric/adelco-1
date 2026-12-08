@@ -133,7 +133,7 @@ function quoteLine(productId: number, extra: Record<string, unknown> = {}) {
   return {
     product_id: productId,
     color_id: colorId,
-    linear_feet: 10,
+    quantity: 10,
     ...extra,
   };
 }
@@ -252,7 +252,7 @@ describe('a Color that still carries a price', () => {
           color_id: legacyColorId,
           material_type: 'Metal',
           size_id: null,
-          linear_feet: 10,
+          quantity: 10,
         },
       ],
       { requireAvailable: true }
@@ -287,7 +287,7 @@ describe('a Line billed in pieces', () => {
         quoteLine(fasciaWithMaterialId, {
           material_type: 'Aluminum',
           size_id: size5x5Id,
-          linear_feet: 3,
+          quantity: 3,
           unit: 'qty',
         }),
       ],
@@ -296,7 +296,7 @@ describe('a Line billed in pieces', () => {
 
     // One catalog Price, read per piece: 3 pieces at $5.00 is $15.00.
     expect(items[0].unit).toBe('qty');
-    expect(items[0].linear_feet).toBe(3);
+    expect(items[0].quantity).toBe(3);
     expect(items[0].product_price_per_lf_cents).toBe(500);
     expect(items[0].line_total_cents).toBe(1_500);
     expect(totalCents).toBe(1_500);
@@ -310,7 +310,7 @@ describe('a Line billed in pieces', () => {
 
     // 10 lf at $5.00 is $50.00, and the Line says so.
     expect(items[0].unit).toBe('lf');
-    expect(items[0].linear_feet).toBe(10);
+    expect(items[0].quantity).toBe(10);
     expect(items[0].line_total_cents).toBe(5_000);
     expect(totalCents).toBe(5_000);
   });
@@ -339,7 +339,7 @@ describe('a piece count is a count', () => {
           quoteLine(fasciaWithMaterialId, {
             material_type: 'Aluminum',
             size_id: size5x5Id,
-            linear_feet: 2.5,
+            quantity: 2.5,
             unit: 'qty',
           }),
         ],
@@ -350,11 +350,11 @@ describe('a piece count is a count', () => {
 
   it('still bills a fraction of a foot, which is what a measuring tape reads', () => {
     const { items } = validateAndBuildQuoteLines(
-      [quoteLine(fasciaWithMaterialId, { material_type: 'Aluminum', size_id: size5x5Id, linear_feet: 2.5 })],
+      [quoteLine(fasciaWithMaterialId, { material_type: 'Aluminum', size_id: size5x5Id, quantity: 2.5 })],
       { requireAvailable: true }
     );
     expect(items[0].unit).toBe('lf');
-    expect(items[0].linear_feet).toBe(2.5);
+    expect(items[0].quantity).toBe(2.5);
     expect(items[0].line_total_cents).toBe(1_250);
   });
 });
@@ -366,7 +366,7 @@ describe('a Component on a quote', () => {
         quoteLine(fasciaWithMaterialId, {
           material_type: 'Aluminum',
           size_id: size5x5Id,
-          linear_feet: 10,
+          quantity: 10,
           components: [
             {
               product_id: bracketsId,
@@ -374,7 +374,7 @@ describe('a Component on a quote', () => {
               size_id: bracketSizeId,
               color_id: colorId,
               unit: 'qty',
-              linear_feet: 4,
+              quantity: 4,
               in_total: true,
             },
           ],
@@ -389,7 +389,7 @@ describe('a Component on a quote', () => {
     expect(component.product_name).toBe('Brackets');
     expect(component.material_type).toBe('Steel');
     expect(component.unit).toBe('qty');
-    expect(component.linear_feet).toBe(4);
+    expect(component.quantity).toBe(4);
     // 4 brackets at the Bracket Size's $1.25 each, billed in pieces.
     expect(component.product_price_per_lf_cents).toBe(125);
     expect(component.line_total_cents).toBe(500);
@@ -403,12 +403,12 @@ describe('a Component on a quote', () => {
       size_id: bracketSizeId,
       color_id: colorId,
       unit: 'qty' as const,
-      linear_feet: 4,
+      quantity: 4,
     };
     const fascia = quoteLine(fasciaWithMaterialId, {
       material_type: 'Aluminum',
       size_id: size5x5Id,
-      linear_feet: 10,
+      quantity: 10,
     });
 
     const productOnly = validateAndBuildQuoteLines([fascia], { requireAvailable: true });
@@ -440,7 +440,7 @@ describe('a Component on a quote', () => {
                 size_id: null,
                 color_id: colorId,
                 unit: 'qty',
-                linear_feet: 1,
+                quantity: 1,
               },
             ],
           }),
@@ -464,7 +464,7 @@ describe('a Component on a quote', () => {
                 size_id: bracketSizeId,
                 color_id: colorId,
                 unit: 'qty',
-                linear_feet: 4,
+                quantity: 4,
                 components: [
                   {
                     product_id: bracketsId,
@@ -472,7 +472,7 @@ describe('a Component on a quote', () => {
                     size_id: bracketSizeId,
                     color_id: colorId,
                     unit: 'qty',
-                    linear_feet: 2,
+                    quantity: 2,
                   },
                 ],
               },
@@ -498,7 +498,7 @@ describe('a Component on a quote', () => {
                 size_id: bracketSizeId,
                 color_id: colorId,
                 unit: 'qty',
-                linear_feet: 4,
+                quantity: 4,
                 note: 'left on site',
               },
             ],
@@ -516,7 +516,7 @@ describe('a Component on a quote', () => {
       size_id: bracketSizeId,
       color_id: colorId,
       unit: 'qty' as const,
-      linear_feet: 4,
+      quantity: 4,
     };
     const fascia = quoteLine(fasciaWithMaterialId, {
       material_type: 'Aluminum',

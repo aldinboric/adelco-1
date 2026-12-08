@@ -60,7 +60,7 @@ function item(index: number, over: Partial<ExportQuotePayload['items'][number]> 
     color_price_per_lf_cents: 100,
     combined_price_per_lf_cents: 600,
     unit: 'lf',
-    linear_feet: 12.5,
+    quantity: 12.5,
     note: null,
     line_total_cents: 7500,
     ...over,
@@ -468,8 +468,8 @@ describe('the Customer Quote / Invoice', () => {
     const pdf = await buildSingleQuotePdf(
       quote({
         items: [
-          item(0, { linear_feet: 12, unit: 'lf' }),
-          item(1, { linear_feet: 3, unit: 'qty', product_price_per_lf_cents: 320 }),
+          item(0, { quantity: 12, unit: 'lf' }),
+          item(1, { quantity: 3, unit: 'qty', product_price_per_lf_cents: 320 }),
         ],
       })
     );

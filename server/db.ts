@@ -119,9 +119,9 @@ export interface IssuedQuoteItemRow {
   product_price_per_lf_cents: number;
   color_price_per_lf_cents: number;
   combined_price_per_lf_cents: number;
-  /** The Unit the Line was sold in; `linear_feet` holds footage or a piece count by it. */
+  /** The Unit the Line was sold in; `quantity` holds footage, a piece count or pounds by it. */
   unit: LineUnit;
-  linear_feet: number;
+  quantity: number;
   note: string | null;
   line_total_cents: number;
   /**
@@ -193,6 +193,100 @@ function ensureColumn(
   after?.();
 }
 
+/**
+ * The archive's Line table, written the one way it is written: a fresh database is born with
+ * this shape, and a rebuild of an older one is left carrying the same. A null Unit is a Line
+ * that bills in no Unit at all — a Fixed Price Line — and then holds no quantity either.
+ */
+function createIssuedQuoteItemsTable(table: string): string {
+  return `
+    CREATE TABLE IF NOT EXISTS ${table} (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      quote_id INTEGER NOT NULL,
+      source_product_id INTEGER,
+      source_color_id INTEGER,
+      product_name TEXT NOT NULL,
+      product_image_path TEXT,
+      material_type TEXT,
+      width_in REAL,
+      gauge TEXT,
+      length_ft REAL,
+      color_name TEXT NOT NULL,
+      color_hex TEXT NOT NULL,
+      product_price_per_lf_cents INTEGER NOT NULL,
+      color_price_per_lf_cents INTEGER NOT NULL,
+      combined_price_per_lf_cents INTEGER NOT NULL,
+      quantity REAL,
+      unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'qty', 'lbs')),
+      line_total_cents INTEGER NOT NULL,
+      parent_item_id INTEGER,
+      in_total INTEGER NOT NULL DEFAULT 1 CHECK (in_total IN (0, 1)),
+      note TEXT,
+      FOREIGN KEY (quote_id) REFERENCES issued_quotes(id) ON DELETE CASCADE
+    );`;
+}
+
+/**
+ * Every column the archive's Line table carries, in the order it writes them: the ones it was
+ * created with and each one a later build added in place. The rebuild copies all of them, so a
+ * database from any build before this one keeps every figure it was sold with.
+ */
+const ISSUED_QUOTE_ITEM_COLUMNS = [
+  'id',
+  'quote_id',
+  'source_product_id',
+  'source_color_id',
+  'product_name',
+  'product_image_path',
+  'material_type',
+  'width_in',
+  'gauge',
+  'length_ft',
+  'color_name',
+  'color_hex',
+  'product_price_per_lf_cents',
+  'color_price_per_lf_cents',
+  'combined_price_per_lf_cents',
+  'quantity',
+  'unit',
+  'line_total_cents',
+  'parent_item_id',
+  'in_total',
+  'note',
+] as const;
+
+/**
+ * Rebuilds an older archive's Line table into the one shape every build since reads: `unit`
+ * takes pounds and null, and the quantity stops being called footage. Discovered from the
+ * table itself — one whose CHECK already accepts `'lbs'` has had its turn — rather than from a
+ * settings flag, so a database restored from an older backup is rebuilt again on its next open
+ * while one created fresh is never touched. Rows keep their id and their parent, which is the
+ * two-level tree an Issued Quote stores.
+ */
+function rebuildIssuedQuoteItems(db: Database.Database): void {
+  const stored = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'issued_quote_items'")
+    .get() as { sql: string } | undefined;
+  if (!stored?.sql || stored.sql.includes("'lbs'")) return;
+
+  const columns = ISSUED_QUOTE_ITEM_COLUMNS.join(', ');
+  // The quantity was footage before it was anything, and that is the column it carries over.
+  const before = ISSUED_QUOTE_ITEM_COLUMNS.map((column) =>
+    column === 'quantity' ? 'linear_feet' : column
+  ).join(', ');
+
+  db.transaction(() => {
+    db.exec(createIssuedQuoteItemsTable('issued_quote_items_rebuilt'));
+    db.exec(
+      `INSERT INTO issued_quote_items_rebuilt (${columns}) SELECT ${before} FROM issued_quote_items;`
+    );
+    db.exec('DROP TABLE issued_quote_items;');
+    db.exec('ALTER TABLE issued_quote_items_rebuilt RENAME TO issued_quote_items;');
+    // The old table took its index down with it, and the quote's own read still needs it.
+    db.exec('CREATE INDEX IF NOT EXISTS idx_quote_items_quote ON issued_quote_items(quote_id);');
+  })();
+}
+
 export function initSchema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS metal_colors (
@@ -252,29 +346,7 @@ export function initSchema(db: Database.Database): void {
       created_at TEXT NOT NULL
     );
 
-    CREATE TABLE IF NOT EXISTS issued_quote_items (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      quote_id INTEGER NOT NULL,
-      source_product_id INTEGER,
-      source_color_id INTEGER,
-      product_name TEXT NOT NULL,
-      product_image_path TEXT,
-      material_type TEXT,
-      width_in REAL,
-      gauge TEXT,
-      length_ft REAL,
-      color_name TEXT NOT NULL,
-      color_hex TEXT NOT NULL,
-      product_price_per_lf_cents INTEGER NOT NULL,
-      color_price_per_lf_cents INTEGER NOT NULL,
-      combined_price_per_lf_cents INTEGER NOT NULL,
-      linear_feet REAL NOT NULL,
-      unit TEXT NOT NULL DEFAULT 'lf' CHECK (unit IN ('lf', 'qty')),
-      line_total_cents INTEGER NOT NULL,
-      parent_item_id INTEGER,
-      in_total INTEGER NOT NULL DEFAULT 1 CHECK (in_total IN (0, 1)),
-      FOREIGN KEY (quote_id) REFERENCES issued_quotes(id) ON DELETE CASCADE
-    );
+    ${createIssuedQuoteItemsTable('issued_quote_items')}
 
     CREATE TABLE IF NOT EXISTS product_materials (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -355,6 +427,8 @@ export function initSchema(db: Database.Database): void {
   ensureColumn(db, 'issued_quote_items', 'length_ft', 'length_ft REAL');
   // Every Line issued before a Unit could be chosen was footage, which is what the column
   // default makes of its rows: a stored quantity says nothing without the Unit beside it.
+  // It arrives in the shape that build gave it; the rebuild below lends the table the one
+  // shape every reader since expects.
   ensureColumn(
     db,
     'issued_quote_items',
@@ -373,6 +447,9 @@ export function initSchema(db: Database.Database): void {
     'in_total',
     'in_total INTEGER NOT NULL DEFAULT 1 CHECK (in_total IN (0, 1))'
   );
+  // The archive's Line table takes its final shape here, once every column a build added in
+  // place is present to be carried across.
+  rebuildIssuedQuoteItems(db);
 
   // sort_order migrations for drag & drop reordering (backfill preserves id order)
   ensureColumn(db, 'metal_colors', 'sort_order', 'sort_order INTEGER NOT NULL DEFAULT 0', () => {

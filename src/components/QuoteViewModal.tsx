@@ -206,7 +206,7 @@ export function QuoteViewModal({
                         {formatCAD(item.combined_price_per_lf_cents)}
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
-                        {formatLineQuantity(item.linear_feet, item.unit)}
+                        {formatLineQuantity(item.quantity, item.unit)}
                       </td>
                       <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-slate-900">
                         {formatCAD(item.line_total_cents)}
@@ -254,7 +254,7 @@ export function QuoteViewModal({
                           {formatCAD(component.combined_price_per_lf_cents)}
                         </td>
                         <td className="px-4 py-2 text-right font-mono text-xs tabular-nums text-slate-900">
-                          {formatLineQuantity(component.linear_feet, component.unit)}
+                          {formatLineQuantity(component.quantity, component.unit)}
                         </td>
                         <td
                           className={`px-4 py-2 text-right font-mono text-xs tabular-nums ${

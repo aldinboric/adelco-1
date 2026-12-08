@@ -113,9 +113,9 @@ export interface PricedQuoteLine {
   product_price_per_lf_cents: number;
   color_price_per_lf_cents: number;
   combined_price_per_lf_cents: number;
-  /** The Unit the Line bills in; the quantity beside it is footage or a piece count. */
+  /** The Unit the Line bills in; the quantity beside it is footage, a piece count or pounds. */
   unit: LineUnit;
-  linear_feet: number;
+  quantity: number;
   note: string | null;
   line_total_cents: number;
 }
@@ -174,7 +174,7 @@ function createLinePricer(requireAvailable: boolean) {
     }
 
     // The quantity is read in the Line's Unit: footage in feet, a count in pieces.
-    const quantity = Number(item.linear_feet);
+    const quantity = Number(item.quantity);
     if (!Number.isFinite(quantity) || quantity <= 0 || quantity > MAX_LINE_QUANTITY) {
       throw new ValidationError(
         `Every quote line must have ${UNIT_WORDS[unit].quantityLabel} between 0 and ${MAX_LINE_QUANTITY}.`
@@ -339,7 +339,7 @@ function createLinePricer(requireAvailable: boolean) {
       color_price_per_lf_cents: 0,
       combined_price_per_lf_cents: basePriceCents,
       unit,
-      linear_feet: quantity,
+      quantity,
       note,
       line_total_cents: lineTotal,
     };

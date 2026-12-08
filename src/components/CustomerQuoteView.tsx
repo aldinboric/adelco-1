@@ -1254,7 +1254,10 @@ export function CustomerQuoteView({
                           and marked with a left accent. It is adjusted on its own row — the
                           window is how Components are added and removed, not the only way to
                           change one — and it carries no note (GLOSSARY), so that cell shows a
-                          muted dash and takes no typing. */}
+                          muted dash and takes no typing. No cell here wraps a note, so every
+                          column is centred on the row's own height: the word that says why a
+                          part cannot be sold, set under the Color, deepens the row for the
+                          name, the pickers and the amount alike. */}
                       {row.components.map((component, index) => {
                         const componentProduct = component.product;
                         const componentMaterials = componentProduct?.materials ?? [];
@@ -1280,9 +1283,9 @@ export function CustomerQuoteView({
                             className="ui-table-subrow bg-slate-50/80 text-slate-600"
                           >
                             {/* Unnumbered: the first column counts Products, as the footer does. */}
-                            <td className="border-l-[3px] border-l-[#084091]/35 px-4 py-2 align-top text-left" />
+                            <td className="border-l-[3px] border-l-[#084091]/35 px-4 py-2 align-middle text-left" />
 
-                            <td className="px-4 py-2 pl-8 align-top text-left">
+                            <td className="px-4 py-2 pl-8 align-middle text-left">
                               <div className="space-y-1">
                                 {/* The price state reads beside the name, so a Component keeps to
                                     one line and leaves a reason, when it has one, beneath. */}
@@ -1321,7 +1324,7 @@ export function CustomerQuoteView({
                               </div>
                             </td>
 
-                            <td className="px-4 py-2 align-top text-left">
+                            <td className="px-4 py-2 align-middle text-left">
                               {canChooseMaterial ? (
                                 <select
                                   value={componentMaterial ? component.component.material_type : ''}
@@ -1348,7 +1351,7 @@ export function CustomerQuoteView({
                               )}
                             </td>
 
-                            <td className="px-4 py-2 align-top text-left">
+                            <td className="px-4 py-2 align-middle text-left">
                               {componentMaterial && componentSizes.length > 0 ? (
                                 <select
                                   value={component.component.size_id ?? ''}
@@ -1376,13 +1379,13 @@ export function CustomerQuoteView({
                             </td>
 
                             <td
-                              className="px-4 py-2 align-top text-left text-xs text-slate-400"
+                              className="px-4 py-2 align-middle text-left text-xs text-slate-400"
                               title="A quote is one level deep: a Component's own Components stay out of it"
                             >
                               —
                             </td>
 
-                            <td className="px-4 py-2 align-top text-left">
+                            <td className="px-4 py-2 align-middle text-left">
                               {componentProduct ? (
                                 component.colorOptions.length === 0 ? (
                                   <span className="block text-xs text-slate-400">
@@ -1427,7 +1430,7 @@ export function CustomerQuoteView({
 
                             {anyRowReachedPricing && (
                               <>
-                                <td className="px-4 py-2 align-top text-right">
+                                <td className="px-4 py-2 align-middle text-right">
                                   {componentUnitWords === null ? (
                                     // A Fixed Price part has no quantity to type, and shows none.
                                     <span
@@ -1469,14 +1472,14 @@ export function CustomerQuoteView({
                             {/* The Notes column reads to the right edge, so a Component's dash
                                 sits where its Product's note above it ends. */}
                             <td
-                              className="px-4 py-2 align-top text-right text-xs text-slate-400"
+                              className="px-4 py-2 align-middle text-right text-xs text-slate-400"
                               title="A Component carries no note"
                             >
                               —
                             </td>
 
                             {anyRowReachedPricing && (
-                              <td className="px-4 py-2 align-top text-right">
+                              <td className="px-4 py-2 align-middle text-right">
                                 <span
                                   className={`font-mono text-xs tabular-nums ${
                                     component.inTotal ? 'text-[#2a6f3b]' : 'text-slate-400'
@@ -1487,7 +1490,7 @@ export function CustomerQuoteView({
                               </td>
                             )}
 
-                            <td className="px-4 py-2 align-top text-right" />
+                            <td className="px-4 py-2 align-middle text-right" />
                           </tr>
                         );
                       })}

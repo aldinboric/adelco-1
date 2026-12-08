@@ -11,7 +11,7 @@ import { DOWN_PAYMENT_PCTS, formatDownPaymentPct } from '../../shared/downPaymen
 import { lineTotalCents } from '../../shared/lineTotal.ts';
 import { soleMaterialTypeName } from '../../shared/materialType.ts';
 import { noAvailableColorsReason, offeredColors, quotableColors } from '../../shared/productColor.ts';
-import { isPreview, productStatus, productStatusLabel, type ProductStatus } from '../../shared/preview.ts';
+import { isPreview, isQuotableProduct, productStatus, productStatusLabel, type ProductStatus } from '../../shared/preview.ts';
 import {
   REPEATED_COMPONENT_REASON,
   componentRowReason,
@@ -161,14 +161,13 @@ export function CustomerQuoteView({
   // The Product Line whose Components window is open, by rowKey; null while it is closed.
   const [componentsRowKey, setComponentsRowKey] = useState<string | null>(null);
 
-  // A Preview — a Product with no Material Types — has nothing to price a Line from, so it
-  // never reaches the picker. It becomes selectable as soon as its first Material Type is saved.
-  // A Product that offers Colors and has none Available is left out the same way: there is no
-  // Color a Line could choose, so it cannot be quoted (ADR-0013).
+  // A Product that cannot be quoted — a Preview, or one withheld from sale — never reaches the
+  // picker; it becomes selectable the moment the catalog makes it available again. A Product
+  // that offers Colors and has none Available is left out the same way: there is no Color a Line
+  // could choose (ADR-0013).
   const availableProducts = products.filter(
     (p) =>
-      p.is_available === 1 &&
-      !isPreview(p.materials) &&
+      isQuotableProduct(p.materials, p.is_available === 1) &&
       (offeredColors(p, colors).length === 0 || quotableColors(p, colors).length > 0)
   );
   // A Color is offered by the Product that sells it, so the catalog list is read through each

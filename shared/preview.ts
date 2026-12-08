@@ -20,6 +20,15 @@ export function productStatus(materialTypes: MaterialTypes, isAvailable: boolean
   return isAvailable ? 'available' : 'unavailable';
 }
 
+/**
+ * Whether a Product can be quoted at all: it is neither a Preview nor withheld. This answers the
+ * Product's own state and nothing else — whether it has a Color left to sell is a separate
+ * question, asked by `quotableColors` in shared/productColor.ts (ADR-0013).
+ */
+export function isQuotableProduct(materialTypes: MaterialTypes, isAvailable: boolean): boolean {
+  return productStatus(materialTypes, isAvailable) === 'available';
+}
+
 /** The word the Products table's Status column shows. */
 export function productStatusLabel(status: ProductStatus): string {
   switch (status) {

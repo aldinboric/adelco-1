@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { isPreview, productStatus, productStatusLabel } from '../../shared/preview.ts';
+import { isPreview, isQuotableProduct, productStatus, productStatusLabel } from '../../shared/preview.ts';
 import { generalPriceAfterSizeRemoval, materialTypePriceCents } from '../../shared/size.ts';
 import { useReorderableList } from '../hooks/useReorderableList';
 import { productColorsLabel } from '../../shared/productColor.ts';
@@ -600,8 +600,8 @@ export function MetalProductsView({
   // How many Products each confirmation takes a declaration out of, counted before it happens.
   const deleteDependents = deleteTarget ? dependentCount(deleteTarget.id) : 0;
   const flagClearDependents = flagClear ? dependentCount(flagClear.id) : 0;
-  const availableCount = products.filter(
-    (p) => p.is_available === 1 && !isPreview(p.materials)
+  const availableCount = products.filter((p) =>
+    isQuotableProduct(p.materials, p.is_available === 1)
   ).length;
 
   return (

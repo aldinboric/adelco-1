@@ -2,39 +2,32 @@
 //
 // The unit tests each answer one rule; this file answers the question a seller actually asks:
 // "does this quote add up?" It boots the auth, catalog and quote routers on an ephemeral port
-// against a throwaway data directory — the same way `quoteRoutes.test.ts` does — then builds a
-// catalog, issues quotes from it, reads them back, prints them, changes the catalog underneath
-// them and copies them, checking the money at every step against the prices the catalog states.
+// against a throwaway data directory through the shared harness, then builds a catalog, issues
+// quotes from it, reads them back, prints them, changes the catalog underneath them and copies
+// them, checking the money at every step against the prices the catalog states.
 //
 // Every figure below is worked out by hand from the catalog, not read from the code, so a
 // change that makes the app disagree with the arithmetic fails here rather than agreeing with
 // itself. All amounts are cents.
 
-import express from 'express';
-import fs from 'fs';
-import type { Server } from 'http';
-import os from 'os';
-import path from 'path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { lineTotalCents } from '../../shared/lineTotal.ts';
+import { startTestApp } from './testServer.ts';
 
-// The data directory is read from the env at module load, so point it at a throwaway dir
-// before importing anything that touches the database.
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adelco-pricing-journey-'));
-process.env.ADELCO_DATA_DIR = dataDir;
+const { api, apiBuffer, login, baseUrl } = await startTestApp({
+  label: 'adelco-pricing-journey-',
+  routers: async () => {
+    const { createCatalogRouter } = await import('./catalogRoutes.ts');
+    const { createQuoteRouter } = await import('./quoteRoutes.ts');
+    return [createCatalogRouter(), createQuoteRouter()];
+  },
+});
 
-const { createAuthRouter } = await import('./authRoutes.ts');
-const { createCatalogRouter } = await import('./catalogRoutes.ts');
-const { createQuoteRouter } = await import('./quoteRoutes.ts');
-const { ensureInitialAdminUser } = await import('../auth.ts');
-const { closeDb, getDb } = await import('../db.ts');
 const { printedText } = await import('../testPdfText.ts');
 
 /** The date every quote in this journey is issued on, so the numbers do not move with the clock. */
 const QUOTE_DATE = '2026-03-15';
 
-let server: Server;
-let baseUrl: string;
 let adminCookie: string;
 
 /** One Color as the catalog returns it (it carries no money — ADR-0007). */
@@ -112,76 +105,9 @@ interface QuoteDetail {
 }
 
 beforeAll(async () => {
-  ensureInitialAdminUser();
-  // The seeded admin is locked until it changes its password; clear the flag directly.
-  getDb().prepare('UPDATE users SET must_change_password = 0 WHERE username = ?').run('admin');
-
-  const app = express();
-  app.use(express.json({ limit: '2mb' }));
-  app.use('/api', createAuthRouter());
-  app.use('/api', createCatalogRouter());
-  app.use('/api', createQuoteRouter());
-
-  await new Promise<void>((resolve) => {
-    server = app.listen(0, '127.0.0.1', () => resolve());
-  });
-  const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('no address');
-  baseUrl = `http://127.0.0.1:${address.port}`;
-
+  // Every request below is made by the signed-in admin.
   adminCookie = await login('admin', 'admin');
 });
-
-afterAll(async () => {
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
-
-async function api(
-  apiPath: string,
-  init: { method?: string; body?: unknown; form?: FormData; cookie?: string } = {}
-): Promise<{ status: number; body: any; cookie?: string }> {
-  const headers: Record<string, string> = {};
-  if (init.cookie) headers['Cookie'] = init.cookie;
-  let body: BodyInit | undefined;
-  if (init.form) {
-    body = init.form;
-  } else if (init.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-    body = JSON.stringify(init.body);
-  }
-  const res = await fetch(`${baseUrl}/api${apiPath}`, {
-    method: init.method ?? 'GET',
-    headers,
-    body,
-  });
-  const setCookie = res.headers.get('set-cookie');
-  return {
-    status: res.status,
-    body: await res.json().catch(() => null),
-    cookie: setCookie ? setCookie.split(';')[0] : undefined,
-  };
-}
-
-async function apiBuffer(
-  apiPath: string,
-  cookie: string
-): Promise<{ status: number; contentType: string | null; buf: Buffer }> {
-  const res = await fetch(`${baseUrl}/api${apiPath}`, { headers: { Cookie: cookie } });
-  return {
-    status: res.status,
-    contentType: res.headers.get('content-type'),
-    buf: Buffer.from(await res.arrayBuffer()),
-  };
-}
-
-async function login(username: string, password: string): Promise<string> {
-  const res = await api('/auth/login', { method: 'POST', body: { username, password } });
-  expect(res.status).toBe(200);
-  expect(res.cookie).toBeTruthy();
-  return res.cookie!;
-}
 
 async function createColor(name: string, hex: string): Promise<ColorRow> {
   const res = await api('/colors', {

@@ -1,99 +1,24 @@
 // Integration test for the size label on issued quotes: the quote snapshots the Size's
 // Dimensions at issue time, and every later render (API detail, PDF export, on-screen quote
 // view) re-derives the one shared label from that snapshot — so editing the catalog or
-// removing the Size afterwards never changes what the issued quote shows.
-// Boots the real auth + catalog + quote routers on an ephemeral port against a throwaway
-// data directory, like the catalog sizes route test.
+// removing the Size afterwards never changes what the issued quote shows. Served by the real
+// auth, catalog and quote routers on an ephemeral port against a throwaway data directory.
 
-import express from 'express';
-import fs from 'fs';
-import type { Server } from 'http';
-import os from 'os';
-import path from 'path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { startTestApp } from './testServer.ts';
 
-// The data directory is read from the env at module load, so point it at a throwaway dir
-// before importing anything that touches the database.
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adelco-quote-route-'));
-process.env.ADELCO_DATA_DIR = dataDir;
+const { api, apiBuffer, getDb, login, baseUrl } = await startTestApp({
+  label: 'adelco-quote-route-',
+  routers: async () => {
+    const { createCatalogRouter } = await import('./catalogRoutes.ts');
+    const { createQuoteRouter } = await import('./quoteRoutes.ts');
+    return [createCatalogRouter(), createQuoteRouter()];
+  },
+});
 
-const { createAuthRouter } = await import('./authRoutes.ts');
-const { createCatalogRouter } = await import('./catalogRoutes.ts');
-const { createQuoteRouter } = await import('./quoteRoutes.ts');
-const { ensureInitialAdminUser } = await import('../auth.ts');
-const { closeDb, getDb } = await import('../db.ts');
 const { todayIsoDate } = await import('../../shared/format.ts');
 const { formatMaterialSizeLine } = await import('../../shared/size.ts');
 const { printedText } = await import('../testPdfText.ts');
-
-let server: Server;
-let baseUrl: string;
-
-beforeAll(async () => {
-  ensureInitialAdminUser();
-  // The seeded admin is locked until it changes its password; clear the flag directly.
-  getDb().prepare('UPDATE users SET must_change_password = 0 WHERE username = ?').run('admin');
-
-  const app = express();
-  app.use(express.json({ limit: '2mb' }));
-  app.use('/api', createAuthRouter());
-  app.use('/api', createCatalogRouter());
-  app.use('/api', createQuoteRouter());
-
-  await new Promise<void>((resolve) => {
-    server = app.listen(0, '127.0.0.1', () => resolve());
-  });
-  const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('no address');
-  baseUrl = `http://127.0.0.1:${address.port}`;
-});
-
-afterAll(async () => {
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  closeDb();
-  fs.rmSync(dataDir, { recursive: true, force: true });
-});
-
-async function api(
-  path: string,
-  init: { method?: string; body?: unknown; form?: FormData; cookie?: string } = {}
-): Promise<{ status: number; body: any; cookie?: string }> {
-  const headers: Record<string, string> = {};
-  if (init.cookie) headers['Cookie'] = init.cookie;
-  let body: BodyInit | undefined;
-  if (init.form) {
-    body = init.form;
-  } else if (init.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-    body = JSON.stringify(init.body);
-  }
-  const res = await fetch(`${baseUrl}/api${path}`, { method: init.method ?? 'GET', headers, body });
-  const setCookie = res.headers.get('set-cookie');
-  return {
-    status: res.status,
-    body: await res.json().catch(() => null),
-    cookie: setCookie ? setCookie.split(';')[0] : undefined,
-  };
-}
-
-async function apiBuffer(
-  path: string,
-  cookie: string
-): Promise<{ status: number; contentType: string | null; buf: Buffer }> {
-  const res = await fetch(`${baseUrl}/api${path}`, { headers: { Cookie: cookie } });
-  return {
-    status: res.status,
-    contentType: res.headers.get('content-type'),
-    buf: Buffer.from(await res.arrayBuffer()),
-  };
-}
-
-async function login(username: string, password: string): Promise<string> {
-  const res = await api('/auth/login', { method: 'POST', body: { username, password } });
-  expect(res.status).toBe(200);
-  expect(res.cookie).toBeTruthy();
-  return res.cookie!;
-}
 
 /** A one-Size Product at $5.00 per lf, and a Color that carries no price at all. */
 async function quoteFixture(

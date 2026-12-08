@@ -9,6 +9,7 @@ import { todayIsoDate } from '../../shared/format.ts';
 import { ensureInitialAdminUser, requireAuth, requirePermission } from '../auth.ts';
 import { isComponentNestingAllowed, parseComponentFlag, setComponentNestingAllowed } from '../components.ts';
 import {
+  cleanQuotePrefix,
   closeDb,
   DB_PATH,
   ensureDataDirs,
@@ -115,11 +116,6 @@ function readSettings(): SettingsPayload {
     // The catalog rule that closes nesting (ADR-0006), on until someone closes it.
     component_nesting_allowed: isComponentNestingAllowed(getDb()),
   };
-}
-
-/** The workstation prefix: short, upper case, and only the characters a quote number may carry. */
-function cleanQuotePrefix(raw: string): string {
-  return raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 8);
 }
 
 export function createBackupRouter(): Router {

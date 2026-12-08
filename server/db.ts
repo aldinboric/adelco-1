@@ -863,6 +863,16 @@ export function setSetting(key: string, value: string): void {
   db.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').run(key, value);
 }
 
+/**
+ * The prefix a Quote Number carries: short, upper case, and only the characters a number may
+ * hold. It is cleaned here rather than at each door, because the settings screen and a backup
+ * written before the length was capped must yield the same eight characters — and because a
+ * number built from a longer stored value would not be a number this app ever writes.
+ */
+export function cleanQuotePrefix(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 8);
+}
+
 export function getNextQuoteNumber(db: Database.Database, quoteDate: string): string {
   const parsedYear = Number.parseInt(quoteDate.slice(0, 4), 10);
   const year = Number.isFinite(parsedYear) && parsedYear >= 2000 && parsedYear <= 2999
@@ -879,7 +889,7 @@ export function getNextQuoteNumber(db: Database.Database, quoteDate: string): st
   const prefixRow = db.prepare("SELECT value FROM app_settings WHERE key = 'quote_prefix'").get() as
     | { value: string }
     | undefined;
-  const rawPrefix = (prefixRow?.value ?? '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  const rawPrefix = cleanQuotePrefix(prefixRow?.value ?? '');
   const prefixPart = rawPrefix ? `${rawPrefix}-` : '';
 
   let candidate = `${year}-${prefixPart}${String(nextSeq).padStart(4, '0')}`;

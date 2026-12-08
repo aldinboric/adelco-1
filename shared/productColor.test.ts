@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { noAvailableColorsReason, offeredColors, productColorsLabel, quotableColors } from './productColor.ts';
+import {
+  colorStatusLabel,
+  noAvailableColorsReason,
+  offeredColors,
+  productColorsLabel,
+  quotableColors,
+} from './productColor.ts';
 
 const colors = [
   { id: 1, name: 'White' },
@@ -48,6 +54,13 @@ describe('noAvailableColorsReason', () => {
     expect(noAvailableColorsReason('Fascia')).toBe(
       'Product "Fascia" offers no available colors, so it cannot be quoted right now.'
     );
+  });
+});
+
+describe('colorStatusLabel', () => {
+  it('names the two states a Color can show, one word each', () => {
+    expect(colorStatusLabel(true)).toBe('Available');
+    expect(colorStatusLabel(false)).toBe('Unavailable');
   });
 });
 

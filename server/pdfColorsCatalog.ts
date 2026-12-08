@@ -8,6 +8,7 @@
  */
 
 import { todayIsoDate } from '../shared/format.ts';
+import { colorStatusLabel } from '../shared/productColor.ts';
 import {
   contentWidth,
   documentColours,
@@ -20,6 +21,7 @@ import {
 } from '../shared/documentStyle.ts';
 import type { MetalColorRow } from './db.ts';
 import {
+  type DocumentCell,
   createDocument,
   centredTileColumn,
   drawCellText,
@@ -32,6 +34,29 @@ import {
 } from './pdfDocument.ts';
 
 const HEADER_TITLE = 'Colors Catalog';
+
+/**
+ * The one source of what each column's cell says and how it is set: the fitter and the row
+ * loop both read from here, so a cell can never be measured one way and drawn another.
+ */
+const CELL_OF: Array<(color: MetalColorRow, index: number) => DocumentCell> = [
+  (_color, index) => ({
+    text: String(index + 1),
+    font: documentFonts.mono,
+    size: documentSizes.money,
+  }),
+  (color) => ({ text: color.name, font: documentFonts.body, size: documentSizes.tableBody }),
+  (color) => ({
+    text: color.hex_code.toUpperCase(),
+    font: documentFonts.mono,
+    size: documentSizes.money,
+  }),
+  (color) => ({
+    text: colorStatusLabel(color.is_available === 1),
+    font: documentFonts.body,
+    size: documentSizes.tableBody,
+  }),
+];
 
 export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
   const doc = createDocument();
@@ -57,11 +82,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
       padX,
       headerFont,
       headerSize,
-      cells: colors.map((_, i) => ({
-        text: String(i + 1),
-        font: documentFonts.mono,
-        size: documentSizes.money,
-      })),
+      cells: colors.map((color, index) => CELL_OF[0](color, index)),
     },
     {
       label: 'Color',
@@ -70,11 +91,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
       padX: swatchPad,
       headerFont,
       headerSize,
-      cells: colors.map((color) => ({
-        text: color.name,
-        font: documentFonts.body,
-        size: documentSizes.tableBody,
-      })),
+      cells: colors.map((color, index) => CELL_OF[1](color, index)),
     },
     {
       label: 'HEX',
@@ -83,11 +100,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
       padX,
       headerFont,
       headerSize,
-      cells: colors.map((color) => ({
-        text: color.hex_code.toUpperCase(),
-        font: documentFonts.mono,
-        size: documentSizes.money,
-      })),
+      cells: colors.map((color, index) => CELL_OF[2](color, index)),
     },
     {
       label: 'Status',
@@ -96,10 +109,12 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
       padX,
       headerFont,
       headerSize,
-      cells: [
-        { text: 'Available', font: documentFonts.body, size: documentSizes.tableBody },
-        { text: 'Unavailable', font: documentFonts.body, size: documentSizes.tableBody },
-      ],
+      // Both words a Color's Status can read, so the column fits whichever the row shows.
+      cells: ([true, false] as const).map((isAvailable) => ({
+        text: colorStatusLabel(isAvailable),
+        font: documentFonts.body,
+        size: documentSizes.tableBody,
+      })),
     },
   ]);
 
@@ -119,9 +134,7 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
     columns[1],
     documentInsets.cell,
     swatch,
-    colors.map((color) => [
-      { text: color.name, font: documentFonts.body, size: documentSizes.tableBody },
-    ])
+    colors.map((color, index) => [CELL_OF[1](color, index)])
   );
 
   colors.forEach((color, index) => {
@@ -133,45 +146,29 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
     // The Color cell is the swatch and the name, on the column's one geometry.
     drawSwatch(doc, colorCell.tileX, rowTop + (rowHeight - swatch.height) / 2, color.hex_code);
 
-    const ink = color.is_available ? documentColours.textDark : documentColours.unavailableInk;
+    // A Color withheld from sale is set in the muted ink; the Status word keeps its own ink,
+    // because there the word is the state — no fill, no border, no pill.
+    const ink =
+      color.is_available === 1 ? documentColours.textDark : documentColours.unavailableInk;
+    const statusInk =
+      color.is_available === 1 ? documentStatusInk.available : documentStatusInk.unavailable;
 
-    doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(ink);
-    drawCellText(doc, String(index + 1), columns[0].x + documentInsets.cell, rowTop, rowHeight, {
-      width: columns[0].w - padX,
-      align: columns[0].align,
-      height: cellHeight,
-      ellipsis: true,
-    });
+    for (let c = 0; c < CELL_OF.length; c++) {
+      const cell = CELL_OF[c](color, index);
+      const column = columns[c];
+      // The Color column carries the swatch, so its text box is the one the swatch's geometry
+      // set; every other cell starts at its own column's inset.
+      const textX = c === 1 ? colorCell.textX : column.x + documentInsets.cell;
+      const width = c === 1 ? colorCell.textW : column.w - padX;
 
-    doc.font(documentFonts.body).fontSize(documentSizes.tableBody).fillColor(ink);
-    drawCellText(doc, color.name, colorCell.textX, rowTop, rowHeight, {
-      width: colorCell.textW,
-      align: columns[1].align,
-      height: cellHeight,
-      ellipsis: true,
-    });
-
-    doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(ink);
-    drawCellText(doc, color.hex_code.toUpperCase(), columns[2].x + documentInsets.cell, rowTop, rowHeight, {
-      width: columns[2].w - padX,
-      align: columns[2].align,
-      height: cellHeight,
-      ellipsis: true,
-    });
-
-    // A status is a word in colour: no fill, no border, no pill.
-    doc
-      .font(documentFonts.body)
-      .fontSize(documentSizes.tableBody)
-      .fillColor(color.is_available ? documentStatusInk.available : documentStatusInk.unavailable);
-    drawCellText(
-      doc,
-      color.is_available ? 'Available' : 'Unavailable',
-      columns[3].x + documentInsets.cell,
-      rowTop,
-      rowHeight,
-      { width: columns[3].w - padX, align: columns[3].align, height: cellHeight, ellipsis: true }
-    );
+      doc.font(cell.font).fontSize(cell.size).fillColor(c === 3 ? statusInk : ink);
+      drawCellText(doc, cell.text, textX, rowTop, rowHeight, {
+        width,
+        height: cellHeight,
+        align: column.align,
+        ellipsis: true,
+      });
+    }
 
     drawRowBand(doc, rowTop, rowHeight, columns);
     rowTop += rowHeight;

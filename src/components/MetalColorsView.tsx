@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
+import { colorStatusLabel } from '../../shared/productColor.ts';
 import { useReorderableList } from '../hooks/useReorderableList';
 import type { MetalColor } from '../types';
 import { apiFetch } from '../utils/api';
@@ -141,7 +142,7 @@ export function MetalColorsView({
       onSaved(data);
       onNotify(
         'success',
-        next ? `${color.name} is now Available.` : `${color.name} marked Unavailable.`
+        next ? `${color.name} is now ${colorStatusLabel(true)}.` : `${color.name} marked ${colorStatusLabel(false)}.`
       );
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Availability update failed.');
@@ -297,9 +298,11 @@ export function MetalColorsView({
                       </td>
                       <td className="px-4 py-3 text-left">
                         {unavailable ? (
-                          <span className="ui-badge-unavailable">Unavailable</span>
+                          <span className="ui-badge-unavailable">
+                            {colorStatusLabel(false)}
+                          </span>
                         ) : (
-                          <span className="ui-badge-available">Available</span>
+                          <span className="ui-badge-available">{colorStatusLabel(true)}</span>
                         )}
                       </td>
                       {canManage && (

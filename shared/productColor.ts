@@ -48,3 +48,8 @@ export function productColorsLabel(product: ProductColorChoice): string {
   if (count === 0) return 'No colors';
   return count === 1 ? '1 color' : `${count} colors`;
 }
+
+/** The word a Color's own Status reads, on the Colors table and in the printed catalog alike. */
+export function colorStatusLabel(isAvailable: boolean): 'Available' | 'Unavailable' {
+  return isAvailable ? 'Available' : 'Unavailable';
+}

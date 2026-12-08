@@ -86,7 +86,7 @@ interface CopyQuoteApiResponse {
     /** Null when the Product is Fixed Price: such a Line has no quantity to carry. */
     quantity: number | null;
     note: string;
-    productIssue: 'unavailable' | 'deleted' | null;
+    productIssue: 'unavailable' | 'deleted' | 'no-colors' | null;
     colorIssue: 'unavailable' | 'deleted' | null;
     fallbackProductName: string;
     fallbackColorName: string;
@@ -99,7 +99,7 @@ interface CopyQuoteApiResponse {
       color_id: number | null;
       quantity: number | null;
       in_total: boolean;
-      productIssue: 'unavailable' | 'deleted' | null;
+      productIssue: 'unavailable' | 'deleted' | 'no-colors' | null;
       fallbackProductName: string;
       fallbackColorName: string;
     }>;

@@ -3,7 +3,7 @@ import { DOWN_PAYMENT_PCTS } from '../../shared/downPayment.ts';
 import { todayIsoDate } from '../../shared/format.ts';
 import { SENIOR_DISCOUNT_PCTS } from '../../shared/seniorDiscount.ts';
 import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
-import { offeredColors } from '../../shared/productColor.ts';
+import { offeredColors, quotableColors } from '../../shared/productColor.ts';
 import { resolveCopiedSize } from '../../shared/size.ts';
 import { productUnit } from '../../shared/unit.ts';
 import { type AuthenticatedRequest, requireAuth, requirePermission } from '../auth.ts';
@@ -354,15 +354,18 @@ export function createQuoteRouter(): Router {
           : undefined;
 
         const productOk = Boolean(prod && prod.is_available === 1);
-        const offered = prod
-          ? offeredColors(
-              {
-                all_colors: prod.all_colors,
-                color_ids: colorIdsByProduct.get(prod.id) ?? [],
-              },
-              catalogColors
-            )
-          : [];
+        const colorChoice = prod
+          ? { all_colors: prod.all_colors, color_ids: colorIdsByProduct.get(prod.id) ?? [] }
+          : null;
+        const offered = colorChoice ? offeredColors(colorChoice, catalogColors) : [];
+        // A Product that offers Colors and has none Available sells nothing a Line could carry,
+        // so a Line that still names it comes back flagged rather than looking ready: the
+        // Product is Available itself, which is why the catalog filter alone says "ok".
+        const noAvailableColors = Boolean(
+          colorChoice &&
+            offered.length > 0 &&
+            quotableColors(colorChoice, catalogColors).length === 0
+        );
         // A Product that offers no Colors carries none, so its Line has nothing to re-resolve;
         // one that offers Colors keeps only a Color still on offer and still sold.
         const colorOk =
@@ -394,8 +397,16 @@ export function createQuoteRouter(): Router {
           // Price has no quantity to carry, so the Line comes back without one.
           quantity: prod && productUnit(prod) === null ? null : old.quantity,
           note: old.note ?? '',
-          productIssue: productOk ? null : prod ? 'unavailable' : 'deleted',
-          colorIssue: colorOk ? null : color ? 'unavailable' : 'deleted',
+          productIssue: !prod
+            ? 'deleted'
+            : !productOk
+              ? 'unavailable'
+              : noAvailableColors
+                ? 'no-colors'
+                : null,
+          // A Product with no Color to sell leaves nothing to re-resolve, so the Line is not
+          // also told to pick one: the Product's own sentence is the whole answer (ADR-0013).
+          colorIssue: noAvailableColors ? null : colorOk ? null : color ? 'unavailable' : 'deleted',
           fallbackProductName: old.product_name,
           fallbackColorName: old.color_name,
           fallbackColorHex: old.color_hex,

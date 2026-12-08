@@ -10,7 +10,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { DOWN_PAYMENT_PCTS, formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { lineTotalCents } from '../../shared/lineTotal.ts';
 import { soleMaterialTypeName } from '../../shared/materialType.ts';
-import { offeredColors } from '../../shared/productColor.ts';
+import { noAvailableColorsReason, offeredColors, quotableColors } from '../../shared/productColor.ts';
 import { isPreview, productStatus, productStatusLabel, type ProductStatus } from '../../shared/preview.ts';
 import {
   REPEATED_COMPONENT_REASON,
@@ -163,7 +163,14 @@ export function CustomerQuoteView({
 
   // A Preview — a Product with no Material Types — has nothing to price a Line from, so it
   // never reaches the picker. It becomes selectable as soon as its first Material Type is saved.
-  const availableProducts = products.filter((p) => p.is_available === 1 && !isPreview(p.materials));
+  // A Product that offers Colors and has none Available is left out the same way: there is no
+  // Color a Line could choose, so it cannot be quoted (ADR-0013).
+  const availableProducts = products.filter(
+    (p) =>
+      p.is_available === 1 &&
+      !isPreview(p.materials) &&
+      (offeredColors(p, colors).length === 0 || quotableColors(p, colors).length > 0)
+  );
   // A Color is offered by the Product that sells it, so the catalog list is read through each
   // Product's own offer rather than handed to every row whole (ADR-0009).
   const availableColors = useMemo(() => colors.filter((c) => c.is_available === 1), [colors]);
@@ -266,8 +273,15 @@ export function CustomerQuoteView({
       color && product && colorOptions.some((option) => option.id === color.id)
     );
 
+    // A Product that offers Colors but has none Available has nothing a Line could choose, so it
+    // cannot be quoted at all — the row reports that as the Product's issue, not as a Color to go
+    // and pick (ADR-0013).
+    const colorsAllUnavailable = product
+      ? offeredColors(product, colors).length > 0 && colorOptions.length === 0
+      : false;
+
     // A Preview has nothing to quote from, so it is never usable, however much stock it has.
-    const productUsable = productAvailable && !productIsPreview;
+    const productUsable = productAvailable && !productIsPreview && !colorsAllUnavailable;
     const hasProductIssue = Boolean(item.productIssue) || (item.product_id !== null && !productUsable);
     const hasColorIssue =
       Boolean(item.colorIssue) ||
@@ -407,6 +421,7 @@ export function CustomerQuoteView({
       productAvailable,
       productIsPreview,
       productUsable,
+      colorsAllUnavailable,
       colorAvailable,
       colorOptions,
       colorRequired,
@@ -418,7 +433,7 @@ export function CustomerQuoteView({
       components,
       componentsTotalCents,
     };
-  }), [draft.items, productById, colorById, availableColors]);
+  }), [draft.items, productById, colorById, colors, availableColors]);
 
   const grandTotalCents = computedRows.reduce(
     (acc, r) => acc + r.lineTotalCents + r.componentsTotalCents,
@@ -913,6 +928,10 @@ export function CustomerQuoteView({
                                     no material types — a Preview cannot be quoted. Please select a
                                     replacement.
                                   </>
+                                ) : row.colorsAllUnavailable || item.productIssue === 'no-colors' ? (
+                                  // The server's own sentence, so the row says before the attempt
+                                  // what issuing the Line would say after it (ADR-0013).
+                                  <>{noAvailableColorsReason(product?.name ?? item.fallbackProductName ?? '')}</>
                                 ) : (
                                   <>
                                     Product &ldquo;{item.fallbackProductName}&rdquo; is no longer
@@ -1102,7 +1121,7 @@ export function CustomerQuoteView({
                           {showColorStage ? (
                             !row.colorRequired && !row.hasColorIssue ? (
                               <span className="block text-xs text-slate-400">
-                                No colors defined
+                                {row.colorsAllUnavailable ? 'No available colors' : 'No colors defined'}
                               </span>
                             ) : (
                             <div className="space-y-2">

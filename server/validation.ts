@@ -3,7 +3,7 @@ import { todayIsoDate } from '../shared/format.ts';
 import { normalizeHexStrict } from '../shared/hex.ts';
 import { lineTotalCents } from '../shared/lineTotal.ts';
 import { isPreview } from '../shared/preview.ts';
-import { offeredColors } from '../shared/productColor.ts';
+import { noAvailableColorsReason, offeredColors, quotableColors } from '../shared/productColor.ts';
 import {
   type ComponentVariant,
   repeatedComponentMessage,
@@ -211,10 +211,10 @@ function createLinePricer(requireAvailable: boolean) {
     const productColorIds = (getProductColorIds.all(product.id) as Array<{ color_id: number }>).map(
       (row) => row.color_id
     );
-    const offered = offeredColors(
-      { all_colors: product.all_colors, color_ids: productColorIds },
-      getColors.all() as MetalColorRow[]
-    );
+    const colorChoice = { all_colors: product.all_colors, color_ids: productColorIds };
+    const catalogColors = getColors.all() as MetalColorRow[];
+    const offered = offeredColors(colorChoice, catalogColors);
+    const quotable = quotableColors(colorChoice, catalogColors);
     const color =
       colorId === null ? undefined : (getColor.get(colorId) as MetalColorRow | undefined);
 
@@ -224,6 +224,11 @@ function createLinePricer(requireAvailable: boolean) {
           `Product "${product.name}" offers no colors, so its line cannot carry one.`
         );
       }
+    } else if (quotable.length === 0) {
+      // A Product that offers Colors and has none left to sell cannot be quoted at all: there
+      // is no Color a Line could carry, and asking for one would ask for something the catalog
+      // does not have (ADR-0013).
+      throw new ValidationError(noAvailableColorsReason(product.name));
     } else {
       if (!color) {
         throw new ValidationError(

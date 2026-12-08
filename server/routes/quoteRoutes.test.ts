@@ -1486,3 +1486,137 @@ describe("a quote records the workstation's day", () => {
     expect(issued.body.quote.quote_number.startsWith(`${todayIsoDate().slice(0, 4)}-`)).toBe(true);
   });
 });
+
+// A Product that offers Colors and has none Available cannot be quoted at all (ADR-0013): there
+// is no Color a Line could carry, so the server refuses it in one sentence naming the Product,
+// a Copied Quote comes back flagged, and a Product offering no Colors at all stays quotable.
+describe('a Product whose offered Colors are all Unavailable', () => {
+  /** A Product that offers exactly the one Color given to it, and no other. */
+  async function productOfferingOnly(
+    cookie: string,
+    name: string,
+    colorId: number
+  ): Promise<{ productId: number; sizeId: number }> {
+    const form = new FormData();
+    form.append('name', name);
+    form.append('all_colors', 'false');
+    form.append('colors', JSON.stringify([colorId]));
+    form.append(
+      'materials',
+      JSON.stringify([
+        { name: 'Aluminum', sizes: [{ price_per_lf_cents: 500, gauge: '26', width_in: 5, length_ft: 5 }] },
+      ])
+    );
+    const created = await api('/products', { method: 'POST', form, cookie });
+    expect(created.status).toBe(201);
+    return {
+      productId: created.body.id as number,
+      sizeId: created.body.materials[0].sizes[0].id as number,
+    };
+  }
+
+  async function withdrawColor(cookie: string, colorId: number): Promise<void> {
+    const withdrawn = await api(`/colors/${colorId}/availability`, {
+      method: 'PATCH',
+      cookie,
+      body: { is_available: false },
+    });
+    expect(withdrawn.status).toBe(200);
+  }
+
+  it('is refused when issued, in one sentence naming the Product and the reason', async () => {
+    const cookie = await login('admin', 'admin');
+    const color = await api('/colors', {
+      method: 'POST',
+      cookie,
+      body: { name: 'Withdrawn White', hex_code: '#f2f2f2' },
+    });
+    expect(color.status).toBe(201);
+    const { productId, sizeId } = await productOfferingOnly(
+      cookie,
+      'Withdrawn Fascia',
+      color.body.id as number
+    );
+    await withdrawColor(cookie, color.body.id as number);
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        customer_name: 'Withdrawn Customer',
+        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, quantity: 5 }],
+      },
+    });
+
+    expect(issued.status).toBe(400);
+    expect(issued.body.error).toBe(
+      'Product "Withdrawn Fascia" offers no available colors, so it cannot be quoted right now.'
+    );
+  });
+
+  it('still lets a Product that offers no Colors be quoted without one', async () => {
+    const cookie = await login('admin', 'admin');
+    const form = new FormData();
+    form.append('name', 'No Colors Fascia');
+    form.append('all_colors', 'false');
+    form.append(
+      'materials',
+      JSON.stringify([
+        { name: 'Aluminum', sizes: [{ price_per_lf_cents: 500, gauge: '26', width_in: 5, length_ft: 5 }] },
+      ])
+    );
+    const created = await api('/products', { method: 'POST', form, cookie });
+    expect(created.status).toBe(201);
+    const productId = created.body.id as number;
+    const sizeId = created.body.materials[0].sizes[0].id as number;
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        customer_name: 'No Colors Customer',
+        items: [{ product_id: productId, material_type: 'Aluminum', size_id: sizeId, quantity: 5 }],
+      },
+    });
+
+    expect(issued.status).toBe(201);
+    expect(issued.body.items[0]).toMatchObject({ color_name: '', color_hex: '' });
+  });
+
+  it('comes back flagged from a Copied Quote instead of looking ready', async () => {
+    const cookie = await login('admin', 'admin');
+    const color = await api('/colors', {
+      method: 'POST',
+      cookie,
+      body: { name: 'Withdrawn Bronze', hex_code: '#8c7853' },
+    });
+    expect(color.status).toBe(201);
+    const colorId = color.body.id as number;
+    const { productId, sizeId } = await productOfferingOnly(cookie, 'Withdrawn Copied Fascia', colorId);
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        customer_name: 'Copied Customer',
+        items: [
+          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 5 },
+        ],
+      },
+    });
+    expect(issued.status).toBe(201);
+
+    await withdrawColor(cookie, colorId);
+    const copied = await api(`/quotes/${issued.body.quote.id}/copy`, { method: 'POST', cookie });
+
+    expect(copied.status).toBe(200);
+    // The Product is still Available, so the catalog filter alone would say "ok" — the flag is
+    // what tells the draft there is no Color left to choose and the Line must be replaced.
+    expect(copied.body.items[0]).toMatchObject({
+      product_id: productId,
+      productIssue: 'no-colors',
+      color_id: null,
+      colorIssue: null,
+    });
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { offeredColors, productColorsLabel } from './productColor.ts';
+import { noAvailableColorsReason, offeredColors, productColorsLabel, quotableColors } from './productColor.ts';
 
 const colors = [
   { id: 1, name: 'White' },
@@ -22,6 +22,32 @@ describe('offeredColors', () => {
 
   it('ignores a Color the catalog no longer holds', () => {
     expect(offeredColors({ all_colors: 0, color_ids: [2, 99] }, colors).map((c) => c.id)).toEqual([2]);
+  });
+});
+
+describe('quotableColors', () => {
+  const stocked = [
+    { id: 1, name: 'White', is_available: 1 },
+    { id: 2, name: 'Charcoal', is_available: 0 },
+    { id: 3, name: 'Bronze', is_available: 1 },
+  ];
+
+  it('is the offer, less the Colors that are Unavailable', () => {
+    expect(quotableColors({ all_colors: 1, color_ids: [] }, stocked).map((c) => c.id)).toEqual([1, 3]);
+    expect(quotableColors({ all_colors: 0, color_ids: [1, 2] }, stocked).map((c) => c.id)).toEqual([1]);
+  });
+
+  it('is empty when every Color offered is Unavailable, though colors are still offered', () => {
+    expect(offeredColors({ all_colors: 0, color_ids: [2] }, stocked).map((c) => c.id)).toEqual([2]);
+    expect(quotableColors({ all_colors: 0, color_ids: [2] }, stocked)).toEqual([]);
+  });
+});
+
+describe('noAvailableColorsReason', () => {
+  it('names the Product once, and says it cannot be quoted right now', () => {
+    expect(noAvailableColorsReason('Fascia')).toBe(
+      'Product "Fascia" offers no available colors, so it cannot be quoted right now.'
+    );
   });
 });
 

@@ -109,7 +109,8 @@ export interface QuoteDraftItem {
    * Component never carries its own (ADR-0006).
    */
   components: QuoteDraftComponent[];
-  productIssue?: 'unavailable' | 'deleted' | null;
+  /** What a Copied Quote found: `no-colors` when every Color the Product offers is Unavailable. */
+  productIssue?: 'unavailable' | 'deleted' | 'no-colors' | null;
   colorIssue?: 'unavailable' | 'deleted' | null;
   fallbackProductName?: string;
   fallbackColorName?: string;
@@ -130,9 +131,10 @@ export interface QuoteDraftComponent {
   in_total: boolean;
   /**
    * What a Copied Quote found in the catalog: `unavailable` or `deleted` for a Product it
-   * could no longer re-link. Null or absent when the Product came across as it stood.
+   * could no longer re-link, `no-colors` for one whose offered Colors are all Unavailable.
+   * Null or absent when the Product came across as it stood.
    */
-  productIssue?: 'unavailable' | 'deleted' | null;
+  productIssue?: 'unavailable' | 'deleted' | 'no-colors' | null;
   /** The name and Color a Copied Quote was sold under, kept when the catalog has lost them. */
   fallbackProductName?: string;
   fallbackColorName?: string;

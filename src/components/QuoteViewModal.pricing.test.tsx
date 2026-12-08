@@ -1,0 +1,230 @@
+/**
+ * @vitest-environment jsdom
+ *
+ * The Issued Quote window, read back at the prices it was issued at.
+ *
+ * The window shows an archive, not a catalog: every figure comes from the stored row, so the
+ * test hands it rows whose prices no current catalog holds and checks the screen still adds up
+ * to what was issued — including the Components, their own Units and their Include in Price.
+ */
+
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { IssuedQuoteDetail, IssuedQuoteItem } from '../types';
+import { QuoteViewModal } from './QuoteViewModal';
+
+afterEach(cleanup);
+
+let nextId = 1;
+
+/** An archived row, with everything the window reads stated. */
+function archived(over: Partial<IssuedQuoteItem> & Pick<IssuedQuoteItem, 'product_name'>): IssuedQuoteItem {
+  return {
+    id: nextId++,
+    quote_id: 7,
+    source_product_id: null,
+    source_color_id: null,
+    product_image_path: null,
+    material_type: null,
+    width_in: null,
+    gauge: null,
+    length_ft: null,
+    color_name: '',
+    color_hex: '',
+    product_price_per_lf_cents: 0,
+    color_price_per_lf_cents: 0,
+    combined_price_per_lf_cents: 0,
+    unit: 'lf',
+    quantity: null,
+    note: null,
+    line_total_cents: 0,
+    parent_item_id: null,
+    in_total: 1,
+    ...over,
+  };
+}
+
+/** A quote as the archive holds it: five Products and the three parts supplied with them. */
+function issuedQuote(): IssuedQuoteDetail {
+  const fascia = archived({
+    id: 101,
+    product_name: 'Fascia',
+    material_type: 'Aluminum',
+    width_in: 5,
+    gauge: '26',
+    length_ft: 10,
+    color_name: 'Charcoal Slate',
+    color_hex: '#36414C',
+    combined_price_per_lf_cents: 700,
+    quantity: 12.5,
+    line_total_cents: 8750,
+  });
+  const bracketsCharged = archived({
+    id: 102,
+    product_name: 'Brackets',
+    material_type: 'Steel',
+    color_name: 'Charcoal Slate',
+    color_hex: '#36414C',
+    combined_price_per_lf_cents: 125,
+    unit: 'qty',
+    quantity: 40,
+    line_total_cents: 5000,
+    parent_item_id: 101,
+    in_total: 1,
+  });
+  const bracketsFree = archived({
+    id: 103,
+    product_name: 'Brackets',
+    material_type: 'Steel',
+    color_name: 'Galvalume Silver',
+    color_hex: '#B8C2CC',
+    combined_price_per_lf_cents: 125,
+    unit: 'qty',
+    quantity: 12,
+    line_total_cents: 1500,
+    parent_item_id: 101,
+    in_total: 0,
+  });
+  const installation = archived({
+    id: 104,
+    product_name: 'Installation',
+    material_type: 'Standard',
+    color_name: 'Charcoal Slate',
+    color_hex: '#36414C',
+    combined_price_per_lf_cents: 25_000,
+    unit: null,
+    quantity: null,
+    line_total_cents: 25_000,
+    parent_item_id: 101,
+    in_total: 1,
+  });
+
+  return {
+    quote: {
+      id: 7,
+      quote_number: '2026-0009',
+      quote_date: '2026-03-15',
+      customer_name: 'Maple Ridge Contracting',
+      seller_name: 'Adel',
+      down_payment_pct: 40,
+      senior_discount_pct: 20,
+      total_cents: 55_292,
+      created_by: 'admin',
+      created_at: '2026-03-15T12:00:00.000Z',
+    },
+    items: [
+      fascia,
+      bracketsCharged,
+      bracketsFree,
+      installation,
+      archived({
+        id: 105,
+        product_name: 'Downpipes',
+        material_type: 'Metal',
+        color_name: 'Charcoal Slate',
+        color_hex: '#36414C',
+        combined_price_per_lf_cents: 900,
+        quantity: 20,
+        line_total_cents: 18_000,
+      }),
+      archived({
+        id: 106,
+        product_name: 'Steel Plate',
+        material_type: 'Steel',
+        color_name: 'Charcoal Slate',
+        color_hex: '#36414C',
+        combined_price_per_lf_cents: 250,
+        unit: 'lbs',
+        quantity: 7.5,
+        line_total_cents: 1875,
+      }),
+    ],
+  };
+}
+
+function renderQuote(detail: IssuedQuoteDetail = issuedQuote()) {
+  const onClose = vi.fn();
+  const onCopyToNewQuote = vi.fn();
+  const { container } = render(
+    <QuoteViewModal detail={detail} onClose={onClose} onCopyToNewQuote={onCopyToNewQuote} />
+  );
+  return { container, onClose, onCopyToNewQuote };
+}
+
+describe('the Issued Quote window, priced', () => {
+  it('shows every archived row at its issued Price, Quantity and Total', () => {
+    const { container } = renderQuote();
+
+    // The header states who and on what terms, including the Down Payment share.
+    expect(screen.getByText('Maple Ridge Contracting')).toBeInTheDocument();
+    expect(screen.getByText('2026-03-15')).toBeInTheDocument();
+    expect(screen.getByText('Adel')).toBeInTheDocument();
+    expect(screen.getByText('40%')).toBeInTheDocument();
+    // The number is stated in the window's bar and again on the sheet beneath it.
+    expect(screen.getAllByText('2026-0009')).toHaveLength(2);
+    expect(
+      screen.getByText('Immutable snapshot issued on 2026-03-15.')
+    ).toBeInTheDocument();
+
+    const fasciaRow = screen.getByText('Fascia').closest('tr')!;
+    expect(within(fasciaRow).getByText('Aluminum (26 ga 5" x 10\')')).toBeInTheDocument();
+    expect(within(fasciaRow).getByText('$7.00')).toBeInTheDocument();
+    expect(within(fasciaRow).getByText('12.5 lf')).toBeInTheDocument();
+    expect(within(fasciaRow).getByText('$87.50')).toBeInTheDocument();
+
+    const downpipesRow = screen.getByText('Downpipes').closest('tr')!;
+    expect(within(downpipesRow).getByText('20 lf')).toBeInTheDocument();
+    expect(within(downpipesRow).getByText('$180.00')).toBeInTheDocument();
+
+    const plateRow = screen.getByText('Steel Plate').closest('tr')!;
+    expect(within(plateRow).getByText('7.5 lbs')).toBeInTheDocument();
+    expect(within(plateRow).getByText('$18.75')).toBeInTheDocument();
+
+    // The bar, from the stored total and the stored percentage: 20% of $552.92 is $110.58
+    // off, leaving $442.34.
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).toContain('Grand Total:$552.92');
+    expect(dialog.textContent).toContain('(-20%):$442.34');
+    // The window reads the archive, so nothing recomputes the line to another figure.
+    expect(container.textContent).not.toContain('$112.50');
+  });
+
+  it('shows a Component under its Product, at its own Unit and its own Include in Price', () => {
+    renderQuote();
+
+    const parts = screen.getAllByText('Brackets');
+    expect(parts).toHaveLength(2);
+    const charged = parts[0].closest('tr')!;
+    const free = parts[1].closest('tr')!;
+
+    // 40 pieces at $1.25, charged on top of the Fascia.
+    expect(within(charged).getByText('40 pcs')).toBeInTheDocument();
+    expect(within(charged).getByText('$1.25')).toBeInTheDocument();
+    expect(within(charged).getByText('$50.00')).toBeInTheDocument();
+    expect(within(charged).getByText('Included in price')).toBeInTheDocument();
+
+    // 12 pieces, supplied inside the Fascia's Price: its own figure is stored, and stated as
+    // excluded so it never reads as money someone forgot to add.
+    expect(within(free).getByText('12 pcs')).toBeInTheDocument();
+    expect(within(free).getByText('$15.00')).toBeInTheDocument();
+    expect(within(free).getByText('Not included in price')).toBeInTheDocument();
+
+    // A Fixed Price part has no quantity to state and is charged once.
+    const installationRow = screen.getByText('Installation').closest('tr')!;
+    expect(within(installationRow).getByText('—')).toBeInTheDocument();
+    // A Fixed Price row prints its Price and its Total as the same figure, twice.
+    expect(within(installationRow).getAllByText('$250.00')).toHaveLength(2);
+    expect(within(installationRow).getByText('Included in price')).toBeInTheDocument();
+  });
+
+  it('closes and copies the quote it is showing', () => {
+    const { onClose, onCopyToNewQuote } = renderQuote();
+
+    fireEvent.click(screen.getByRole('button', { name: /copy to new quote/i }));
+    expect(onCopyToNewQuote).toHaveBeenCalledWith(7);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

@@ -17,6 +17,7 @@ import { formatCAD, splitCAD, todayIsoDate } from '../shared/format.ts';
 import { formatDownPaymentPct } from '../shared/downPayment.ts';
 import { type GrandTotalLine, seniorDiscountLines } from '../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../shared/size.ts';
+import { footerQuantityLines } from '../shared/quoteFooter.ts';
 import {
   formatLineQuantity,
   formatQuantityTotals,
@@ -896,11 +897,10 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   // block — the room above was reserved with the last Line, so it is drawn here, whole.
   // ------------------------------------------------------------------
   // What the bar says about the table: how many items it holds, and the Units their quantities
-  // were billed in — never added across those Units.
+  // were billed in — never added across those Units, and read from the same rule the quote's own
+  // footer reads (shared/quoteFooter), so the screen and the page never disagree.
   const itemCount = `${productNumber} item(s)`;
-  const unitTotalsText = formatQuantityTotals(
-    quote.items.map((it) => ({ quantity: it.quantity, unit: it.unit }))
-  );
+  const unitTotalsText = formatQuantityTotals(footerQuantityLines(quote.items));
 
   const bar: DocumentTotalsBar = {
     // The count is of Products: a Component is a part of the Line above it, not an item, while

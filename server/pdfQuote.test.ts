@@ -487,6 +487,34 @@ describe('the Customer Quote / Invoice', () => {
     expect(page).not.toContain('15 pcs');
   });
 
+  it("counts a Component's own quantity in the bar, in the Unit the part bills in", async () => {
+    // The bar reads the lines the way the quote's own footer does (shared/quoteFooter): a part
+    // is supplied like any other, so its pieces stand beside the Product's feet rather than
+    // vanishing from the summary.
+    const pdf = await buildSingleQuotePdf(
+      quote({
+        items: [
+          item(0, { quantity: 12, unit: 'lf', line_total_cents: 7_200 }),
+          item(1, {
+            product_name: 'Brackets',
+            component: true,
+            in_total: 1,
+            unit: 'qty',
+            quantity: 6,
+            combined_price_per_lf_cents: 250,
+            line_total_cents: 1_500,
+          }),
+        ],
+        total_cents: 8_700,
+      })
+    );
+    const page = printedText(pdf).join('\n');
+
+    // The count stays a count of Products: the part rides under the Line above it.
+    expect(page).toContain('1 item(s)');
+    expect(page).toContain('12 lf · 6 pcs');
+  });
+
   it('prints a Line sold by the pound as a weight, and totals pounds on their own', async () => {
     // A price per lb is written per lb wherever a Price is (ADR-0011), and a weight is added
     // to a weight — never to a length or a count.

@@ -537,13 +537,19 @@ export function requireAdmin(req: AuthenticatedRequest, res: Response, next: Nex
   next();
 }
 
-export function requirePermission(...anyOfOrAll: PermissionKey[]) {
+/**
+ * Every permission named must be held. Two keys are not an either/or: an export is gated on the
+ * permission to see what is exported as well as on `exports`, so `exports` alone can never hand
+ * someone a catalogue or a quote register they may not read. A route that genuinely accepts
+ * either of two permissions wants `requireAnyPermission` below.
+ */
+export function requirePermission(...allOf: PermissionKey[]) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
     if (!req.authUser) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
     }
-    const ok = anyOfOrAll.every((perm) => userHasPermission(req.authUser!, perm));
+    const ok = allOf.every((perm) => userHasPermission(req.authUser!, perm));
     if (!ok) {
       res.status(403).json({ error: 'You do not have permission to perform this action.' });
       return;
@@ -552,6 +558,11 @@ export function requirePermission(...anyOfOrAll: PermissionKey[]) {
   };
 }
 
+/**
+ * Any one of the permissions named is enough — for a resource two different screens reach, where
+ * holding either permission makes the answer legitimate. Contrast `requirePermission`, which
+ * holds the caller to every key.
+ */
 export function requireAnyPermission(...anyOf: PermissionKey[]) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
     if (!req.authUser) {

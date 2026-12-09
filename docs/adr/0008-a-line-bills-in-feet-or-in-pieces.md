@@ -1,6 +1,6 @@
 # A Line bills in linear feet or in pieces
 
-_Superseded in part by [ADR-0011](./0011-a-product-declares-its-unit.md): the Unit belongs to the Product now, and a Line chooses nothing._
+_Superseded in part by [ADR-0011](./0011-a-product-declares-its-unit.md): the Unit belongs to the Product now, and a Line chooses nothing. The footer clause below is superseded by [ADR-0015](./0015-the-footer-totals-take-a-component-like-any-other-line.md): the unit totals count a Component like any other Line._
 
 Every **Line** used to be footage, and every **Price** was per linear foot. Products that are counted rather than measured — brackets, elbows, fittings, and the **Components** that come with a fascia — could not be quoted without inventing a length. The **Unit** is now chosen per **Line**, defaulting to linear feet, and the quote's LINEAR FEET column becomes LINEAR FEET / QTY.
 

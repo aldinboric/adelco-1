@@ -1,7 +1,7 @@
 import { Trash2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { soleMaterialTypeName } from '../../shared/materialType.ts';
-import { offeredColors } from '../../shared/productColor.ts';
+import { offeredColors, offersNoAvailableColors } from '../../shared/productColor.ts';
 import { productStatus, type ProductStatus } from '../../shared/preview.ts';
 import {
   componentRowName,
@@ -21,7 +21,7 @@ import { componentNameLabel } from '../utils/components';
  * to the Product without being chosen — and the Product's declared Components (ADR-0005) are
  * offered through the add control. Every row it confirms is a Component priced from its own
  * Material Type and Size, and billed in its own Product's Unit (ADR-0011). A declared part
- * that has gone Unavailable or become a Preview
+ * that has gone Unavailable, become a Preview, or offers no Color it can still be sold in
  * stays in the list, disabled with its reason: hiding it would make an incomplete kit look
  * complete.
  */
@@ -85,16 +85,22 @@ function rowFromDraft(component: QuoteDraftComponent): ComponentRowDraft {
   };
 }
 
-/** Where a row's part stands; `undeclared` when the catalog no longer offers it to this Product. */
-type ComponentRowStatus = ProductStatus | 'undeclared';
+/**
+ * Where a row's part stands; `undeclared` when the catalog no longer offers it to this Product,
+ * and `no-colors` when it offers Colors it can be sold in none of (ADR-0013).
+ */
+type ComponentRowStatus = ProductStatus | 'undeclared' | 'no-colors';
 
 function rowStatus(
   row: ComponentRowDraft,
-  productById: Map<number, MetalProduct>
+  productById: Map<number, MetalProduct>,
+  colors: readonly MetalColor[]
 ): ComponentRowStatus {
   const product = row.productId === null ? undefined : productById.get(row.productId);
   if (!product) return 'undeclared';
-  return productStatus(product.materials, product.is_available === 1);
+  const status = productStatus(product.materials, product.is_available === 1);
+  if (status !== 'available') return status;
+  return offersNoAvailableColors(product, colors) ? 'no-colors' : 'available';
 }
 
 /** What the row's part is called, however the catalog still knows it. */
@@ -108,6 +114,7 @@ const ROW_STATUS_REASON: Record<ComponentRowStatus, string | null> = {
   undeclared: 'No longer declared — remove it, or declare it again in Products',
   preview: 'Preview — no Material Types, so nothing to price it from',
   unavailable: 'Unavailable — not sold right now',
+  'no-colors': 'No available colors — every Color it offers is withheld',
   available: null,
 };
 
@@ -169,13 +176,15 @@ export function QuoteComponentsModal({
   /** Why the catalog says this part cannot be added, or null when it can. */
   const disabledReasonFor = (row: ComponentRowDraft, index: number): string | null => {
     const rowName = componentRowName(index + 1, componentName(row, productById));
-    switch (rowStatus(row, productById)) {
+    switch (rowStatus(row, productById, colors)) {
       case 'undeclared':
         return `${rowName}: no longer declared as a component of this product, so it cannot be added. Remove it.`;
       case 'preview':
         return `${rowName}: a Preview has no Material Types to price it from, so it cannot be added. Remove it, or complete it in Products first.`;
       case 'unavailable':
         return `${rowName}: Unavailable, so it cannot be added. Remove it from the window, or make it available again.`;
+      case 'no-colors':
+        return `${rowName}: offers no available colors, so it cannot be added. Remove it from the window, or make one of its Colors available again.`;
       case 'available':
         return null;
     }
@@ -293,7 +302,7 @@ export function QuoteComponentsModal({
                     const product =
                       row.productId === null ? undefined : productById.get(row.productId);
                     const name = componentName(row, productById);
-                    const status = rowStatus(row, productById);
+                    const status = rowStatus(row, productById, colors);
                     const disabled = status !== 'available';
                     const materials = product?.materials ?? [];
                     const material = materials.find((m) => m.name === row.materialType.trim()) ?? null;
@@ -364,7 +373,11 @@ export function QuoteComponentsModal({
 
                         <td className="px-3 py-2 align-middle text-left">
                           {rowColorOptions(row).length === 0 ? (
-                            <span className="block text-xs text-slate-400">No colors defined</span>
+                            <span className="block text-xs text-slate-400">
+                              {/* Offering Colors with none of them sold is not the same as
+                                  offering none: the row says which (ADR-0013). */}
+                              {status === 'no-colors' ? 'No available colors' : 'No colors defined'}
+                            </span>
                           ) : (
                             <select
                               value={row.colorId ?? ''}
@@ -474,11 +487,16 @@ export function QuoteComponentsModal({
                     ? 'This product declares no components'
                     : '+ Add component…'}
                 </option>
-                {declared.map((product) => (
-                  <option key={product.id} value={product.id}>
-                    {product.name}
-                  </option>
-                ))}
+                {declared.map((product) => {
+                  // A part the catalog cannot sell right now is named with its reason and
+                  // refused here, rather than added and refused by the row beneath (ADR-0013).
+                  const noColors = offersNoAvailableColors(product, colors);
+                  return (
+                    <option key={product.id} value={product.id} disabled={noColors}>
+                      {noColors ? `${product.name} — no available colors` : product.name}
+                    </option>
+                  );
+                })}
               </select>
               <p className="text-[11px] text-slate-500">
                 The same part may appear twice only with a different Material Type, Size or Color.

@@ -6,6 +6,7 @@
 import type Database from 'better-sqlite3';
 import { materialTypePriceCents } from '../shared/size.ts';
 import { validateSize, type ValidatedSize } from '../shared/sizeValidation.ts';
+import { priceWording, type ProductUnit } from '../shared/unit.ts';
 import { parseCents } from './validation.ts';
 
 const MAX_MATERIAL_TYPES_PER_PRODUCT = 50;
@@ -31,11 +32,13 @@ function parseSizeEntry(
   entry: unknown,
   materialName: string,
   sizeNumber: number,
+  unit: ProductUnit,
   seenLabels?: Set<string>
 ): { ok: true; size: ValidatedSize } | { ok: false; error: string } {
   const s = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
   return validateSize({
     materialName,
+    unit,
     sizeNumber,
     priceCents: parseCents(s.price_per_lf_cents),
     dimensions: s,
@@ -43,7 +46,11 @@ function parseSizeEntry(
   });
 }
 
-function parseSizes(raw: unknown, materialName: string): { ok: true; sizes: ValidatedSize[] } | { ok: false; error: string } {
+function parseSizes(
+  raw: unknown,
+  materialName: string,
+  unit: ProductUnit
+): { ok: true; sizes: ValidatedSize[] } | { ok: false; error: string } {
   if (raw === undefined || raw === null) return { ok: true, sizes: [] };
   if (!Array.isArray(raw)) {
     return { ok: false, error: `Sizes for "${materialName}" must be an array.` };
@@ -58,7 +65,7 @@ function parseSizes(raw: unknown, materialName: string): { ok: true; sizes: Vali
   const sizes: ValidatedSize[] = [];
   const seenLabels = new Set<string>();
   for (const [index, entry] of raw.entries()) {
-    const result = parseSizeEntry(entry, materialName, index + 1, seenLabels);
+    const result = parseSizeEntry(entry, materialName, index + 1, unit, seenLabels);
     if (!result.ok) return result;
     sizes.push(result.size);
   }
@@ -70,7 +77,7 @@ function parseSizes(raw: unknown, materialName: string): { ok: true; sizes: Vali
  * form, or an array for JSON clients. Each entry: `{ name, price_per_lf_cents?, sizes? }`
  * where a Size is `{ price_per_lf_cents, gauge?, width_in?, length_ft? }`.
  */
-export function parseMaterialsInput(raw: unknown): ParsedMaterials {
+export function parseMaterialsInput(raw: unknown, unit: ProductUnit): ParsedMaterials {
   if (raw === undefined || raw === null || raw === '') {
     return { ok: true, materials: [] };
   }
@@ -105,7 +112,7 @@ export function parseMaterialsInput(raw: unknown): ParsedMaterials {
     }
     seenNames.add(name.toLowerCase());
 
-    const sizesResult = parseSizes(m.sizes, name);
+    const sizesResult = parseSizes(m.sizes, name, unit);
     if (!sizesResult.ok) return sizesResult;
 
     // With Sizes the general Price follows the first Size; without Sizes it is the only Price.
@@ -113,7 +120,7 @@ export function parseMaterialsInput(raw: unknown): ParsedMaterials {
     if (priceCents === null) {
       return {
         ok: false,
-        error: `Material type "${name}" needs a valid non-negative price per linear ft.`,
+        error: `Material type "${name}" needs a valid non-negative ${priceWording(unit)}.`,
       };
     }
 

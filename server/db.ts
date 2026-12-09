@@ -198,7 +198,9 @@ function ensureColumn(
 /**
  * The archive's Line table, written the one way it is written: a fresh database is born with
  * this shape, and a rebuild of an older one is left carrying the same. A null Unit is a Line
- * that bills in no Unit at all — a Fixed Price Line — and then holds no quantity either.
+ * that bills in no Unit at all — a Fixed Price Line — and then holds no quantity either, and a
+ * Line that says nothing about `in_total` starts out of the price, since a part is supplied
+ * with its Product and charged only when the seller marks it (GLOSSARY: Include in Price).
  */
 function createIssuedQuoteItemsTable(table: string): string {
   return `
@@ -222,7 +224,7 @@ function createIssuedQuoteItemsTable(table: string): string {
       unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'qty', 'lbs')),
       line_total_cents INTEGER NOT NULL,
       parent_item_id INTEGER,
-      in_total INTEGER NOT NULL DEFAULT 1 CHECK (in_total IN (0, 1)),
+      in_total INTEGER NOT NULL DEFAULT 0 CHECK (in_total IN (0, 1)),
       note TEXT,
       FOREIGN KEY (quote_id) REFERENCES issued_quotes(id) ON DELETE CASCADE
     );`;
@@ -259,22 +261,30 @@ const ISSUED_QUOTE_ITEM_COLUMNS = [
 
 /**
  * Rebuilds an older archive's Line table into the one shape every build since reads: `unit`
- * takes pounds and null, and the quantity stops being called footage. Discovered from the
- * table itself — one whose CHECK already accepts `'lbs'` has had its turn — rather than from a
- * settings flag, so a database restored from an older backup is rebuilt again on its next open
- * while one created fresh is never touched. Rows keep their id and their parent, which is the
- * two-level tree an Issued Quote stores.
+ * takes pounds and null, the quantity stops being called footage, and a Line nobody marked
+ * starts out of the price instead of charged. Discovered from the table itself — one whose
+ * CHECK already accepts `'lbs'` and whose `in_total` already defaults to zero has had its
+ * turn — rather than from a settings flag, so a database restored from an older backup is
+ * rebuilt again on its next open while one created fresh is never touched. Rows keep their id,
+ * their parent and their figures, which is the two-level tree an Issued Quote stores.
  */
 function rebuildIssuedQuoteItems(db: Database.Database): void {
   const stored = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'issued_quote_items'")
     .get() as { sql: string } | undefined;
-  if (!stored?.sql || stored.sql.includes("'lbs'")) return;
+  if (!stored?.sql) return;
+
+  // The quantity was footage before it was anything, and only a table from before the Unit
+  // still calls it that.
+  const callsQuantityFootage = !stored.sql.includes("'lbs'");
+  // A part starts out of the price (GLOSSARY: Include in Price), so a table that charges a Line
+  // nobody marked predates this and is rebuilt to say otherwise.
+  const chargesByDefault = /in_total\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+1\b/i.test(stored.sql);
+  if (!callsQuantityFootage && !chargesByDefault) return;
 
   const columns = ISSUED_QUOTE_ITEM_COLUMNS.join(', ');
-  // The quantity was footage before it was anything, and that is the column it carries over.
   const before = ISSUED_QUOTE_ITEM_COLUMNS.map((column) =>
-    column === 'quantity' ? 'linear_feet' : column
+    column === 'quantity' && callsQuantityFootage ? 'linear_feet' : column
   ).join(', ');
 
   db.transaction(() => {
@@ -443,7 +453,9 @@ export function initSchema(db: Database.Database): void {
   // Components existed is a Product's, which is what the null parent says of its rows.
   ensureColumn(db, 'issued_quote_items', 'parent_item_id', 'parent_item_id INTEGER');
   // Whether a Component was charged on top of its Product. Every Line issued before
-  // Components existed counts, and so does every Product's, which is the column's default.
+  // Components existed counts, and so does every Product's: that is how a row written without
+  // the column reads. A new Line's own default is the other way round — a part starts out of
+  // the price — which the rebuild below settles, since a default cannot be changed in place.
   ensureColumn(
     db,
     'issued_quote_items',

@@ -283,7 +283,7 @@ export function QuoteViewModal({
           {/* Grand Total Footer */}
           <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
             <p className="text-[11px] text-slate-500">
-              Immutable snapshot issued on {quote.created_at.slice(0, 10)}.
+              Immutable snapshot issued on {quote.quote_date}.
             </p>
             {hasSeniorDiscount ? (
               // One row per printed line, four columns shared by both rows: the labels

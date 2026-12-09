@@ -1,6 +1,6 @@
 # Documents take their visual tokens from the app's stylesheet; a token lives in one module, and builders carry no literals
 
-Every exported PDF is drawn by `shared/documentStyle.ts` and by nothing else. That module declares the three families, the size for each role, the colours, the rule widths, the cell insets, the table head height, the page footer, and the page-break guard with the tallest row a page can hold under a repeated head. A builder asks for `documentSizes.money` or `documentColours.brandBlue`; it never picks a number or a hex string. The families and the brand colours are the ones the browser declares in `src/index.css`, and that equality is a test, not a convention.
+Every exported PDF is drawn by `shared/documentStyle.ts` and by nothing else. That module declares the three families, the size for each role, the colours, the rule widths, the cell insets, the table head height, the page footer, and the page-break guard with the tallest row a page can hold under a repeated head. A builder asks for `documentSizes.money` or `documentColours.brandBlue`; it writes no hex string and no font family of its own, and every type size, rule width, inset, head height and piece of page chrome it draws with comes from a role. The numbers it does keep are layout: where its metadata card and signature block sit, how tall a row stands before its note adds to it. The families and the brand colours are the ones the browser declares in `src/index.css`, and that equality is a test, not a convention.
 
 The families are the app's own. Six cuts (Inter 400/500/600/700, Plus Jakarta Sans 700, JetBrains Mono 500) ship in `public/assets/fonts/` as Latin-Extended TrueType, served to the browser by `@font-face` and embedded by the renderer from the same files. Screen and paper therefore draw from one set, and a name carrying `ć`, `đ` or `š` prints as typed instead of being folded to a base letter — which the PDF engine's built-in Helvetica could never do.
 
@@ -23,5 +23,5 @@ The families are the app's own. Six cuts (Inter 400/500/600/700, Plus Jakarta Sa
 
 - A restyle is one edit in one module, and a document that invents its own colour fails the suite.
 - The palette, the figures, the columns and the ordering are untouched: this is a refinement of AdelCo's paper, not a rebrand.
-- `docs/agents` and this ADR live outside version control in this repository, as the spec and its tickets do; the code they describe is committed.
+- `docs/agents` and this ADR are committed beside the code they describe, so a decision and the change that follows it travel together; the spec and its tickets under `.scratch/` are the part kept out of version control.
 - The token module is plain data with no renderer import, so it can be read by a test that also reads `src/index.css`.

@@ -1238,7 +1238,7 @@ describe('copying an Issued Quote that carries Components', () => {
     expect(reissued.body.quote.total_cents).toBe(5_600);
   });
 
-  it('flags a Component that has gone missing, and keeps one the Product no longer declares', async () => {
+  it('flags a Component that has gone missing, and leaves out one the Product no longer declares', async () => {
     const cookie = await login('admin', 'admin');
     const color = await api('/colors', {
       method: 'POST',
@@ -1318,15 +1318,15 @@ describe('copying an Issued Quote that carries Components', () => {
 
     const copy = await api(`/quotes/${issued.body.quote.id}/copy`, { method: 'POST', cookie });
     expect(copy.status).toBe(200);
-    // Nothing is dropped: the archive's four Components arrive as four rows beneath their
-    // Product.
+    // The part the Product has stopped declaring is left out, and named: a copy never shrinks
+    // what the customer bought without saying so (ADR-0005).
     const components = copy.body.items[0].components;
     expect(components.map((component: any) => component.fallbackProductName)).toEqual([
       'Flagged Elbows',
       'Flagged Straps',
-      'Flagged Clips',
       'Flagged Caps',
     ]);
+    expect(copy.body.dropped_components).toEqual(['Flagged Clips']);
 
     // Unavailable and deleted Components ask for a replacement instead of disappearing.
     expect(components[0]).toMatchObject({
@@ -1341,21 +1341,11 @@ describe('copying an Issued Quote that carries Components', () => {
       in_total: false,
     });
 
-    // A Component the Product has stopped declaring is still carried, priced and chosen: a
-    // catalog change must not quietly shrink what the customer already has.
-    expect(components[2]).toMatchObject({
-      product_id: clips.id,
-      material_type: 'Steel',
-      size_id: clips.materials[0].sizes[0].id,
-      color_id: colorId,
-      in_total: true,
-      productIssue: null,
-    });
-
     // A Component that has become a Preview keeps its place and its id, so the draft can say
     // why it cannot be priced rather than losing the row — and it comes back flagged, because
-    // the copy asks the same Status the pricer does (ADR-0002).
-    expect(components[3]).toMatchObject({
+    // the copy asks the same Status the pricer does (ADR-0002). Its Product still declares it,
+    // which is why it survives the copy at all.
+    expect(components[2]).toMatchObject({
       product_id: caps.id,
       material_type: 'Steel',
       in_total: false,

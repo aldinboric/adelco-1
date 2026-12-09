@@ -10,7 +10,12 @@ import { Fragment, useMemo, useState } from 'react';
 import { DOWN_PAYMENT_PCTS, formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { lineTotalCents } from '../../shared/lineTotal.ts';
 import { soleMaterialTypeName } from '../../shared/materialType.ts';
-import { noAvailableColorsReason, offeredColors, quotableColors } from '../../shared/productColor.ts';
+import {
+  noAvailableColorsReason,
+  offeredColors,
+  offersNoAvailableColors,
+  quotableColors,
+} from '../../shared/productColor.ts';
 import { isPreview, isQuotableProduct, productStatus, productStatusLabel, type ProductStatus } from '../../shared/preview.ts';
 import {
   REPEATED_COMPONENT_REASON,
@@ -70,8 +75,11 @@ function resolveChosenSize(
   return { material, size, sizes };
 }
 
-/** Where a Component row stands: its Product's Status, or why it cannot be used at all. */
-type ComponentRowStatus = ProductStatus | 'deleted' | 'undeclared';
+/**
+ * Where a Component row stands: its Product's Status, an offer it can be sold in nothing from,
+ * or why it cannot be used at all.
+ */
+type ComponentRowStatus = ProductStatus | 'deleted' | 'undeclared' | 'no-colors';
 
 /**
  * Why a Component's own Product keeps it out of the quote, in the refusal's words — the same
@@ -85,6 +93,8 @@ const COMPONENT_STATUS_REFUSAL: Record<Exclude<ComponentRowStatus, 'available'>,
   preview:
     'is a Preview, with no Material Types to price it from — complete it in Products, or remove it in Components.',
   unavailable: 'is Unavailable — make it available again in Products, or remove it in Components.',
+  'no-colors':
+    'offers no available colors, so it cannot be quoted right now — make one of its Colors available again, or remove it in Components.',
 };
 
 /**
@@ -96,11 +106,17 @@ const COMPONENT_STATUS_REFUSAL: Record<Exclude<ComponentRowStatus, 'available'>,
 function componentRowStatus(
   product: MetalProduct | null,
   declaredByParent: boolean | null,
-  recordedIssue: QuoteDraftComponent['productIssue']
+  recordedIssue: QuoteDraftComponent['productIssue'],
+  colorsAllUnavailable: boolean
 ): ComponentRowStatus {
   if (product === null) return recordedIssue === 'unavailable' ? 'unavailable' : 'deleted';
   if (declaredByParent === false) return 'undeclared';
-  return productStatus(product.materials, product.is_available === 1);
+  const status = productStatus(product.materials, product.is_available === 1);
+  if (status !== 'available') return status;
+  // A part whose own Product offers Colors with none Available has nothing it could be sold in,
+  // so the row says so before the issue endpoint does (ADR-0013). A Copied Quote records that
+  // state as the flag it came back with, and it is read here rather than dropped.
+  return colorsAllUnavailable || recordedIssue === 'no-colors' ? 'no-colors' : 'available';
 }
 
 /**
@@ -275,9 +291,7 @@ export function CustomerQuoteView({
     // A Product that offers Colors but has none Available has nothing a Line could choose, so it
     // cannot be quoted at all — the row reports that as the Product's issue, not as a Color to go
     // and pick (ADR-0013).
-    const colorsAllUnavailable = product
-      ? offeredColors(product, colors).length > 0 && colorOptions.length === 0
-      : false;
+    const colorsAllUnavailable = product ? offersNoAvailableColors(product, colors) : false;
 
     // A Preview has nothing to quote from, so it is never usable, however much stock it has.
     const productUsable = productAvailable && !productIsPreview && !colorsAllUnavailable;
@@ -344,8 +358,10 @@ export function CustomerQuoteView({
       const componentStatus = componentRowStatus(
         componentProduct,
         declaredByParent,
-        component.productIssue
+        component.productIssue,
+        componentProduct ? offersNoAvailableColors(componentProduct, colors) : false
       );
+
 
       // The Colors a Component may choose from are its own Product's (ADR-0009), offered
       // exactly as the Product's own row offers them.
@@ -465,6 +481,13 @@ export function CustomerQuoteView({
     const payloadItems: QuotePayloadItem[] = [];
     for (let i = 0; i < computedRows.length; i++) {
       const r = computedRows[i];
+      // A Product with offered Colors and none Available has one reason and one sentence, the
+      // server's own, rather than asking for a product the seller already chose (ADR-0013).
+      if (r.colorsAllUnavailable || r.item.productIssue === 'no-colors') {
+        const named = r.product?.name ?? r.item.fallbackProductName ?? '';
+        setValidationError(`Line #${i + 1}: ${noAvailableColorsReason(named)}`);
+        return null;
+      }
       if (r.hasProductIssue || !r.productAvailable || !r.item.product_id) {
         setValidationError(`Line #${i + 1}: Please select an available product.`);
         return null;
@@ -1339,7 +1362,9 @@ export function CustomerQuoteView({
                                       ? 'No longer in the catalog'
                                       : component.status === 'undeclared'
                                         ? 'No longer declared for this Product'
-                                        : productStatusLabel(component.status)}
+                                        : component.status === 'no-colors'
+                                          ? 'No available colors — every Color it offers is withheld'
+                                          : productStatusLabel(component.status)}
                                   </span>
                                 )}
                               </div>
@@ -1409,8 +1434,12 @@ export function CustomerQuoteView({
                             <td className="px-4 py-2 align-middle text-left">
                               {componentProduct ? (
                                 component.colorOptions.length === 0 ? (
+                                  // The part's own offer is empty: every Color it offers is
+                                  // withheld, which is not the same as offering none (ADR-0013).
                                   <span className="block text-xs text-slate-400">
-                                    No colors defined
+                                    {component.status === 'no-colors'
+                                      ? 'No available colors'
+                                      : 'No colors defined'}
                                   </span>
                                 ) : (
                                   <select

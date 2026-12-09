@@ -1,5 +1,7 @@
 # A Line is its quantity times its Price
 
+_Amended by [ADR-0011](./0011-a-product-declares-its-unit.md): the rebuild of `issued_quote_items` copies a fixed list of columns, and the retired cost columns are not on it, so an archive that still held them loses the columns and their figures the next time that table is rebuilt. Nothing else below changes._
+
 Every **Line** could carry a second amount beside its **Price**: **Additional Costs**, a figure typed on the quote next to a free-text description, added to the **Line** total and printed in a column of its own. It is gone. A **Line** total is `quantity × Price` and nothing else, the Customer Quote loses the column and its two input fields, and the printed document loses it too.
 
 The amount was never derived from anything: it was a number a seller typed, in a place that looked like catalog data and behaved like the **Price**. Whatever a job costs beyond its footage or pieces — a delivery, a cut charge, a minimum — belongs in the **Price** of the **Material Type** or **Size** that causes it, or in a **Line** note. Keeping a second money field per **Line** meant every total had two sources, every document had a column for a number that was usually `$0.00`, and the **Component** rules had to say a part could never have one.

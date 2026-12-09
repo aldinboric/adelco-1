@@ -104,6 +104,16 @@ export function priceWords(unit: ProductUnit): PriceWords {
   return { label: `Price per ${symbol}`, suffix: `/${symbol}` };
 }
 
+/**
+ * A Price named in prose the way its field is named above it — "price per lb", or "price" for a
+ * Fixed Price Product, whose figure is charged once and is per nothing (ADR-0011). A refusal
+ * that says "price per linear ft" to a seller reading "Price per lb" sends them looking for a
+ * field the form does not have.
+ */
+export function priceWording(unit: ProductUnit): string {
+  return priceWords(unit).label.toLowerCase();
+}
+
 function isLineUnit(raw: string): raw is LineUnit {
   return (LINE_UNITS as readonly string[]).includes(raw);
 }

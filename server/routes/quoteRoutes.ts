@@ -337,6 +337,10 @@ export function createQuoteRouter(): Router {
 
       const getProd = db.prepare('SELECT * FROM metal_products WHERE id = ?');
       const getColor = db.prepare('SELECT * FROM metal_colors WHERE id = ?');
+      // What a Product declares today: the copy reads it before it carries a part over.
+      const getDeclaredComponents = db.prepare(
+        'SELECT component_product_id FROM product_components WHERE parent_product_id = ? ORDER BY sort_order ASC, id ASC'
+      );
       const materialsByProduct = getMaterialsByProductId(db);
       // Colors are the Product's own (ADR-0009): a copied Line comes back with one only when
       // its Product still offers it, and a Product offering none comes back with none.
@@ -419,9 +423,23 @@ export function createQuoteRouter(): Router {
         };
       };
 
-      /** One Component of a copied Line: its own choices, and whether it was charged. */
-      const draftComponent = (old: IssuedQuoteItemRow) => {
+      /** The parts the copy left out, by the name they were sold under. */
+      const droppedComponents: string[] = [];
+
+      /**
+       * One Component of a copied Line: its own choices, and whether it was charged — or null
+       * when the catalog could sell it but the Product it is copied under has stopped declaring
+       * it. A part is a part because the catalog declares it (ADR-0005), so a copy leaves such
+       * a one out and names it. A part with a problem of its own — gone, withheld, a Preview,
+       * or offered in no sellable Color — is kept and flagged instead: the seller has to know
+       * what the customer bought, and what to replace.
+       */
+      const draftComponent = (old: IssuedQuoteItemRow, declared: ReadonlySet<number>) => {
         const resolved = resolveArchived(old);
+        if (resolved.productIssue === null && !declared.has(old.source_product_id ?? -1)) {
+          droppedComponents.push(old.product_name);
+          return null;
+        }
         return {
           product_id: resolved.product_id,
           material_type: resolved.material_type,
@@ -440,14 +458,28 @@ export function createQuoteRouter(): Router {
         };
       };
 
-      // The draft is rebuilt in the archive's own shape: a kit never comes back as loose Lines,
-      // and every archived Component travels — including the ones the catalog has since stopped
-      // declaring, deleted, withdrawn or emptied into a Preview, which the draft flags for
-      // replacement instead of quietly shrinking what the customer has.
-      const draftItems = issuedQuoteLines(oldItems).map(({ item, components }) => ({
-        ...resolveArchived(item),
-        components: components.map(draftComponent),
-      }));
+      type DraftComponent = NonNullable<ReturnType<typeof draftComponent>>;
+
+      // The draft is rebuilt in the archive's own shape: a kit never comes back as loose Lines.
+      // A Component its Product still declares travels, and so does one whose Product is gone,
+      // withdrawn or emptied into a Preview — the draft flags those for replacement rather than
+      // quietly shrinking what the customer has. One the catalog has stopped declaring for a
+      // Product it still sells is left out instead, and named in `dropped_components`.
+      const draftItems = issuedQuoteLines(oldItems).map(({ item, components }) => {
+        const declared = new Set(
+          (
+            getDeclaredComponents.all(item.source_product_id) as Array<{
+              component_product_id: number;
+            }>
+          ).map((declaration) => declaration.component_product_id)
+        );
+        return {
+          ...resolveArchived(item),
+          components: components
+            .map((component) => draftComponent(component, declared))
+            .filter((component): component is DraftComponent => component !== null),
+        };
+      });
 
       res.json({
         customer_name: quote.customer_name ?? '',
@@ -458,6 +490,8 @@ export function createQuoteRouter(): Router {
         quote_date: todayIsoDate(),
         source_quote_number: quote.quote_number,
         items: draftItems,
+        // What the copy left out, so a part never disappears without the seller being told.
+        dropped_components: droppedComponents,
       });
     }
   );

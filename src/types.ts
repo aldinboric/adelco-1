@@ -129,6 +129,7 @@ export interface QuoteDraftComponent {
   quantity_input: string;
   /** Whether this Component is charged on top of its Product, or already inside its Price. */
   in_total: boolean;
+
   /**
    * What a Copied Quote found in the catalog: `unavailable` or `deleted` for a Product it
    * could no longer re-link, `no-colors` for one whose offered Colors are all Unavailable.

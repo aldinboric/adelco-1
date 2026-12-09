@@ -77,6 +77,21 @@ describe("a Product's line in its picker", () => {
       'Fascia (1 material · from $12.00/lf)'
     );
   });
+
+  it("prices a Product in its own Unit, never in feet by default", () => {
+    expect(
+      productPickerLabel({ ...product('Brackets', [material('Steel', 900)]), unit: 'qty' })
+    ).toBe('Brackets (1 material · from $9.00/pc)');
+    expect(
+      productPickerLabel({ ...product('Steel Plate', [material('Steel', 511)]), unit: 'lbs' })
+    ).toBe('Steel Plate (1 material · from $5.11/lb)');
+  });
+
+  it('says a Fixed Price Product is fixed rather than leaving its figure bare', () => {
+    expect(
+      productPickerLabel({ ...product('Installation', [material('Labour', 25000)]), unit: null })
+    ).toBe('Installation (1 material · from $250.00 fixed)');
+  });
 });
 
 describe('what each picker asks its column for', () => {

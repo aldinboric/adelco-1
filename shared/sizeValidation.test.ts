@@ -10,6 +10,7 @@ import {
 function input(overrides: Partial<SizeValidationInput> = {}): SizeValidationInput {
   return {
     materialName: 'Aluminum',
+    unit: 'lf',
     sizeNumber: 1,
     priceCents: 500,
     dimensions: { width_in: '5', length_ft: '5' },
@@ -28,7 +29,24 @@ describe('validateSize (one rule shared by the catalog editor, the in-quote add-
 
     expect(result).toEqual({
       ok: false,
-      error: 'Size #3 of "Aluminum" needs a valid non-negative price per linear ft.',
+      error: 'Size #3 of "Aluminum" needs a valid non-negative price per lf.',
+    });
+  });
+
+  it('names the Price in the Unit the Product sells in, and never invents a measure', () => {
+    // A Product sold by the pound was told to fix its "price per linear ft" — a field that
+    // form does not have (ADR-0011).
+    const byPound = validateSize(input({ unit: 'lbs', sizeNumber: 2, priceCents: null }));
+    expect(byPound).toEqual({
+      ok: false,
+      error: 'Size #2 of "Aluminum" needs a valid non-negative price per lb.',
+    });
+
+    // A Fixed Price Product's figure is charged once, so it is per nothing.
+    const fixed = validateSize(input({ unit: null, sizeNumber: 1, priceCents: null }));
+    expect(fixed).toEqual({
+      ok: false,
+      error: 'Size #1 of "Aluminum" needs a valid non-negative price.',
     });
   });
 

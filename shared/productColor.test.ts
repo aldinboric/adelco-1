@@ -3,6 +3,7 @@ import {
   colorStatusLabel,
   noAvailableColorsReason,
   offeredColors,
+  offersNoAvailableColors,
   productColorsLabel,
   quotableColors,
 } from './productColor.ts';
@@ -46,6 +47,23 @@ describe('quotableColors', () => {
   it('is empty when every Color offered is Unavailable, though colors are still offered', () => {
     expect(offeredColors({ all_colors: 0, color_ids: [2] }, stocked).map((c) => c.id)).toEqual([2]);
     expect(quotableColors({ all_colors: 0, color_ids: [2] }, stocked)).toEqual([]);
+  });
+});
+
+describe('offersNoAvailableColors', () => {
+  const stocked = [
+    { id: 1, name: 'White', is_available: 1 },
+    { id: 2, name: 'Charcoal', is_available: 0 },
+  ];
+
+  it('is true only when Colors are offered and every one of them is withheld', () => {
+    expect(offersNoAvailableColors({ all_colors: 0, color_ids: [2] }, stocked)).toBe(true);
+    expect(offersNoAvailableColors({ all_colors: 1, color_ids: [] }, stocked)).toBe(false);
+    expect(offersNoAvailableColors({ all_colors: 0, color_ids: [1] }, stocked)).toBe(false);
+  });
+
+  it('is false for a Product that offers no Colors at all, whose Lines still sell', () => {
+    expect(offersNoAvailableColors({ all_colors: 0, color_ids: [] }, stocked)).toBe(false);
   });
 });
 

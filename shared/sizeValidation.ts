@@ -3,6 +3,7 @@
 // so every side refuses bad input with the same wording.
 
 import { formatSizeLabel, type SizeDimensions } from './size.ts';
+import { priceWording, type ProductUnit } from './unit.ts';
 
 /** Sanity ceiling for one Dimension's value. */
 export const MAX_DIMENSION_VALUE = 1_000_000;
@@ -38,6 +39,12 @@ export interface ValidatedSize extends SizePayload {
 export interface SizeValidationInput {
   /** The Material Type the Size belongs to; used in the messages. */
   materialName: string;
+  /**
+   * The Unit the Price is charged in, read from the Product that carries it: a refusal names
+   * the field the seller is looking at, so a Product sold by the pound is never told its
+   * "price per linear ft" is wrong (ADR-0011).
+   */
+  unit: ProductUnit;
   /** The Size's 1-based position within the Material Type; used in the messages. */
   sizeNumber: number;
   /**
@@ -66,7 +73,10 @@ export function validateSize(
   const label = `Size #${input.sizeNumber} of "${input.materialName}"`;
   const { priceCents, dimensions } = input;
   if (priceCents === null) {
-    return { ok: false, error: `${label} needs a valid non-negative price per linear ft.` };
+    return {
+      ok: false,
+      error: `${label} needs a valid non-negative ${priceWording(input.unit)}.`,
+    };
   }
   const widthIn = parseDimensionValue(dimensions.width_in);
   if (widthIn === 'invalid') {

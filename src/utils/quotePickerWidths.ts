@@ -3,20 +3,25 @@
 // read from these same labels, so the column and the text inside it cannot drift apart.
 
 import { formatSizeLabel } from '../../shared/size.ts';
+import { priceWords, productUnit } from '../../shared/unit.ts';
 import type { MetalColor, MetalProduct } from '../types';
 import { formatCAD } from './format';
 
 /**
  * A Product's line in its picker: its name, then what it can be priced from — how many Material
- * Types it offers, and the cheapest of them. A Preview never reaches a picker, so every Product
- * read here carries at least one Material Type.
+ * Types it offers, and the cheapest of them, read in the Unit the Product sells in (ADR-0011).
+ * A Preview never reaches a picker, so every Product read here carries at least one Material
+ * Type.
  */
 export function productPickerLabel(product: MetalProduct): string {
   const materials = product.materials;
-  const priceLabel = `${materials.length} material${
-    materials.length === 1 ? '' : 's'
-  } · from ${formatCAD(Math.min(...materials.map((material) => material.price_per_lf_cents)))}/lf`;
-  return `${product.name} (${priceLabel})`;
+  const { suffix } = priceWords(productUnit(product));
+  // A Fixed Price Product has no measure, so its figure says so: a bare amount there would read
+  // as a rate whose Unit had been left off.
+  const price = `from ${formatCAD(
+    Math.min(...materials.map((material) => material.price_per_lf_cents))
+  )}${suffix || ' fixed'}`;
+  return `${product.name} (${materials.length} material${materials.length === 1 ? '' : 's'} · ${price})`;
 }
 
 /** The longest choice each of the table's four pickers can show, column by column. */

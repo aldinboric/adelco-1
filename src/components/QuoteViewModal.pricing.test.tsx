@@ -111,7 +111,9 @@ function issuedQuote(): IssuedQuoteDetail {
       senior_discount_pct: 20,
       total_cents: 55_292,
       created_by: 'admin',
-      created_at: '2026-03-15T12:00:00.000Z',
+      // The instant falls on the next UTC day on purpose: the window states the day the
+      // quote carries, never the UTC day of the moment it was written (ADR-0012).
+      created_at: '2026-03-16T02:00:00.000Z',
     },
     items: [
       fascia,

@@ -34,7 +34,7 @@ import {
   parseColorIdsInput,
   replaceProductColors,
 } from '../productColors.ts';
-import { parseProductUnit, type ProductUnit } from '../../shared/unit.ts';
+import { parseProductUnit, priceWording, type ProductUnit } from '../../shared/unit.ts';
 import {
   normalizeHex,
   paramAsString,
@@ -227,12 +227,12 @@ function parseProductInput(req: Request): { ok: true; value: ProductInput } | { 
   if (!name) return { ok: false, error: 'Product name is required.' };
   if (!parsedUnit.ok) return { ok: false, error: parsedUnit.error };
   if (priceProvided && priceCents === null) {
-    return { ok: false, error: 'Valid non-negative price per linear ft is required.' };
+    return { ok: false, error: `Valid non-negative ${priceWording(parsedUnit.unit)} is required.` };
   }
   if (req.file && !hasValidImageMagic(req.file.buffer)) {
     return { ok: false, error: 'Only valid PNG, JPEG, WebP or GIF images are allowed.' };
   }
-  const materialsResult = parseMaterialsInput(b.materials);
+  const materialsResult = parseMaterialsInput(b.materials, parsedUnit.unit);
   if (!materialsResult.ok) return materialsResult;
 
   // Like Material Types, the whole list is submitted on every save, so removing a Component is

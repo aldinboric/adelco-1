@@ -123,10 +123,121 @@ describe('the Line table a fresh database is born with', () => {
     ).toThrow(/CHECK/i);
   });
 
+  it('starts a Line out of the price when nothing says it is charged', () => {
+    // Any writer that forgets the column — a restore, a script, a new endpoint — must not add
+    // money to a quote: a part is supplied with its Product and charged only when marked
+    // (GLOSSARY: Include in Price).
+    const quoteId = insertQuote(db, '2026-0093', '2026-12-04');
+    const id = insertLine(db, quoteId, {
+      product_name: 'Bracket',
+      unit: 'qty',
+      quantity: 2,
+      price: 500,
+      lineTotal: 1_000,
+    });
+
+    const row = db.prepare('SELECT in_total FROM issued_quote_items WHERE id = ?').get(id) as {
+      in_total: number;
+    };
+    expect(row.in_total).toBe(0);
+  });
+
   it('is not rebuilt when it is opened again', () => {
     const before = tableSql(db, 'issued_quote_items');
     initSchema(db);
     expect(tableSql(db, 'issued_quote_items')).toBe(before);
+  });
+});
+
+describe('a database whose Line table charges a part by default', () => {
+  it('is rebuilt on open, keeps every figure, and starts a new Line out of the price', () => {
+    // The table as the build before this one left it: the Unit already takes pounds, and a Line
+    // that names no `in_total` is recorded as charged.
+    const oldDb = new Database(':memory:');
+    oldDb.exec(`
+      CREATE TABLE issued_quotes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        quote_number TEXT UNIQUE NOT NULL,
+        quote_date TEXT NOT NULL,
+        customer_name TEXT,
+        seller_name TEXT,
+        down_payment_pct INTEGER,
+        senior_discount_pct INTEGER,
+        total_cents INTEGER NOT NULL,
+        created_by TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE issued_quote_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        quote_id INTEGER NOT NULL,
+        source_product_id INTEGER,
+        source_color_id INTEGER,
+        product_name TEXT NOT NULL,
+        product_image_path TEXT,
+        material_type TEXT,
+        width_in REAL,
+        gauge TEXT,
+        length_ft REAL,
+        color_name TEXT NOT NULL,
+        color_hex TEXT NOT NULL,
+        product_price_per_lf_cents INTEGER NOT NULL,
+        color_price_per_lf_cents INTEGER NOT NULL,
+        combined_price_per_lf_cents INTEGER NOT NULL,
+        quantity REAL,
+        unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'qty', 'lbs')),
+        line_total_cents INTEGER NOT NULL,
+        parent_item_id INTEGER,
+        in_total INTEGER NOT NULL DEFAULT 1 CHECK (in_total IN (0, 1)),
+        note TEXT,
+        FOREIGN KEY (quote_id) REFERENCES issued_quotes(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_quote_items_quote ON issued_quote_items(quote_id);
+      INSERT INTO issued_quotes (quote_number, quote_date, customer_name, total_cents, created_at)
+        VALUES ('2026-0005', '2026-11-21', 'Sold Customer', 7480, '2026-11-21T00:00:00.000Z');
+      INSERT INTO issued_quote_items (
+        quote_id, product_name, color_name, color_hex, product_price_per_lf_cents,
+        color_price_per_lf_cents, combined_price_per_lf_cents, quantity, unit,
+        line_total_cents, parent_item_id, in_total
+      ) VALUES (1, 'Fascia', 'Charcoal', '#333333', 500, 0, 500, 10, 'lf', 5000, NULL, 1);
+      INSERT INTO issued_quote_items (
+        quote_id, product_name, color_name, color_hex, product_price_per_lf_cents,
+        color_price_per_lf_cents, combined_price_per_lf_cents, quantity, unit,
+        line_total_cents, parent_item_id, in_total
+      ) VALUES (1, 'Bracket', 'Charcoal', '#333333', 310, 0, 310, 8, 'qty', 2480, 1, 0);
+    `);
+
+    initSchema(oldDb);
+
+    // What each Line was sold as does not move: the charged part stays charged, the free one
+    // stays free, and the tree is the one the archive records.
+    const rows = oldDb
+      .prepare(
+        'SELECT product_name, quantity, parent_item_id, in_total FROM issued_quote_items ORDER BY id ASC'
+      )
+      .all();
+    expect(rows).toEqual([
+      { product_name: 'Fascia', quantity: 10, parent_item_id: null, in_total: 1 },
+      { product_name: 'Bracket', quantity: 8, parent_item_id: 1, in_total: 0 },
+    ]);
+
+    // A Line written from now on without naming the column starts out of the price.
+    oldDb
+      .prepare(
+        `INSERT INTO issued_quote_items (
+           quote_id, product_name, color_name, color_hex, product_price_per_lf_cents,
+           color_price_per_lf_cents, combined_price_per_lf_cents, quantity, unit, line_total_cents
+         ) VALUES (1, 'Straps', 'Charcoal', '#333333', 100, 0, 100, 3, 'qty', 300)`
+      )
+      .run();
+    const unwritten = oldDb
+      .prepare("SELECT in_total FROM issued_quote_items WHERE product_name = 'Straps'")
+      .get() as { in_total: number };
+    expect(unwritten.in_total).toBe(0);
+
+    // And it has had its turn: opening the database again changes nothing.
+    const rebuilt = tableSql(oldDb, 'issued_quote_items');
+    initSchema(oldDb);
+    expect(tableSql(oldDb, 'issued_quote_items')).toBe(rebuilt);
   });
 });
 

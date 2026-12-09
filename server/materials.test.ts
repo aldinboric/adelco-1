@@ -35,7 +35,7 @@ afterEach(() => {
 
 /** Saves the given Material Types the way the product endpoints do, then reads them back. */
 function savedMaterials(raw: unknown) {
-  const parsed = parseMaterialsInput(raw);
+  const parsed = parseMaterialsInput(raw, 'lf');
   if (!parsed.ok) throw new Error(parsed.error);
   replaceProductMaterials(db, productId, parsed.materials);
   return getMaterialsByProductId(db).get(productId) ?? [];
@@ -53,7 +53,7 @@ const aluminumWithTwoSizes = [
 
 describe('parseMaterialsInput', () => {
   it("takes the Material Type's Price from its first Size when it has Sizes", () => {
-    const parsed = parseMaterialsInput(aluminumWithTwoSizes);
+    const parsed = parseMaterialsInput(aluminumWithTwoSizes, 'lf');
 
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
@@ -63,18 +63,28 @@ describe('parseMaterialsInput', () => {
   });
 
   it('requires a Price on a Material Type that has no Sizes', () => {
-    const parsed = parseMaterialsInput([{ name: 'Wood', sizes: [] }]);
+    const parsed = parseMaterialsInput([{ name: 'Wood', sizes: [] }], 'lf');
 
     expect(parsed).toEqual({
       ok: false,
-      error: 'Material type "Wood" needs a valid non-negative price per linear ft.',
+      error: 'Material type "Wood" needs a valid non-negative price per lf.',
+    });
+  });
+
+  it('names the Price in the Unit the Product sells in', () => {
+    const byPound = parseMaterialsInput([{ name: 'Steel Plate', sizes: [] }], 'lbs');
+
+    expect(byPound).toEqual({
+      ok: false,
+      error: 'Material type "Steel Plate" needs a valid non-negative price per lb.',
     });
   });
 
   it('requires at least one Dimension on every Size, so two Sizes stay distinguishable', () => {
-    const parsed = parseMaterialsInput([
-      { name: 'Aluminum', sizes: [{ price_per_lf_cents: 500 }] },
-    ]);
+    const parsed = parseMaterialsInput(
+      [{ name: 'Aluminum', sizes: [{ price_per_lf_cents: 500 }] }],
+      'lf'
+    );
 
     expect(parsed).toEqual({
       ok: false,
@@ -83,15 +93,18 @@ describe('parseMaterialsInput', () => {
   });
 
   it('rejects two Sizes of one Material Type whose rendered labels match, ignoring case', () => {
-    const parsed = parseMaterialsInput([
-      {
-        name: 'Aluminum',
-        sizes: [
-          { gauge: '11 Gauge', width_in: 5, price_per_lf_cents: 500 },
-          { gauge: '11 gauge', width_in: 5, price_per_lf_cents: 700 },
-        ],
-      },
-    ]);
+    const parsed = parseMaterialsInput(
+      [
+        {
+          name: 'Aluminum',
+          sizes: [
+            { gauge: '11 Gauge', width_in: 5, price_per_lf_cents: 500 },
+            { gauge: '11 gauge', width_in: 5, price_per_lf_cents: 700 },
+          ],
+        },
+      ],
+      'lf'
+    );
 
     expect(parsed).toEqual({
       ok: false,
@@ -100,10 +113,13 @@ describe('parseMaterialsInput', () => {
   });
 
   it('rejects two Material Types sharing a name', () => {
-    const parsed = parseMaterialsInput([
-      { name: 'Aluminum', price_per_lf_cents: 500 },
-      { name: 'aluminum', price_per_lf_cents: 700 },
-    ]);
+    const parsed = parseMaterialsInput(
+      [
+        { name: 'Aluminum', price_per_lf_cents: 500 },
+        { name: 'aluminum', price_per_lf_cents: 700 },
+      ],
+      'lf'
+    );
 
     expect(parsed).toEqual({ ok: false, error: 'Duplicate material type "aluminum".' });
   });

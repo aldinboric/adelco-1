@@ -51,6 +51,7 @@ import type {
   ToastMessage,
 } from './types';
 import { apiFetch, setUnauthorizedHandler } from './utils/api';
+import { describeCopiedQuote } from './utils/copyNotice';
 import { todayIsoDate } from './utils/format';
 import { reorderByIds } from './utils/reorder';
 
@@ -78,6 +79,8 @@ interface CopyQuoteApiResponse {
   senior_discount_pct: number | null;
   quote_date: string;
   source_quote_number: string;
+  /** The Components the copy left out, by the name they were sold under (ADR-0005). */
+  dropped_components?: string[];
   items: Array<{
     product_id: number | null;
     material_type: string;
@@ -456,7 +459,10 @@ export default function App() {
       });
       setActiveQuoteDetail(null);
       setActiveTab('quote');
-      notify('success', `Copied ${data.source_quote_number} into a new draft quote.`);
+      notify(
+        'success',
+        describeCopiedQuote(data.source_quote_number, data.dropped_components ?? [])
+      );
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Failed to copy quote.');
     }

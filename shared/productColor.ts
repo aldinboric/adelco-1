@@ -41,6 +41,18 @@ export function noAvailableColorsReason(productName: string): string {
   return `Product "${productName}" offers no available colors, so it cannot be quoted right now.`;
 }
 
+/**
+ * Whether a Product offers Colors but can be sold in none of them, so there is nothing a Line
+ * — or a Component's Line — could choose (ADR-0013). A Product offering no Colors at all is
+ * not this case: its Lines carry no Color and still sell.
+ */
+export function offersNoAvailableColors<C extends { id: number; is_available: number }>(
+  product: ProductColorChoice,
+  colors: readonly C[]
+): boolean {
+  return offeredColors(product, colors).length > 0 && quotableColors(product, colors).length === 0;
+}
+
 /** The Products table's Colors cell: `All colors`, `No colors`, `1 color`, `4 colors`. */
 export function productColorsLabel(product: ProductColorChoice): string {
   if (product.all_colors === 1) return 'All colors';

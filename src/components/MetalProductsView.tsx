@@ -30,6 +30,7 @@ import { validateSize, type SizePayload } from '../../shared/sizeValidation.ts';
 import {
   DEFAULT_LINE_UNIT,
   parseProductUnit,
+  priceWording,
   priceWords,
   PRODUCT_UNIT_CHOICES,
   productUnit,
@@ -127,13 +128,15 @@ function mirrorTypePrice(currentPrice: string, sizes: SizeRowDraft[]): string {
  * with the same wording as the server. */
 function validateSizes(
   materialName: string,
-  rows: SizeRowDraft[]
+  rows: SizeRowDraft[],
+  unit: ProductUnit
 ): { ok: true; sizes: SizePayload[] } | { ok: false; error: string } {
   const sizes: SizePayload[] = [];
   const seenLabels = new Set<string>();
   for (const [index, row] of rows.entries()) {
     const result = validateSize({
       materialName,
+      unit,
       sizeNumber: index + 1,
       priceCents: dollarsInputToCents(row.price),
       dimensions: { gauge: row.gauge, width_in: row.width, length_ft: row.length },
@@ -481,7 +484,7 @@ export function MetalProductsView({
       }
       seenNames.add(name.toLowerCase());
 
-      const sizesResult = validateSizes(name, sizeRows);
+      const sizesResult = validateSizes(name, sizeRows, unitInput);
       if (!sizesResult.ok) {
         setFormError(sizesResult.error);
         return;
@@ -490,7 +493,7 @@ export function MetalProductsView({
       const priceCents = materialTypePriceCents(sizes, dollarsInputToCents(row.price));
       if (priceCents === null) {
         setFormError(
-          `Material type "${name}" needs a valid non-negative ${moneyWords.label.toLowerCase()}.`
+          `Material type "${name}" needs a valid non-negative ${priceWording(unitInput)}.`
         );
         return;
       }

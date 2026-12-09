@@ -104,6 +104,16 @@ const colors: MetalColor[] = [
     sort_order: 1,
     created_at: STAMP,
   },
+  // Withheld from sale: offered by the Products that name it, and sold to none of them.
+  {
+    id: 23,
+    name: 'Bronze',
+    hex_code: '#8C6A4A',
+    price_per_lf_cents: 0,
+    is_available: 0,
+    sort_order: 2,
+    created_at: STAMP,
+  },
 ];
 
 const fascia = product({
@@ -169,6 +179,24 @@ const bareInstallation = product({
   color_ids: [],
   materials: [materialType(81, 'Standard', 25_000)],
 });
+// A part whose own Product offers one Color, and that Color is withheld: there is nothing a
+// Line could choose, so it cannot be quoted at all (ADR-0013).
+const hoodedVent = product({
+  id: 9,
+  name: 'Hooded Vent',
+  unit: 'qty',
+  is_component: 1,
+  all_colors: 0,
+  color_ids: [23],
+  materials: [materialType(91, 'Aluminum', 450)],
+});
+const ventKit = product({
+  id: 10,
+  name: 'Vent Kit',
+  unit: 'qty',
+  component_ids: [9],
+  materials: [materialType(101, 'Aluminum', 1000)],
+});
 const products = [
   fascia,
   brackets,
@@ -178,6 +206,8 @@ const products = [
   preview,
   bareCap,
   bareInstallation,
+  hoodedVent,
+  ventKit,
 ];
 
 /** One Product Line as the quote form holds it. */
@@ -613,6 +643,77 @@ describe('the Customer Quote screen, priced', () => {
     expect(lineTotal(rows[1])).toBe('$250.00');
     expect(footerText(container)).toContain('Grand Total:$259.00');
     expect(footerText(container)).toContain('3 pcs');
+  });
+
+  it('says a Component offers no available colors, and refuses the quote in the words the server uses', () => {
+    renderQuote(
+      draft({
+        items: [
+          line({
+            rowKey: 'vent',
+            product_id: 10,
+            material_type: 'Aluminum',
+            sizeResolution: { size_id: null, sizeIssue: null, fallbackSizeLabel: null },
+            color_id: 21,
+            quantity_input: '2',
+            components: [
+              component({
+                product_id: 9,
+                material_type: 'Aluminum',
+                color_id: null,
+                quantity_input: '1',
+              }),
+            ],
+          }),
+        ],
+      })
+    );
+
+    // The part's own offer holds nothing sellable, so its Color cell says which state that is
+    // instead of showing an empty picker (ADR-0013).
+    expect(screen.getByText('No available colors')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    expect(
+      screen.getByText(
+        'Line #1: Component "Hooded Vent" offers no available colors, so it cannot be quoted right now — make one of its Colors available again, or remove it in Components.'
+      )
+    ).toBeInTheDocument();
+    expect(apiFetchMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a draft row whose Component the Product no longer declares', () => {
+    const { container } = renderQuote(
+      draft({
+        items: [
+          line({
+            rowKey: 'stale',
+            quantity_input: '10',
+            components: [
+              component({
+                product_id: 3,
+                material_type: 'Metal',
+                color_id: 21,
+                quantity_input: '20',
+              }),
+            ],
+          }),
+        ],
+      })
+    );
+
+    // The copy leaves such a part out rather than handing the draft one the catalog has stopped
+    // declaring; a draft that still carries one cannot be priced or issued (ADR-0005).
+    expect(screen.getByText('No longer declared for this Product')).toBeInTheDocument();
+    expect(footerText(container)).toContain('Grand Total:$50.00');
+
+    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    expect(
+      screen.getByText(
+        'Line #1: Component "Downpipes" is no longer declared by this Product — declare it again in Products, or remove it in Components.'
+      )
+    ).toBeInTheDocument();
+    expect(apiFetchMock).not.toHaveBeenCalled();
   });
 
   it('keeps the footer spanning exactly the columns the table declares', () => {

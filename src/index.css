@@ -155,12 +155,14 @@
   }
 
   /* Thin rules between the columns and rows of a table whose cells read as one grid. One kind
-     of row stays out of it: a subrow, which belongs to the row above it rather than standing
-     as a row of its own — so a Product's Components are the one place the column lines stop,
-     and the rule along the next Product's row is what separates one group from the next. */
+     of row stays out of the column rules: a subrow, which belongs to the row above it rather
+     than standing as a row of its own — so a Product's Components are the one place the column
+     lines stop, and the rule along the next Product's row is what separates one group from the
+     next. The footer is out of them too: its cells span several columns at once, so a line at
+     their edges would cut through the middle of the columns above it and draw a divider the
+     grid never had. */
   .ui-table-grid > thead > tr > *,
-  .ui-table-grid > tbody > tr:not(.ui-table-subrow) > *,
-  .ui-table-grid > tfoot > tr > * {
+  .ui-table-grid > tbody > tr:not(.ui-table-subrow) > * {
     @apply border-l border-slate-200/70;
   }
 
@@ -168,10 +170,17 @@
     @apply border-t border-slate-200/70;
   }
 
+  /* A group of Components is closed above as well as below: the rule under the Product opens
+     the block, and the one along the next row shuts it. Only a subrow that follows a row of
+     its own takes it, so two Components of one Product still read as one block rather than as
+     a stack of separate rows. */
+  .ui-table-grid > tbody > tr:not(.ui-table-subrow) + tr.ui-table-subrow > * {
+    @apply border-t border-slate-200/70;
+  }
+
   /* The outer edge of the grid stays open: the card already draws it. */
   .ui-table-grid > thead > tr > :first-child,
-  .ui-table-grid > tbody > tr:not(.ui-table-subrow) > :first-child,
-  .ui-table-grid > tfoot > tr > :first-child {
+  .ui-table-grid > tbody > tr:not(.ui-table-subrow) > :first-child {
     @apply border-l-0;
   }
 

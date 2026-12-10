@@ -80,7 +80,7 @@ interface MaterialRowDraft {
 }
 
 /** Says why a Preview cannot be quoted, for the Status cell's tooltip. */
-const PREVIEW_STATUS_HINT = 'No material types yet — this product cannot be quoted';
+const PREVIEW_STATUS_HINT = 'No material types yet - this product cannot be quoted';
 
 function newSizeRow(pricePrefill = ''): SizeRowDraft {
   return {
@@ -547,7 +547,7 @@ export function MetalProductsView({
       onNotify(
         'success',
         willSaveAsPreview
-          ? `${trimmedName} saved as a Preview — add a material type to make it quotable.`
+          ? `${trimmedName} saved as a Preview - add a material type to make it quotable.`
           : editingProduct
             ? 'Product updated.'
             : 'Product added.'
@@ -976,7 +976,7 @@ export function MetalProductsView({
                                 maxLength={100}
                                 value={row.name}
                                 onChange={(e) => updateMaterialRow(row.key, { name: e.target.value })}
-                                placeholder={`Material #${idx + 1} — e.g. Aluminum`}
+                                placeholder={`Material #${idx + 1} - e.g. Aluminum`}
                                 aria-label={`Material type name #${idx + 1}`}
                                 className="min-w-0 flex-1 rounded-lg border border-slate-300/90 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
                               />
@@ -1025,7 +1025,7 @@ export function MetalProductsView({
                               <span className="text-[10px] text-slate-500">
                                 {hasSizes
                                   ? `${sizeCountLabel(row.sizes.length)} · price follows the first size`
-                                  : 'No sizes — quoted at the price above.'}
+                                  : 'No sizes - quoted at the price above.'}
                               </span>
                               <button
                                 type="button"
@@ -1050,7 +1050,7 @@ export function MetalProductsView({
                                         updateSizeRow(row.key, size.key, { width: e.target.value })
                                       }
                                       placeholder='Width (in)'
-                                      title="Width (in) — optional"
+                                      title="Width (in) - optional"
                                       aria-label={`Width (in) for size #${sizeIdx + 1} of material #${idx + 1}`}
                                       className="w-[82px] rounded-lg border border-slate-300/90 bg-white px-2 py-1 text-right font-mono text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
                                     />
@@ -1062,7 +1062,7 @@ export function MetalProductsView({
                                         updateSizeRow(row.key, size.key, { gauge: e.target.value })
                                       }
                                       placeholder="Gauge"
-                                      title="Gauge — optional"
+                                      title="Gauge - optional"
                                       aria-label={`Gauge for size #${sizeIdx + 1} of material #${idx + 1}`}
                                       className="w-[72px] rounded-lg border border-slate-300/90 bg-white px-2 py-1 text-center font-mono text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
                                     />
@@ -1075,7 +1075,7 @@ export function MetalProductsView({
                                         updateSizeRow(row.key, size.key, { length: e.target.value })
                                       }
                                       placeholder="Length (ft)"
-                                      title="Length (ft) — optional"
+                                      title="Length (ft) - optional"
                                       aria-label={`Length (ft) for size #${sizeIdx + 1} of material #${idx + 1}`}
                                       className="w-[82px] rounded-lg border border-slate-300/90 bg-white px-2 py-1 text-right font-mono text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
                                     />
@@ -1120,19 +1120,19 @@ export function MetalProductsView({
                       })}
                       {materialRows.length === 0 && (
                         <p className="rounded-xl border border-dashed border-slate-300/80 px-3 py-2.5 text-[11px] text-slate-500">
-                          No material types — add one to make this product quotable.
+                          No material types - add one to make this product quotable.
                         </p>
                       )}
                     </div>
                     <p className="mt-1.5 text-[11px] text-slate-500">
-                      Expand a material type to add its sizes — each size records gauge, width, length, and
+                      Expand a material type to add its sizes - each size records gauge, width, length, and
                       its own price. A material type with no sizes quotes at its own price. Both appear as
                       choices in the Customer Quote.
                     </p>
                   </div>
 
                   {/* Colors: which of the catalog's Colors this Product offers. A Product may
-                      offer none, a few, or all of them — the switch covers the last case, so a
+                      offer none, a few, or all of them - the switch covers the last case, so a
                       Color added to the catalog later is offered with no re-save. */}
                   <div>
                     <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
@@ -1188,7 +1188,7 @@ export function MetalProductsView({
                         ))}
                         {colors.length === 0 && (
                           <p className="rounded-xl border border-dashed border-slate-300/80 px-3 py-2.5 text-[11px] text-slate-500">
-                            The catalog has no colors yet — add them in the Colors tab.
+                            The catalog has no colors yet - add them in the Colors tab.
                           </p>
                         )}
                         {colors.length > 0 && colorIds.length === 0 && (
@@ -1251,7 +1251,7 @@ export function MetalProductsView({
                       ))}
                       {componentIds.length === 0 && (
                         <p className="rounded-xl border border-dashed border-slate-300/80 px-3 py-2.5 text-[11px] text-slate-500">
-                          No components — add one to say what comes with this product.
+                          No components - add one to say what comes with this product.
                         </p>
                       )}
                     </div>
@@ -1263,7 +1263,7 @@ export function MetalProductsView({
                         onChange={(e) => requestSetIsComponent(e.target.checked)}
                         className="h-3.5 w-3.5 accent-[#084091]"
                       />
-                      This product is a Component — other products may include it.
+                      This product is a Component - other products may include it.
                     </label>
 
                     {/* ADR-0006: nesting is legal but invisible downstream, so the editor says so

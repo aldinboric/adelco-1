@@ -120,7 +120,7 @@ function isLineUnit(raw: string): raw is LineUnit {
 
 /** How a choice reads in the Unit control, including the one that declares no Unit at all. */
 export function unitChoiceLabel(unit: ProductUnit): string {
-  return unit === null ? 'No unit — fixed price' : UNIT_WORDS[unit].choice;
+  return unit === null ? 'No unit - fixed price' : UNIT_WORDS[unit].choice;
 }
 
 /** The value a choice travels as, in a form and in a payload. */

@@ -87,14 +87,14 @@ type ComponentRowStatus = ProductStatus | 'deleted' | 'undeclared' | 'no-colors'
  * outranks Unavailable, exactly as the Products tab reads it.
  */
 const COMPONENT_STATUS_REFUSAL: Record<Exclude<ComponentRowStatus, 'available'>, string> = {
-  deleted: 'is no longer in the catalog — remove it in Components.',
+  deleted: 'is no longer in the catalog - remove it in Components.',
   undeclared:
-    'is no longer declared by this Product — declare it again in Products, or remove it in Components.',
+    'is no longer declared by this Product - declare it again in Products, or remove it in Components.',
   preview:
-    'is a Preview, with no Material Types to price it from — complete it in Products, or remove it in Components.',
-  unavailable: 'is Unavailable — make it available again in Products, or remove it in Components.',
+    'is a Preview, with no Material Types to price it from - complete it in Products, or remove it in Components.',
+  unavailable: 'is Unavailable - make it available again in Products, or remove it in Components.',
   'no-colors':
-    'offers no available colors, so it cannot be quoted right now — make one of its Colors available again, or remove it in Components.',
+    'offers no available colors, so it cannot be quoted right now - make one of its Colors available again, or remove it in Components.',
 };
 
 /**
@@ -498,13 +498,13 @@ export function CustomerQuoteView({
       }
       if (r.hasSizeIssue) {
         setValidationError(
-          `Line #${i + 1}: Size "${r.item.sizeResolution.fallbackSizeLabel ?? `#${r.item.sizeResolution.size_id}`}}" is no longer available — please select a replacement.`
+          `Line #${i + 1}: Size "${r.item.sizeResolution.fallbackSizeLabel ?? `#${r.item.sizeResolution.size_id}`}}" is no longer available - please select a replacement.`
         );
         return null;
       }
       if (r.sizeRequired && r.item.sizeResolution.size_id === null) {
         setValidationError(
-          `Line #${i + 1}: Please select a Size — material type "${r.item.material_type.trim()}" has sizes.`
+          `Line #${i + 1}: Please select a Size - material type "${r.item.material_type.trim()}" has sizes.`
         );
         return null;
       }
@@ -546,7 +546,7 @@ export function CustomerQuoteView({
         }
         if (!componentRow.priceable) {
           setValidationError(
-            `Line #${i + 1}: Component "${componentName}" cannot be priced from its Material Type, Size and Color — correct its row, or remove it in Components.`
+            `Line #${i + 1}: Component "${componentName}" cannot be priced from its Material Type, Size and Color - correct its row, or remove it in Components.`
           );
           return null;
         }
@@ -585,7 +585,7 @@ export function CustomerQuoteView({
           repeatedRow.component.product_id
         );
         setValidationError(
-          `Line #${i + 1}: Component "${repeatedName}" repeats an earlier row — ${REPEATED_COMPONENT_REASON}`
+          `Line #${i + 1}: Component "${repeatedName}" repeats an earlier row - ${REPEATED_COMPONENT_REASON}`
         );
         return null;
       }
@@ -823,7 +823,7 @@ export function CustomerQuoteView({
           <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
             <h3 className="text-xl font-semibold text-slate-900">Start a Customer Quote</h3>
             <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500">
-              Add one or more products from your catalog. For each item, choose the product, then its material type, size, and color, and finally enter the quantity — in linear feet or in pieces — to calculate the total price
+              Add one or more products from your catalog. For each line, choose the product, material type, size, components, and color, then enter the quantity in the product's own unit - linear feet, pieces, or pounds - to calculate the total price. Fixed-price products have no quantity.
             </p>
             <button
               type="button"
@@ -950,7 +950,7 @@ export function CustomerQuoteView({
                                 {row.productIsPreview ? (
                                   <>
                                     Product &ldquo;{product?.name ?? item.fallbackProductName}&rdquo; has
-                                    no material types — a Preview cannot be quoted. Please select a
+                                    no material types - a Preview cannot be quoted. Please select a
                                     replacement.
                                   </>
                                 ) : row.colorsAllUnavailable || item.productIssue === 'no-colors' ? (
@@ -960,7 +960,7 @@ export function CustomerQuoteView({
                                 ) : (
                                   <>
                                     Product &ldquo;{item.fallbackProductName}&rdquo; is no longer
-                                    available — please select a replacement.
+                                    available - please select a replacement.
                                   </>
                                 )}
                               </div>
@@ -1363,7 +1363,7 @@ export function CustomerQuoteView({
                                       : component.status === 'undeclared'
                                         ? 'No longer declared for this Product'
                                         : component.status === 'no-colors'
-                                          ? 'No available colors — every Color it offers is withheld'
+                                          ? 'No available colors - every Color it offers is withheld'
                                           : productStatusLabel(component.status)}
                                   </span>
                                 )}

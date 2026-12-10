@@ -111,10 +111,10 @@ function componentName(row: ComponentRowDraft, productById: Map<number, MetalPro
 
 /** How each state reads on the row itself; null where nothing is wrong. */
 const ROW_STATUS_REASON: Record<ComponentRowStatus, string | null> = {
-  undeclared: 'No longer declared — remove it, or declare it again in Products',
-  preview: 'Preview — no Material Types, so nothing to price it from',
-  unavailable: 'Unavailable — not sold right now',
-  'no-colors': 'No available colors — every Color it offers is withheld',
+  undeclared: 'No longer declared - remove it, or declare it again in Products',
+  preview: 'Preview - no Material Types, so nothing to price it from',
+  unavailable: 'Unavailable - not sold right now',
+  'no-colors': 'No available colors - every Color it offers is withheld',
   available: null,
 };
 
@@ -466,7 +466,7 @@ export function QuoteComponentsModal({
                   {rows.length === 0 && (
                     <tr>
                       <td colSpan={7} className="px-3 py-6 text-center text-xs text-slate-500">
-                        No Components on this Line — add one, or cancel to leave the quote as it is.
+                        No Components on this Line - add one, or cancel to leave the quote as it is.
                       </td>
                     </tr>
                   )}
@@ -493,7 +493,7 @@ export function QuoteComponentsModal({
                   const noColors = offersNoAvailableColors(product, colors);
                   return (
                     <option key={product.id} value={product.id} disabled={noColors}>
-                      {noColors ? `${product.name} — no available colors` : product.name}
+                      {noColors ? `${product.name} - no available colors` : product.name}
                     </option>
                   );
                 })}

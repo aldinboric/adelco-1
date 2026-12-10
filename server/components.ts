@@ -218,7 +218,7 @@ export function checkComponentDeclaration(
       const chain = [productId, ...path].map(stepOf).join(' → ');
       return {
         ok: false,
-        error: `${nameOf(productId)} cannot include ${nameOf(componentId)}: that would close a cycle — ${chain}.`,
+        error: `${nameOf(productId)} cannot include ${nameOf(componentId)}: that would close a cycle - ${chain}.`,
       };
     }
   }

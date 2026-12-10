@@ -676,7 +676,7 @@ describe('the Customer Quote screen, priced', () => {
     fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
     expect(
       screen.getByText(
-        'Line #1: Component "Hooded Vent" offers no available colors, so it cannot be quoted right now — make one of its Colors available again, or remove it in Components.'
+        'Line #1: Component "Hooded Vent" offers no available colors, so it cannot be quoted right now - make one of its Colors available again, or remove it in Components.'
       )
     ).toBeInTheDocument();
     expect(apiFetchMock).not.toHaveBeenCalled();
@@ -710,7 +710,7 @@ describe('the Customer Quote screen, priced', () => {
     fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
     expect(
       screen.getByText(
-        'Line #1: Component "Downpipes" is no longer declared by this Product — declare it again in Products, or remove it in Components.'
+        'Line #1: Component "Downpipes" is no longer declared by this Product - declare it again in Products, or remove it in Components.'
       )
     ).toBeInTheDocument();
     expect(apiFetchMock).not.toHaveBeenCalled();
@@ -790,7 +790,7 @@ describe('the Customer Quote screen, priced', () => {
     );
     expect(
       screen.getByText(
-        /Product “Ribbed Roof Panel” has no material types — a Preview cannot be quoted./
+        /Product “Ribbed Roof Panel” has no material types - a Preview cannot be quoted./
       )
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();

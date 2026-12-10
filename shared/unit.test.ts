@@ -61,7 +61,7 @@ describe("the Unit of a Product", () => {
 
   it('offers the absence of a Unit as a choice of its own, so it reads as a decision', () => {
     expect(PRODUCT_UNIT_CHOICES).toEqual([...LINE_UNITS, null]);
-    expect(unitChoiceLabel(null)).toBe('No unit — fixed price');
+    expect(unitChoiceLabel(null)).toBe('No unit - fixed price');
     // A choice spells the measure out in full; a row that states it uses the symbol.
     expect(unitChoiceLabel('lf')).toBe('Linear feet');
     // A form carries the choice as a string; the catalog echoes a Fixed Price Product as null.

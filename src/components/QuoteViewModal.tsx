@@ -217,7 +217,7 @@ export function QuoteViewModal({
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
                         {formatLineQuantity(item.quantity, item.unit)}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-slate-900">
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
                         {formatCAD(item.line_total_cents)}
                       </td>
                     </tr>
@@ -289,32 +289,36 @@ export function QuoteViewModal({
               // One row per printed line, four columns shared by both rows: the labels
               // right-aligned as a fixed-width prefix, the colon, the currency symbol, and
               // the digits left-aligned in tabular numerals — so the colons, the symbols and
-              // the leading digits of the two amounts line up without padded spaces.
-              <div className="grid grid-cols-[auto_auto_auto_auto] items-baseline rounded-md bg-[#2a6f3b] px-5 py-3 text-white">
+              // the leading digits of the two amounts line up without padded spaces. The box
+              // wears the sheet's own dress: the table's rule, the metadata strip's fill. Both
+              // amounts print at one size, the reduced figure reading as a line of the total
+              // rather than a footnote under a larger number.
+              <div className="grid grid-cols-[auto_auto_auto_auto] items-baseline rounded-xl border border-slate-200/90 bg-slate-50/80 px-5 py-3">
                 {grandTotalLines.map((line, idx) => {
                   const { symbol, digits } = splitCAD(formatCAD(line.amountCents));
                   const labelText = idx === 0 ? 'text-xs' : 'text-[11px]';
-                  const amountText = idx === 0 ? 'text-lg font-bold' : 'text-sm font-bold';
                   return (
                     <Fragment key={line.label}>
                       <span
-                        className={`pr-1.5 text-right font-semibold uppercase tracking-wide ${labelText}`}
+                        className={`pr-1.5 text-right font-semibold uppercase tracking-wide text-slate-500 ${labelText}`}
                       >
                         {line.label}
                       </span>
-                      <span className={`pr-1.5 ${labelText}`}>:</span>
-                      <span className={amountText}>{symbol}</span>
-                      <span className={`font-mono tabular-nums ${amountText}`}>{digits}</span>
+                      <span className={`pr-1.5 text-slate-500 ${labelText}`}>:</span>
+                      <span className="text-sm font-bold text-slate-900">{symbol}</span>
+                      <span className="font-mono text-sm font-bold tabular-nums text-slate-900">
+                        {digits}
+                      </span>
                     </Fragment>
                   );
                 })}
               </div>
             ) : (
-              <div className="flex items-center gap-5 rounded-md bg-[#2a6f3b] px-5 py-3 text-white">
-                <span className="text-xs font-semibold uppercase tracking-wide">
+              <div className="flex items-center gap-5 rounded-xl border border-slate-200/90 bg-slate-50/80 px-5 py-3">
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                   {grandTotalLines[0].label}
                 </span>
-                <span className="font-mono text-lg font-bold tabular-nums">
+                <span className="font-mono text-sm font-bold tabular-nums text-slate-900">
                   {formatCAD(grandTotalLines[0].amountCents)}
                 </span>
               </div>

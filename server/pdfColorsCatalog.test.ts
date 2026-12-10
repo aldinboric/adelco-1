@@ -8,6 +8,8 @@ import { describe, expect, it } from 'vitest';
 import {
   contentWidth,
   documentContentTop,
+  documentFonts,
+  documentSizes,
   documentTable,
   pageFooterLabel,
 } from '../shared/documentStyle.ts';
@@ -110,6 +112,16 @@ describe('the Colors catalog', () => {
     expect(page).toContain('Status');
     expect(page).not.toContain('Price');
     expect(page).not.toMatch(/\$\d/);
+  });
+
+  it('sets the HEX column in the table’s body cut, no heavier than the names beside it', async () => {
+    const pdf = await buildColorsPdf([color(0, 'Charcoal')]);
+    const runs = textRuns(pdf).flat();
+    const hex = runs.find((run) => run.text === '#333333');
+
+    expect(hex, '#333333').toBeDefined();
+    expect(hex!.family).toBe(documentFonts.body);
+    expect(hex!.size).toBe(documentSizes.tableBody);
   });
 
   it('prints ć, đ and š as those glyphs, not as their base letters', async () => {

@@ -98,8 +98,10 @@ const CELL_OF: Array<(p: MetalProductWithMaterials, index: number) => DocumentCe
   }),
   (p) => ({
     text: productPriceText(p),
-    font: documentFonts.mono,
-    size: documentSizes.money,
+    // The column holds a Material Type's name beside its money, so it sets in the table's body
+    // cut like the cells around it rather than in the heavier mono cut money is set in.
+    font: documentFonts.body,
+    size: documentSizes.tableBody,
   }),
 ];
 

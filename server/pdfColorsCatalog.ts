@@ -48,8 +48,10 @@ const CELL_OF: Array<(color: MetalColorRow, index: number) => DocumentCell> = [
   (color) => ({ text: color.name, font: documentFonts.body, size: documentSizes.tableBody }),
   (color) => ({
     text: color.hex_code.toUpperCase(),
-    font: documentFonts.mono,
-    size: documentSizes.money,
+    // A HEX is read as a code, not weighed as money: it takes the table's own body cut, so the
+    // column of codes does not print heavier than the names and statuses beside it.
+    font: documentFonts.body,
+    size: documentSizes.tableBody,
   }),
   (color) => ({
     text: colorStatusLabel(color.is_available === 1),

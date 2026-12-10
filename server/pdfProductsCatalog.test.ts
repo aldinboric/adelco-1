@@ -3,7 +3,7 @@
 // one spans several, and a Preview product's status reaches the page as the word Preview.
 
 import { describe, expect, it } from 'vitest';
-import { documentPage, documentTable, pageFooterLabel } from '../shared/documentStyle.ts';
+import { documentPage, documentFonts, documentSizes, documentTable, pageFooterLabel } from '../shared/documentStyle.ts';
 import type {
   MetalProductWithMaterials,
   MaterialTypeWithSizes,
@@ -139,6 +139,18 @@ describe('the Products catalog', () => {
     expect(text).toContain('Aluminum: $5.11/lf');
     expect(text).toContain('Steel: $5.12/pc');
     expect(text).toContain('$4.25/pc');
+  });
+
+  it('sets the Price column in the table’s body cut, no heavier than the cells beside it', async () => {
+    const pdf = await buildProductsPdf([
+      product(0, { name: 'Fascia', materials: [materialType(1, 'Aluminum', 1)] }),
+    ]);
+    const runs = textRuns(pdf).flat();
+    const price = runs.find((run) => run.text === 'Aluminum: $5.11/lf');
+
+    expect(price, 'Aluminum: $5.11/lf').toBeDefined();
+    expect(price!.family).toBe(documentFonts.body);
+    expect(price!.size).toBe(documentSizes.tableBody);
   });
 
   it('says a pounds Product’s figure is per lb, so a weight is not read as a length', async () => {

@@ -284,20 +284,24 @@ export function QuoteComponentsModal({
               </div>
             )}
 
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
+            <div className="overflow-x-auto rounded-xl border border-slate-200/90">
+              {/* The window's table wears the quote's own grid: the same header, the same rules
+                  between the columns, and the same cells — so a Component reads here the way it
+                  reads under its Product once the window closes. The one column of its own is
+                  the last one: where a part is brought into the price, or left out of it. */}
+              <table className="ui-table-grid w-full min-w-max border-collapse text-left text-sm">
                 <thead>
                   <tr className="ui-table-head">
-                    <th className="px-3 py-2 min-w-[150px] text-left">Component</th>
-                    <th className="px-3 py-2 min-w-[140px] text-left">Material Type</th>
-                    <th className="px-3 py-2 min-w-[150px] text-left">Size</th>
-                    <th className="px-3 py-2 min-w-[140px] text-left">Color</th>
-                    <th className="px-3 py-2 w-48 text-left">Quantity</th>
-                    <th className="px-3 py-2 w-24 text-center">Include in price</th>
-                    <th className="px-3 py-2 w-12 text-right" aria-label="Remove component" />
+                    <th className="px-4 py-3 min-w-[11rem] text-left">Component</th>
+                    <th className="px-4 py-3 min-w-[9rem] text-left">Material Type</th>
+                    <th className="px-4 py-3 min-w-[9rem] text-left">Size</th>
+                    <th className="px-4 py-3 min-w-[8rem] text-left">Color</th>
+                    <th className="px-4 py-3 w-48 text-right">Quantity</th>
+                    <th className="px-4 py-3 w-32 text-center">Include in price</th>
+                    <th className="px-4 py-3 w-16 text-right" aria-label="Remove component" />
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody>
                   {rows.map((row) => {
                     const product =
                       row.productId === null ? undefined : productById.get(row.productId);
@@ -311,17 +315,24 @@ export function QuoteComponentsModal({
                     const unitWords = unit === null ? null : UNIT_WORDS[unit];
 
                     return (
-                      <tr key={row.key} className={disabled ? 'bg-slate-50/80' : 'bg-white'}>
-                        <td className="px-3 py-2 align-middle text-left">
-                          <span className="block text-xs font-medium text-slate-900">{name}</span>
-                          {disabled && (
-                            <span className="mt-0.5 block text-[11px] font-semibold text-red-700">
-                              {ROW_STATUS_REASON[status]}
-                            </span>
-                          )}
+                      <tr
+                        key={row.key}
+                        className={`transition-colors ${
+                          disabled ? 'bg-slate-50/80' : 'bg-white hover:bg-slate-50/60'
+                        }`}
+                      >
+                        <td className="px-4 py-3 align-top text-left">
+                          <div className="space-y-1">
+                            <span className="block text-xs font-medium text-slate-800">{name}</span>
+                            {disabled && (
+                              <span className="block text-[11px] font-semibold text-red-700">
+                                {ROW_STATUS_REASON[status]}
+                              </span>
+                            )}
+                          </div>
                         </td>
 
-                        <td className="px-3 py-2 align-middle text-left">
+                        <td className="px-4 py-3 align-top text-left">
                           <select
                             value={material ? row.materialType : ''}
                             disabled={disabled}
@@ -333,7 +344,7 @@ export function QuoteComponentsModal({
                               })
                             }
                             aria-label={`Material Type for ${name}`}
-                            className="w-full rounded-lg border border-slate-300/90 bg-white px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                            className="w-full rounded-lg border border-slate-300/90 bg-white px-2.5 py-2 text-left text-xs font-medium text-slate-900 transition-colors focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12 disabled:bg-slate-100 disabled:text-slate-400"
                           >
                             <option value="">-- Select material type --</option>
                             {materials.map((m) => (
@@ -344,7 +355,7 @@ export function QuoteComponentsModal({
                           </select>
                         </td>
 
-                        <td className="px-3 py-2 align-middle text-left">
+                        <td className="px-4 py-3 align-top text-left">
                           {material && sizes.length > 0 ? (
                             <select
                               value={row.sizeId ?? ''}
@@ -355,7 +366,7 @@ export function QuoteComponentsModal({
                                 })
                               }
                               aria-label={`Size for ${name}`}
-                              className="w-full rounded-lg border border-slate-300/90 bg-white px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                              className="w-full rounded-lg border border-slate-300/90 bg-white px-2.5 py-2 text-left text-xs font-medium text-slate-900 transition-colors focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12 disabled:bg-slate-100 disabled:text-slate-400"
                             >
                               <option value="">-- Select size --</option>
                               {sizes.map((size) => (
@@ -371,7 +382,7 @@ export function QuoteComponentsModal({
                           )}
                         </td>
 
-                        <td className="px-3 py-2 align-middle text-left">
+                        <td className="px-4 py-3 align-top text-left">
                           {rowColorOptions(row).length === 0 ? (
                             <span className="block text-xs text-slate-400">
                               {/* Offering Colors with none of them sold is not the same as
@@ -388,7 +399,7 @@ export function QuoteComponentsModal({
                                 })
                               }
                               aria-label={`Color for ${name}`}
-                              className="w-full rounded-lg border border-slate-300/90 bg-white px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                              className="w-full rounded-lg border border-slate-300/90 bg-white px-2.5 py-2 text-left text-xs font-medium text-slate-900 transition-colors focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12 disabled:bg-slate-100 disabled:text-slate-400"
                             >
                               <option value="">-- Select color --</option>
                               {rowColorOptions(row).map((color) => (
@@ -400,18 +411,28 @@ export function QuoteComponentsModal({
                           )}
                         </td>
 
-                        <td className="px-3 py-2 align-middle text-left">
+                        <td className="px-4 py-3 align-top text-right">
                           {unitWords === null ? (
                             // A Fixed Price part has no quantity to type: its Price is charged
                             // once, so the cell says so and takes nothing (ADR-0011).
                             <span
-                              className="text-xs text-slate-400"
+                              className="block text-xs text-slate-300"
                               title="This component is sold at a fixed price"
                             >
                               {NO_QUANTITY}
                             </span>
                           ) : (
-                            <div className="flex items-center gap-1.5">
+                            // Said, then typed: the Unit stands where the quote's own rows put
+                            // it, ahead of the figure and against the right edge of the column.
+                            <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
+                              <span
+                                className={`text-[11px] font-medium ${
+                                  disabled ? 'text-slate-400' : 'text-slate-600'
+                                }`}
+                                title={`This component is sold in ${unitWords.choice}`}
+                              >
+                                {unitWords.quantityEntryLabel}
+                              </span>
                               <input
                                 type="number"
                                 step={unitWords.whole ? '1' : '0.01'}
@@ -421,22 +442,13 @@ export function QuoteComponentsModal({
                                 onChange={(e) => updateRow(row.key, { quantityInput: e.target.value })}
                                 placeholder={unitWords.whole ? '0' : '0.00'}
                                 aria-label={`Quantity for ${name}`}
-                                className="block w-20 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                                className="block w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
                               />
-                              {/* The Component's own Product says how it is sold. */}
-                              <span
-                                className={`text-xs font-medium ${
-                                  disabled ? 'text-slate-400' : 'text-slate-600'
-                                }`}
-                                title={`This component is sold in ${unitWords.choice}`}
-                              >
-                                {unitWords.quantityEntryLabel}
-                              </span>
                             </div>
                           )}
                         </td>
 
-                        <td className="px-3 py-2 align-middle text-center">
+                        <td className="px-4 py-3 align-top text-center">
                           <input
                             type="checkbox"
                             checked={row.inTotal}
@@ -448,11 +460,11 @@ export function QuoteComponentsModal({
                           />
                         </td>
 
-                        <td className="px-3 py-2 align-middle text-right">
+                        <td className="px-4 py-3 align-top text-right">
                           <button
                             type="button"
                             onClick={() => removeRow(row.key)}
-                            className="inline-flex cursor-pointer items-center rounded-lg border border-red-200/80 bg-white p-1.5 text-red-600 hover:bg-red-50 transition-colors"
+                            className="inline-flex cursor-pointer items-center rounded-lg border border-red-200/80 bg-white p-1.5 text-red-600 transition-colors hover:bg-red-50"
                             title="Remove this Component"
                             aria-label={`Remove ${name}`}
                           >
@@ -465,7 +477,7 @@ export function QuoteComponentsModal({
 
                   {rows.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="px-3 py-6 text-center text-xs text-slate-500">
+                      <td colSpan={7} className="px-4 py-6 text-center text-xs text-slate-500">
                         No Components on this Line - add one, or cancel to leave the quote as it is.
                       </td>
                     </tr>

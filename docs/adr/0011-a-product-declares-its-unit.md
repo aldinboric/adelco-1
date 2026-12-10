@@ -1,5 +1,7 @@
 # A Product declares its Unit, and a Product without one is Fixed Price
 
+_Superseded in part by [ADR-0016](./0016-a-product-may-be-sold-by-the-square-foot.md): square feet are a Unit beside linear feet, pieces and pounds, so the list of measures below is no longer the whole of them._
+
 Every **Line** used to choose how it bills — linear feet or pieces — in the quote itself (ADR-0008), and the catalog had no say in it: the same **Product** could be sold by the foot on one quote and by the piece on the next. The **Unit** now belongs to the **Product**: chosen under its name in Add/Edit Product, one of linear feet, pieces or pounds, and inherited by every **Line** that quotes it. A **Product** that declares no **Unit** is **Fixed Price** — its **Line** carries no quantity at all, the quote prints `—` where the quantity would be, and the **Line** total is the catalog **Price** read once. ADR-0008 postponed this; it is the postponement coming due, not a reversal of its reasoning.
 
 The catalog still holds one **Price** per **Size** or **Material Type**, and nothing about which of them wins changes (ADR-0001). A **Product** with a **Unit** reads that figure per unit and multiplies it by the quantity the seller types, as before. A **Fixed Price** **Product** reads the same figure as an amount, once.

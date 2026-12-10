@@ -457,10 +457,10 @@ export function CustomerQuoteView({
   // The green block's lines, from the module the PDF and the print sheet also read: the
   // Grand Total alone, or followed by the Senior Discount percentage and the reduced amount.
   const grandTotalLines = seniorDiscountLines(grandTotalCents, draft.senior_discount_pct ?? null);
-  // Linear feet and pieces are totalled side by side, over every Product Line and the Components
-  // supplied with it: 12 lf + 3 pieces is not 15 of anything, and a part's pieces count beside
-  // the feet that carry them (shared/quoteFooter). A Fixed Price Line has no measure, so it is
-  // left out of the figures while still counting as an item.
+  // Linear feet, square feet and pieces are totalled side by side, over every Product Line and
+  // the Components supplied with it: 12 lf + 3 pieces is not 15 of anything, and a part's pieces
+  // count beside the feet that carry them (shared/quoteFooter). A Fixed Price Line has no
+  // measure, so it is left out of the figures while still counting as an item.
   const quantityTotals = formatQuantityTotals(footerQuantityLines(computedRows));
   const hasAnySelectionError = computedRows.some(
     (r) => r.hasProductIssue || r.hasSizeIssue || r.hasColorIssue
@@ -823,7 +823,7 @@ export function CustomerQuoteView({
           <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
             <h3 className="text-xl font-semibold text-slate-900">Start a Customer Quote</h3>
             <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500">
-              Add one or more products from your catalog. For each line, choose the product, material type, size, components, and color, then enter the quantity in the product's own unit - linear feet, pieces, or pounds - to calculate the total price. Fixed-price products have no quantity.
+              Add one or more products from your catalog. For each line, choose the product, material type, size, components, and color, then enter the quantity in the product's own unit - linear feet, square feet, pieces, or pounds - to calculate the total price. Fixed-price products have no quantity.
             </p>
             <button
               type="button"

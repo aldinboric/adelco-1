@@ -196,6 +196,29 @@ function ensureColumn(
 }
 
 /**
+ * The catalog's Product table, written the one way it is written: a fresh database is born
+ * with this shape, and a rebuild of an older one is left carrying the same. Its `unit` CHECK
+ * names every measure the app sells in, so a measure the vocabulary gains has to be added
+ * here too — a table that predates it refuses the new one rather than storing it.
+ */
+function createMetalProductsTable(table: string): string {
+  return `
+    CREATE TABLE IF NOT EXISTS ${table} (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      image_path TEXT,
+      unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'sf', 'qty', 'lbs')),
+      material_type TEXT,
+      price_per_lf_cents INTEGER NOT NULL CHECK (price_per_lf_cents >= 0),
+      is_available INTEGER NOT NULL DEFAULT 1,
+      is_component INTEGER NOT NULL DEFAULT 0,
+      all_colors INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );`;
+}
+
+/**
  * The archive's Line table, written the one way it is written: a fresh database is born with
  * this shape, and a rebuild of an older one is left carrying the same. A null Unit is a Line
  * that bills in no Unit at all — a Fixed Price Line — and then holds no quantity either, and a
@@ -221,7 +244,7 @@ function createIssuedQuoteItemsTable(table: string): string {
       color_price_per_lf_cents INTEGER NOT NULL,
       combined_price_per_lf_cents INTEGER NOT NULL,
       quantity REAL,
-      unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'qty', 'lbs')),
+      unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'sf', 'qty', 'lbs')),
       line_total_cents INTEGER NOT NULL,
       parent_item_id INTEGER,
       in_total INTEGER NOT NULL DEFAULT 0 CHECK (in_total IN (0, 1)),
@@ -261,12 +284,13 @@ const ISSUED_QUOTE_ITEM_COLUMNS = [
 
 /**
  * Rebuilds an older archive's Line table into the one shape every build since reads: `unit`
- * takes pounds and null, the quantity stops being called footage, and a Line nobody marked
- * starts out of the price instead of charged. Discovered from the table itself — one whose
- * CHECK already accepts `'lbs'` and whose `in_total` already defaults to zero has had its
- * turn — rather than from a settings flag, so a database restored from an older backup is
- * rebuilt again on its next open while one created fresh is never touched. Rows keep their id,
- * their parent and their figures, which is the two-level tree an Issued Quote stores.
+ * takes pounds, square feet and null, the quantity stops being called footage, and a Line
+ * nobody marked starts out of the price instead of charged. Discovered from the table itself —
+ * one whose CHECK already accepts `'lbs'` and `'sf'` and whose `in_total` already defaults to
+ * zero has had its turn — rather than from a settings flag, so a database restored from an
+ * older backup is rebuilt again on its next open while one created fresh is never touched.
+ * Rows keep their id, their parent and their figures, which is the two-level tree an Issued
+ * Quote stores.
  */
 function rebuildIssuedQuoteItems(db: Database.Database): void {
   const stored = db
@@ -280,7 +304,10 @@ function rebuildIssuedQuoteItems(db: Database.Database): void {
   // A part starts out of the price (GLOSSARY: Include in Price), so a table that charges a Line
   // nobody marked predates this and is rebuilt to say otherwise.
   const chargesByDefault = /in_total\s+INTEGER\s+NOT\s+NULL\s+DEFAULT\s+1\b/i.test(stored.sql);
-  if (!callsQuantityFootage && !chargesByDefault) return;
+  // A Unit CHECK written before square feet existed refuses one, so the table is rebuilt to
+  // take it — the archive keeps what it was sold in, and a Copied Quote reads it back.
+  const takesSquareFeet = stored.sql.includes("'sf'");
+  if (!callsQuantityFootage && !chargesByDefault && takesSquareFeet) return;
 
   const columns = ISSUED_QUOTE_ITEM_COLUMNS.join(', ');
   const before = ISSUED_QUOTE_ITEM_COLUMNS.map((column) =>
@@ -299,6 +326,59 @@ function rebuildIssuedQuoteItems(db: Database.Database): void {
   })();
 }
 
+/**
+ * Every column the catalog's Product table carries, in the order it writes them: the ones it
+ * was created with and each one a later build added in place.
+ */
+const METAL_PRODUCT_COLUMNS = [
+  'id',
+  'name',
+  'image_path',
+  'unit',
+  'material_type',
+  'price_per_lf_cents',
+  'is_available',
+  'is_component',
+  'all_colors',
+  'sort_order',
+  'created_at',
+] as const;
+
+/**
+ * Rebuilds an older catalog's Product table so its `unit` CHECK takes square feet beside the
+ * measures it already knows, and so every Product's colors, Material Types and declared
+ * Components survive it. Discovered from the table itself — one whose CHECK already accepts
+ * `'sf'` has had its turn — for the same reason the archive is: a database restored from an
+ * older backup is rebuilt again, while one created fresh is the shape already.
+ *
+ * The children hang off this table by foreign key with ON DELETE CASCADE, so the rebuild drops
+ * the old table with foreign keys off; otherwise dropping it would take every color and
+ * Material Type with it. A fresh table is renamed into its place, which leaves the children
+ * pointing at the name they always named.
+ */
+function rebuildMetalProductsUnit(db: Database.Database): void {
+  const stored = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'metal_products'")
+    .get() as { sql: string } | undefined;
+  if (!stored?.sql || stored.sql.includes("'sf'")) return;
+
+  const columns = METAL_PRODUCT_COLUMNS.join(', ');
+  const foreignKeysWereOn = db.pragma('foreign_keys', { simple: true }) === 1;
+  if (foreignKeysWereOn) db.pragma('foreign_keys = OFF');
+  try {
+    db.transaction(() => {
+      db.exec(createMetalProductsTable('metal_products_rebuilt'));
+      db.exec(
+        `INSERT INTO metal_products_rebuilt (${columns}) SELECT ${columns} FROM metal_products;`
+      );
+      db.exec('DROP TABLE metal_products;');
+      db.exec('ALTER TABLE metal_products_rebuilt RENAME TO metal_products;');
+    })();
+  } finally {
+    if (foreignKeysWereOn) db.pragma('foreign_keys = ON');
+  }
+}
+
 export function initSchema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS metal_colors (
@@ -311,19 +391,7 @@ export function initSchema(db: Database.Database): void {
       created_at TEXT NOT NULL
     );
 
-    CREATE TABLE IF NOT EXISTS metal_products (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      image_path TEXT,
-      unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'qty', 'lbs')),
-      material_type TEXT,
-      price_per_lf_cents INTEGER NOT NULL CHECK (price_per_lf_cents >= 0),
-      is_available INTEGER NOT NULL DEFAULT 1,
-      is_component INTEGER NOT NULL DEFAULT 0,
-      all_colors INTEGER NOT NULL DEFAULT 1,
-      sort_order INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL
-    );
+    ${createMetalProductsTable('metal_products')}
 
     CREATE TABLE IF NOT EXISTS product_components (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -479,7 +547,7 @@ export function initSchema(db: Database.Database): void {
     db,
     'metal_products',
     'unit',
-    "unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'qty', 'lbs'))"
+    "unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'sf', 'qty', 'lbs'))"
   );
   ensureColumn(db, 'metal_products', 'material_type', 'material_type TEXT');
   // Additive and defaulting to 0: every Product recorded before Components existed stays
@@ -504,6 +572,10 @@ export function initSchema(db: Database.Database): void {
 
   migrateProductMaterials(db);
   migrateMaterialSizes(db);
+
+  // The catalog takes a measure it did not know when this database was written. Last, so
+  // every column a build added in place is there to be carried across.
+  rebuildMetalProductsUnit(db);
 }
 
 /** Marks the one-time split of flat material rows into Material Types holding Sizes. */

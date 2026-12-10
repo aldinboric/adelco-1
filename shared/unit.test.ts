@@ -33,12 +33,15 @@ describe("the Unit of a Product", () => {
 
   it('reads every Unit a Product can be sold in', () => {
     expect(parseProductUnit('lf')).toEqual({ ok: true, unit: 'lf' });
+    // An area is a measure like a length, so a Product sold by the square foot can say so.
+    expect(parseProductUnit('sf')).toEqual({ ok: true, unit: 'sf' });
     expect(parseProductUnit('qty')).toEqual({ ok: true, unit: 'qty' });
     // Pounds are a measure like the other two, so a Product sold by weight can say so.
     expect(parseProductUnit('lbs')).toEqual({ ok: true, unit: 'lbs' });
     // A round trip of a form value keeps its surrounding blanks from breaking the save.
     expect(parseProductUnit(' qty ')).toEqual({ ok: true, unit: 'qty' });
     expect(parseProductUnit(' lbs ')).toEqual({ ok: true, unit: 'lbs' });
+    expect(parseProductUnit(' sf ')).toEqual({ ok: true, unit: 'sf' });
   });
 
   it('reads the form’s own value for no Unit at all as Fixed Price', () => {
@@ -55,7 +58,7 @@ describe("the Unit of a Product", () => {
       });
     }
     expect(PRODUCT_UNIT_REFUSAL).toBe(
-      'The product unit must be Linear feet, Pieces, Pounds, or none at all.'
+      'The product unit must be Linear feet, Square feet, Pieces, Pounds, or none at all.'
     );
   });
 
@@ -74,10 +77,18 @@ describe("the Unit of a Product", () => {
     expect(unitChoiceLabel('lbs')).toBe('Pounds');
   });
 
+  it('offers an area beside the length, so a Product sold by the square foot can be declared', () => {
+    expect(PRODUCT_UNIT_CHOICES).toContain('sf');
+    expect(unitChoiceLabel('sf')).toBe('Square feet');
+    // It is read per square foot wherever a figure is stated, the way footage is per foot.
+    expect(priceWords('sf')).toEqual({ label: 'Price per sf', suffix: '/sf' });
+  });
+
   it('states the measure as its symbol on a row, and says Fixed Price where there is none', () => {
     // The catalog table states the Unit as a fact, so it stands in the same `lf` the Price
     // beside it is read in, not in the control's spelled-out sentence.
     expect(unitCellLabel('lf')).toBe('lf');
+    expect(unitCellLabel('sf')).toBe('sf');
     expect(unitCellLabel('qty')).toBe('pc');
     expect(unitCellLabel('lbs')).toBe('lb');
     expect(unitCellLabel(null)).toBe('Fixed Price');
@@ -117,6 +128,13 @@ describe('a quantity read in its Unit', () => {
     expect(formatLineQuantity(3, 'qty')).toBe('3 pcs');
   });
 
+  it('reads an area in square feet, decimals and all', () => {
+    // An area is measured like a length, so a half-typed figure is a sale rather than an error.
+    expect(formatLineQuantity(40, 'sf')).toBe('40 sf');
+    expect(formatLineQuantity(12.5, 'sf')).toBe('12.5 sf');
+    expect(formatLineQuantity(1, 'sf')).toBe('1 sf');
+  });
+
   it('reads a weight in pounds, decimals and all', () => {
     expect(formatLineQuantity(12.5, 'lbs')).toBe('12.5 lbs');
     expect(formatLineQuantity(1_200.25, 'lbs')).toBe('1,200.25 lbs');
@@ -152,6 +170,15 @@ describe('a quantity read in its Unit', () => {
       symbol: 'lf',
       quantitySuffixes: { one: 'lf', other: 'lf' },
       quantityEntryLabel: 'lf',
+      whole: false,
+    });
+    // An area keeps one form as footage does: square feet are plural in the name itself.
+    expect(UNIT_WORDS.sf).toMatchObject({
+      choice: 'Square feet',
+      symbol: 'sf',
+      quantitySuffixes: { one: 'sf', other: 'sf' },
+      quantityEntryLabel: 'sf',
+      quantityLabel: 'square feet',
       whole: false,
     });
     expect(UNIT_WORDS.qty).toMatchObject({
@@ -203,6 +230,28 @@ describe('the quote footer totals', () => {
         { quantity: 2.5, unit: 'lf' },
       ])
     ).toBe('14.5 lf · 3 pcs');
+  });
+
+  it('reports an area as a figure of its own, never added to the footage beside it', () => {
+    // Fourteen and a half linear feet is not fourteen and a half square feet, whatever the
+    // number reads like: the footer states each measure on its own (ADR-0011).
+    expect(
+      formatQuantityTotals([
+        { quantity: 12, unit: 'lf' },
+        { quantity: 2.5, unit: 'lf' },
+        { quantity: 40.5, unit: 'sf' },
+      ])
+    ).toBe('14.5 lf · 40.5 sf');
+    expect(
+      unitTotals([
+        { quantity: 12, unit: 'lf' },
+        { quantity: 40, unit: 'sf' },
+        { quantity: 1, unit: 'sf' },
+      ])
+    ).toEqual([
+      { unit: 'lf', quantity: 12 },
+      { unit: 'sf', quantity: 41 },
+    ]);
   });
 
   it('reports pounds as a figure of their own, never summed with feet or pieces', () => {

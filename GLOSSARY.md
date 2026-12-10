@@ -36,9 +36,9 @@ A **Customer Quote** adds only **Components** the **Product** itself declares.
 _Avoid_: Kit, Assembly, BOM, Bundle
 
 **Unit**:
-The measure the **Product** is sold in: linear feet, pieces, or pounds.
+The measure the **Product** is sold in: linear feet, square feet, pieces, or pounds.
 Chosen on the **Product** when it is added; every **Line** that quotes it counts in it and no **Line** may choose another.
-Spelled out where it is offered as a choice — Linear feet, Pieces, Pounds — and written as a symbol where a row states it or a figure reads in it: lf, pc, lb. A quantity of exactly one takes the singular, as in 1 pc or 1 lb.
+Spelled out where it is offered as a choice — Linear feet, Square feet, Pieces, Pounds — and written as a symbol where a row states it or a figure reads in it: lf, sf, pc, lb. A quantity of exactly one takes the singular, as in 1 pc or 1 lb; a measure of a surface keeps one form either way, as in 1 sf.
 _Avoid_: Measure, Mode, Basis, Quantity type, Sold by
 
 **Fixed Price**:

@@ -885,6 +885,46 @@ describe("a Line's Unit through issue and copy", () => {
     expect(printed).toContain('12.5 lbs');
   });
 
+  it('issues a square-feet Line by its area, billed as footage is', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Ceiling Panel', 'sf');
+
+    const quoteDate = new Date().toISOString().slice(0, 10);
+    // 40.5 sf at $5.00 a square foot is $202.50: the Price read per square foot and multiplied
+    // by the quantity, exactly as footage is — an area, not a count.
+    const items = [
+      { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 40.5 },
+    ];
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: { quote_date: quoteDate, customer_name: 'Area Customer', items },
+    });
+    expect(issued.status).toBe(201);
+    expect(issued.body.items[0]).toMatchObject({
+      unit: 'sf',
+      quantity: 40.5,
+      line_total_cents: 20_250,
+    });
+
+    // The archive keeps the Unit and the area it was issued in.
+    const detail = await api(`/quotes/${issued.body.quote.id}`, { cookie });
+    expect(detail.status).toBe(200);
+    expect(detail.body.items[0]).toMatchObject({ unit: 'sf', quantity: 40.5 });
+
+    // And the printed document states it as an area, its Price read per square foot.
+    const draft = await fetch(`${baseUrl}/api/quotes/draft/export/pdf`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ quote_date: quoteDate, items }),
+    });
+    expect(draft.status).toBe(200);
+    const printed = printedText(Buffer.from(await draft.arrayBuffer())).join('\n');
+    expect(printed).toContain('($5.00/sf)');
+    expect(printed).toContain('40.5 sf');
+  });
+
   it('carries no Unit into a copy: the draft reads the Unit the Product sells in now', async () => {
     const cookie = await login('admin', 'admin');
     const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Elbow', 'qty');

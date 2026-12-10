@@ -2,10 +2,10 @@
 // bills in (ADR-0011). A Price in the catalog is a single figure, read per the Unit of the
 // Product it belongs to, so this module carries the measure and the words it is written in —
 // never an amount. A Product that declares no Unit is Fixed Price, which the absence itself
-// says: there is no fourth measure, and no flag beside it.
+// says: no measure is named "fixed", and no flag stands beside it.
 
-/** The measure a Product is sold in: linear feet, pieces, or pounds. */
-export type LineUnit = 'lf' | 'qty' | 'lbs';
+/** The measure a Product is sold in: linear feet, square feet, pieces, or pounds. */
+export type LineUnit = 'lf' | 'sf' | 'qty' | 'lbs';
 
 /**
  * What a Product declares it sells in: a measure, or nothing at all — and nothing at all is
@@ -16,8 +16,11 @@ export type ProductUnit = LineUnit | null;
 /** The Unit a Product is sold in unless it declares otherwise. */
 export const DEFAULT_LINE_UNIT: LineUnit = 'lf';
 
-/** Every Unit a Product may be sold in, in the order the quote shows their totals. */
-export const LINE_UNITS: readonly LineUnit[] = [DEFAULT_LINE_UNIT, 'qty', 'lbs'];
+/**
+ * Every Unit a Product may be sold in, in the order the quote shows their totals: the two
+ * measures of a surface side by side, then the count, then the weight.
+ */
+export const LINE_UNITS: readonly LineUnit[] = [DEFAULT_LINE_UNIT, 'sf', 'qty', 'lbs'];
 
 /**
  * What the catalog's Unit control sends for the choice that is no measure at all. A form
@@ -44,7 +47,8 @@ export interface UnitWords {
   /**
    * How the measure stands beside a quantity the seller has not typed yet, where the row has no
    * number to agree with: the symbol with its plural in brackets, as in `pc(s)` and `lb(s)`.
-   * Footage keeps one form, `lf`, since linear feet are plural in the name itself.
+   * Footage keeps one form, `lf`, and so does an area, `sf`: linear and square feet are plural
+   * in the name itself.
    */
   quantityEntryLabel: string;
   /** How it reads inside a sentence about a number. */
@@ -61,6 +65,17 @@ export const UNIT_WORDS: Record<LineUnit, UnitWords> = {
     quantitySuffixes: { one: 'lf', other: 'lf' },
     quantityEntryLabel: 'lf',
     quantityLabel: 'linear feet',
+    whole: false,
+  },
+  sf: {
+    choice: 'Square feet',
+    symbol: 'sf',
+    // An area is plural in its own name too, so one square foot and twelve read the same.
+    quantitySuffixes: { one: 'sf', other: 'sf' },
+    quantityEntryLabel: 'sf',
+    quantityLabel: 'square feet',
+    // An area is measured, not counted: 12.5 square feet of panel is an honest sale, as
+    // 12.5 linear feet of it is.
     whole: false,
   },
   qty: {

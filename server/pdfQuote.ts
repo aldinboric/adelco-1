@@ -80,23 +80,22 @@ const NO_COLOR = '—';
 /**
  * The one thing the quote adds to the shared footer: the warranty note above the rule, its
  * address printed in the brand green and linked. It closes the document, so it prints on the
- * last page only.
+ * last page only. Nothing follows the address: the note ends on the link.
  */
 const FOOTER_NOTE: DocumentNote = {
   text: 'Did you know that Adelco Inc. offers a 25-year warranty on most of its installations and work? Find out more by visiting us at ',
   link: { text: 'adelcohomeservices.ca', url: 'https://adelcohomeservices.ca' },
-  tail: '.',
 };
 
 /**
  * The note that opens the closing block under the table, set exactly as the footer note is —
  * same face, same size, same two inks — with the deposit address linked and its thank-you on
- * a line of its own beneath it, a paragraph's gap down.
+ * a line of its own beneath it, a paragraph's gap down. As in the footer, nothing follows the
+ * address: the sentence ends on the link.
  */
 const PAYMENT_NOTE: DocumentNote = {
   text: 'To pay your invoice, please use the following email address for direct deposit: ',
   link: { text: 'adel@adelcohomeservices.com', url: 'mailto:adel@adelcohomeservices.com' },
-  tail: '.',
   closing: 'Thank you for your business!',
 };
 

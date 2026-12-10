@@ -179,6 +179,11 @@ describe('the Customer Quote / Invoice', () => {
       `${WARRANTY_NOTE.text}${WARRANTY_NOTE.link.text}`.trim()
     );
     expect(pages[pages.length - 1]).toContain(WARRANTY_NOTE.link.text);
+    // The note ends on the address: no full stop is printed after the link, so nothing but
+    // the page number stands past it.
+    const address = closing.findIndex((run) => run.text === WARRANTY_NOTE.link.text);
+    expect(address, 'the address').toBeGreaterThanOrEqual(0);
+    expect(closing.slice(address + 1).map((run) => run.text)).not.toContain('.');
   });
 
   it('closes the quote with the warranty note on its last page, the address linked and green', async () => {
@@ -685,15 +690,16 @@ describe('the Customer Quote / Invoice', () => {
       expect(notePage, `${lines} Lines`).toBeGreaterThanOrEqual(0);
       const note = runs[notePage];
       const start = note.findIndex((run) => run.text === 'To');
-      // The sentence, the address and its period, then the thank-you: one run after another on
-      // that page, in that order. A break between them would end this page's run of words.
+      // The sentence, the address, then the thank-you: one run after another on that page, in
+      // that order — nothing closing the address. A break between them would end this page's
+      // run of words.
       expect(note.slice(start, start + sentence.length).map((run) => run.text), `${lines} Lines`).toEqual(
         sentence
       );
-      expect(note[start + sentence.length + 2].text, `${lines} Lines`).toBe(thankYou[0]);
+      expect(note[start + sentence.length + 1].text, `${lines} Lines`).toBe(thankYou[0]);
       expect(
         note
-          .slice(start + sentence.length + 2, start + sentence.length + 2 + thankYou.length)
+          .slice(start + sentence.length + 1, start + sentence.length + 1 + thankYou.length)
           .map((run) => run.text),
         `${lines} Lines`
       ).toEqual(thankYou);
@@ -757,12 +763,11 @@ describe('the Customer Quote / Invoice', () => {
 
   it('opens the closing block with the deposit note, its thank-you a paragraph lower', async () => {
     // The deposit note in the footer note's own face and inks, word by word: the sentence
-    // muted, the address green and linked, the period that closes it muted — and the thank-you
-    // under it, a paragraph of its own rather than run on from the address's line.
+    // muted, the address green and linked, and nothing after it — the note ends on the link,
+    // with the thank-you under it, a paragraph of its own rather than run on from its line.
     const deposit = {
       text: 'To pay your invoice, please use the following email address for direct deposit: ',
       link: { text: 'adel@adelcohomeservices.com', url: 'mailto:adel@adelcohomeservices.com' },
-      tail: '.',
       closing: 'Thank you for your business!',
     };
     const pdf = await buildSingleQuotePdf(quote());
@@ -784,25 +789,18 @@ describe('the Customer Quote / Invoice', () => {
     expect(email.size).toBe(documentSizes.footerNote);
     expect(pdf.toString('latin1')).toContain(deposit.link.url);
 
-    // The period closes the address on its own line, and that line ends there: the thank-you
-    // is set on the line under it, from the left margin, one line advance plus one paragraph
-    // gap down — the note's own measurement, not a number the builder picked.
-    const period = runs[start + sentence.length + 1];
-    expect(period.text).toBe(deposit.tail);
-    expect(period.x).toBeGreaterThan(email.x);
-    expect(period.y).toBeCloseTo(email.y, 2);
-    expect(period.ink).toBe(documentColours.textMuted.toUpperCase());
-
+    // The address ends its line: no full stop is printed after it, and the thank-you is set on
+    // the line under it, from the left margin, one line advance plus one paragraph gap down —
+    // the note's own measurement, not a number the builder picked.
     const layout = noteLayout(createDocument(), deposit, 0);
     expect(layout.closingLines).toEqual([deposit.closing]);
     const thankYou = deposit.closing.split(' ');
     const printedThankYou = runs.slice(
-      start + sentence.length + 2,
-      start + sentence.length + 2 + thankYou.length
+      start + sentence.length + 1,
+      start + sentence.length + 1 + thankYou.length
     );
     expect(printedThankYou.map((run) => run.text)).toEqual(thankYou);
     expect(printedThankYou[0].x).toBeCloseTo(documentPage.margin, 2);
-    expect(printedThankYou[0].x).toBeLessThan(period.x);
     // `run.y` is measured from the page's bottom edge, so the thank-you sits under the address.
     for (const run of printedThankYou) {
       expect(run.size).toBe(documentSizes.footerNote);

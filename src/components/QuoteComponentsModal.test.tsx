@@ -83,13 +83,22 @@ const brackets = product({
   materials: [materialType(21, 'Steel', 125)],
 });
 
+// Fixed Price: no quantity to type, so its Price is charged once (ADR-0011).
+const cornerBrace = product({
+  id: 3,
+  name: 'Corner Brace',
+  unit: null,
+  is_component: 1,
+  materials: [materialType(31, 'Steel', 250)],
+});
+
 /** The window over one declared part, opened with whatever the Line already carries. */
 function renderWindow(existing: readonly QuoteDraftComponent[] = []) {
   const onConfirm = vi.fn();
   render(
     <QuoteComponentsModal
       productName="Fascia"
-      declared={[brackets]}
+      declared={[brackets, cornerBrace]}
       existing={existing}
       colors={colors}
       onConfirm={onConfirm}
@@ -137,8 +146,14 @@ describe('QuoteComponentsModal', () => {
     // The switch is the last column of the row, and reads its state on the box itself.
     const include = screen.getByRole('checkbox', { name: 'Include in price for Brackets' });
     expect(include).not.toBeChecked();
+    // 3 pieces at $1.25: the figure is there either way, and its colour says whether the
+    // Grand Total will carry it.
+    const total = screen.getByText('$3.75');
+    expect(total).toHaveClass('text-slate-400');
+
     fireEvent.click(include);
     expect(include).toBeChecked();
+    expect(total).toHaveClass('text-[#2a6f3b]');
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     expect(onConfirm).toHaveBeenCalledWith([
@@ -151,5 +166,33 @@ describe('QuoteComponentsModal', () => {
         in_total: true,
       },
     ]);
+  });
+
+  it('shows what a row would bill once it can be priced, and nothing while it cannot', () => {
+    renderWindow([
+      {
+        product_id: 2,
+        material_type: 'Steel',
+        size_id: null,
+        color_id: null,
+        quantity_input: '3',
+        in_total: true,
+      },
+    ]);
+
+    // A Color is still missing, so there is no Price to show yet — and none is guessed.
+    expect(screen.queryByText('$3.75')).toBeNull();
+    expect(screen.getByText('—')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Color for Brackets'), { target: { value: '21' } });
+    expect(screen.getByText('$3.75')).toBeInTheDocument();
+  });
+
+  it('prices a Fixed Price part once, with no quantity to multiply', () => {
+    renderWindow();
+
+    fireEvent.change(screen.getByLabelText('Add a Component'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Color for Corner Brace'), { target: { value: '21' } });
+    expect(screen.getByText('$2.50')).toBeInTheDocument();
   });
 });

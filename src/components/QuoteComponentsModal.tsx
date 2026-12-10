@@ -1,5 +1,6 @@
 import { Trash2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { lineTotalCents } from '../../shared/lineTotal.ts';
 import { soleMaterialTypeName } from '../../shared/materialType.ts';
 import { offeredColors, offersNoAvailableColors } from '../../shared/productColor.ts';
 import { productStatus, type ProductStatus } from '../../shared/preview.ts';
@@ -9,18 +10,21 @@ import {
   repeatedComponentMessage,
   repeatedComponentRowIndex,
 } from '../../shared/quoteComponents.ts';
-import { formatSizeLabel } from '../../shared/size.ts';
+import { formatSizeLabel, resolvePricePerLfCents } from '../../shared/size.ts';
 import { NO_QUANTITY, productUnit, UNIT_WORDS } from '../../shared/unit.ts';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import type { MetalColor, MetalProduct, QuoteDraftComponent } from '../types';
 import { componentNameLabel } from '../utils/components';
+import { formatCAD } from '../utils/format';
 
 /**
  * The window that adds a Product's Components to its Line. It opens with exactly what the
  * Line already carries — nothing is pre-filled from the declaration, so no part is attached
  * to the Product without being chosen — and the Product's declared Components (ADR-0005) are
  * offered through the add control. Every row it confirms is a Component priced from its own
- * Material Type and Size, and billed in its own Product's Unit (ADR-0011). A declared part
+ * Material Type and Size, and billed in its own Product's Unit (ADR-0011); until it is
+ * confirmed, the row says what it would bill — grey while it is out of the total, green once
+ * it is in — so the figure can be read before the window closes. A declared part
  * that has gone Unavailable, become a Preview, or offers no Color it can still be sold in
  * stays in the list, disabled with its reason: hiding it would make an incomplete kit look
  * complete.
@@ -215,6 +219,33 @@ export function QuoteComponentsModal({
     });
   };
 
+  /**
+   * What the row would bill once confirmed: its own Size's Price, else its Material Type's, at
+   * the quantity typed in the Unit the part is sold in — the same shared arithmetic the quote
+   * and the server use, so the figure here and the one under the Product cannot disagree
+   * (ADR-0010, ADR-0011). Null while the row is still missing a choice: what has not been
+   * chosen cannot be priced, and a figure that guessed would be worse than none.
+   */
+  const totalForRow = (row: ComponentRowDraft, index: number): number | null => {
+    if (problemForRow(row, index) !== null) return null;
+
+    const product = row.productId === null ? null : productById.get(row.productId) ?? null;
+    const material = product?.materials.find((m) => m.name === row.materialType.trim()) ?? null;
+    const size =
+      row.sizeId === null ? null : material?.sizes.find((s) => s.id === row.sizeId) ?? null;
+    const pricePerUnitCents = resolvePricePerLfCents({
+      size,
+      materialType: material,
+      product,
+      materialTypes: product?.materials ?? [],
+    });
+    const unit = rowUnit(row);
+    return lineTotalCents({
+      quantity: unit === null ? null : Number(row.quantityInput),
+      pricePerUnitCents,
+    });
+  };
+
   const handleConfirm = () => {
     const problems = rows
       .map((row, index) => problemForRow(row, index))
@@ -261,7 +292,7 @@ export function QuoteComponentsModal({
   return (
     <div className="ui-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="components-title">
       <div className="flex min-h-full items-center justify-center p-4">
-        <div className="ui-modal-panel flex max-h-[85vh] max-w-4xl flex-col overflow-hidden">
+        <div className="ui-modal-panel flex max-h-[85vh] max-w-5xl flex-col overflow-hidden">
           <div className="ui-modal-header shrink-0">
             <div className="min-w-0">
               <h3 id="components-title" className="text-base font-semibold text-slate-900">
@@ -287,22 +318,24 @@ export function QuoteComponentsModal({
             <div className="overflow-x-auto rounded-xl border border-slate-200/90">
               {/* The window's table wears the quote's own grid: the same header, the same rules
                   between the columns, and the same cells — so a Component reads here the way it
-                  reads under its Product once the window closes. The one column of its own is
-                  the last one: where a part is brought into the price, or left out of it. */}
+                  reads under its Product once the window closes. Its own two columns stand last:
+                  what a part would bill — grey while it is out of the total, green once it is in
+                  — and, after it, the switch that decides whether the Grand Total carries it. */}
               <table className="ui-table-grid w-full min-w-max border-collapse text-left text-sm">
                 <thead>
                   <tr className="ui-table-head">
-                    <th className="px-4 py-3 min-w-[11rem] text-left">Component</th>
-                    <th className="px-4 py-3 min-w-[9rem] text-left">Material Type</th>
-                    <th className="px-4 py-3 min-w-[9rem] text-left">Size</th>
+                    <th className="px-4 py-3 min-w-[9rem] text-left">Component</th>
+                    <th className="px-4 py-3 min-w-[8rem] text-left">Material Type</th>
+                    <th className="px-4 py-3 min-w-[8rem] text-left">Size</th>
                     <th className="px-4 py-3 min-w-[8rem] text-left">Color</th>
-                    <th className="px-4 py-3 w-48 text-right">Quantity</th>
-                    <th className="px-4 py-3 w-32 text-center">Include in price</th>
-                    <th className="px-4 py-3 w-16 text-right" aria-label="Remove component" />
+                    <th className="px-4 py-3 w-44 text-right">Quantity</th>
+                    <th className="px-4 py-3 w-24 text-right">Total Price</th>
+                    <th className="px-4 py-3 w-[7rem] text-center">Include in price</th>
+                    <th className="px-4 py-3 w-12 text-right" aria-label="Remove component" />
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((row) => {
+                  {rows.map((row, index) => {
                     const product =
                       row.productId === null ? undefined : productById.get(row.productId);
                     const name = componentName(row, productById);
@@ -313,6 +346,7 @@ export function QuoteComponentsModal({
                     const sizes = material?.sizes ?? [];
                     const unit = rowUnit(row);
                     const unitWords = unit === null ? null : UNIT_WORDS[unit];
+                    const totalCents = totalForRow(row, index);
 
                     return (
                       <tr
@@ -448,6 +482,33 @@ export function QuoteComponentsModal({
                           )}
                         </td>
 
+                        <td className="px-4 py-3 align-top text-right">
+                          {totalCents === null ? (
+                            <span
+                              className="block text-xs text-slate-300"
+                              title="Nothing chosen to price it from yet"
+                            >
+                              —
+                            </span>
+                          ) : (
+                            // The brand green is the figure that counts toward the Grand Total;
+                            // a part left out of the price keeps its amount, in the grey of one
+                            // the quote carries but does not charge.
+                            <span
+                              className={`font-mono text-xs tabular-nums ${
+                                row.inTotal ? 'text-[#2a6f3b]' : 'text-slate-400'
+                              }`}
+                              title={
+                                row.inTotal
+                                  ? 'Counted in the Grand Total'
+                                  : 'Not counted in the Grand Total'
+                              }
+                            >
+                              {formatCAD(totalCents)}
+                            </span>
+                          )}
+                        </td>
+
                         <td className="px-4 py-3 align-top text-center">
                           <input
                             type="checkbox"
@@ -477,7 +538,7 @@ export function QuoteComponentsModal({
 
                   {rows.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="px-4 py-6 text-center text-xs text-slate-500">
+                      <td colSpan={8} className="px-4 py-6 text-center text-xs text-slate-500">
                         No Components on this Line - add one, or cancel to leave the quote as it is.
                       </td>
                     </tr>

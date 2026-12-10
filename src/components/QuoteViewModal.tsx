@@ -217,7 +217,9 @@ export function QuoteViewModal({
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
                         {formatLineQuantity(item.quantity, item.unit)}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
+                      {/* The Product's figure in the brand green, as on the Customer Quote
+                          table and in the PDF: the one number a row adds to the Grand Total. */}
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-[#2a6f3b]">
                         {formatCAD(item.line_total_cents)}
                       </td>
                     </tr>
@@ -305,8 +307,8 @@ export function QuoteViewModal({
                         {line.label}
                       </span>
                       <span className={`pr-1.5 text-slate-500 ${labelText}`}>:</span>
-                      <span className="text-sm font-bold text-slate-900">{symbol}</span>
-                      <span className="font-mono text-sm font-bold tabular-nums text-slate-900">
+                      <span className="text-sm font-bold text-[#2a6f3b]">{symbol}</span>
+                      <span className="font-mono text-sm font-bold tabular-nums text-[#2a6f3b]">
                         {digits}
                       </span>
                     </Fragment>
@@ -318,7 +320,7 @@ export function QuoteViewModal({
                 <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                   {grandTotalLines[0].label}
                 </span>
-                <span className="font-mono text-sm font-bold tabular-nums text-slate-900">
+                <span className="font-mono text-sm font-bold tabular-nums text-[#2a6f3b]">
                   {formatCAD(grandTotalLines[0].amountCents)}
                 </span>
               </div>

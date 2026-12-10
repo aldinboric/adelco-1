@@ -145,6 +145,9 @@ function issuedQuote(): IssuedQuoteDetail {
   };
 }
 
+/** The brand green a figure wears when it adds to the Grand Total. */
+const GREEN = 'text-[#2a6f3b]';
+
 function renderQuote(detail: IssuedQuoteDetail = issuedQuote()) {
   const onClose = vi.fn();
   const onCopyToNewQuote = vi.fn();
@@ -190,6 +193,27 @@ describe('the Issued Quote window, priced', () => {
     expect(dialog.textContent).toContain('(-20%):$442.34');
     // The window reads the archive, so nothing recomputes the line to another figure.
     expect(container.textContent).not.toContain('$112.50');
+  });
+
+  it('states the money that adds up in the brand green, as the Customer Quote table does', () => {
+    renderQuote();
+
+    const fasciaRow = screen.getByText('Fascia').closest('tr')!;
+    expect(within(fasciaRow).getByText('$87.50')).toHaveClass(GREEN);
+    // The Price is the rate behind the figure, not money the row adds, so it keeps the
+    // neutral tone — a row carries one green number, its Total Price.
+    expect(within(fasciaRow).getByText('$7.00')).not.toHaveClass(GREEN);
+
+    // A Component follows its own Include in Price: charged reads green, supplied inside the
+    // Product's Price reads muted, so the part never looks like money added to the total.
+    const parts = screen.getAllByText('Brackets');
+    expect(within(parts[0].closest('tr')!).getByText('$50.00')).toHaveClass(GREEN);
+    expect(within(parts[1].closest('tr')!).getByText('$15.00')).toHaveClass('text-slate-400');
+    expect(within(parts[1].closest('tr')!).getByText('$15.00')).not.toHaveClass(GREEN);
+
+    // The Grand Total closes the sheet in the green the PDF prints it in.
+    expect(screen.getByText('552.92')).toHaveClass(GREEN);
+    expect(screen.getByText('442.34')).toHaveClass(GREEN);
   });
 
   it('shows a Component under its Product, at its own Unit and its own Include in Price', () => {

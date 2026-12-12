@@ -175,9 +175,10 @@ const SIGNATURE_REQUIRED_ABOVE_CENTS = 300_000;
 
 /**
  * The note under the signature labels, in the words the customer reads: a starred line, set in
- * italic, and no full stop — the star is the punctuation the sentence ends on.
+ * italic, and no full stop — the star is the punctuation the sentence ends on. The rule is
+ * stated without an article, as the line the customer signs under is worded.
  */
-export const SIGNATURE_NOTE = `* A signature is required for any sale over ${formatCAD(SIGNATURE_REQUIRED_ABOVE_CENTS)}`;
+export const SIGNATURE_NOTE = `* Signature is required for any sale over ${formatCAD(SIGNATURE_REQUIRED_ABOVE_CENTS)}`;
 
 /** Between a label's line box and the note under it. */
 export const SIGNATURE_NOTE_GAP = 18;

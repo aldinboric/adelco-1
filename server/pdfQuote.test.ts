@@ -985,7 +985,7 @@ describe('the Customer Quote / Invoice', () => {
     }
     // It opens on the star, names the figure as the document spells money, and stops there:
     // the line ends on the figure, with no full stop after it.
-    expect(SIGNATURE_NOTE).toBe('* A signature is required for any sale over $3,000.00');
+    expect(SIGNATURE_NOTE).toBe('* Signature is required for any sale over $3,000.00');
     // Set in italic, which the document draws as a lean — no italic cut ships with it, so the
     // block carries a shear, and nothing else on the page does.
     expect(textShears(pdf).flat()).toEqual([-0.25]);

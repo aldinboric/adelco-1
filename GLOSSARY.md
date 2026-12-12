@@ -141,5 +141,5 @@ _Avoid_: Discount, Rebate, Concession
 
 **Signature**:
 The two rules a quote is signed on at the foot of its document, one for the **Customer** and one for the Seller.
-A signature is required for any sale over $3,000.00, and the document states that rule beneath them — on every quote, whatever its own total.
+Signature is required for any sale over $3,000.00, and the document states that rule beneath them — on every quote, whatever its own total.
 _Avoid_: Sign-off, Initials, Autograph

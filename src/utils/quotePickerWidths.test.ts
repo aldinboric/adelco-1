@@ -63,6 +63,7 @@ function color(name: string, id = 1): MetalColor {
     is_available: 1,
     sort_order: 0,
     created_at: '',
+    product_count: 0,
   };
 }
 

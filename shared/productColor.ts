@@ -65,3 +65,12 @@ export function productColorsLabel(product: ProductColorChoice): string {
 export function colorStatusLabel(isAvailable: boolean): 'Available' | 'Unavailable' {
   return isAvailable ? 'Available' : 'Unavailable';
 }
+
+/**
+ * The Colors table's Usage cell, on screen and in the printed catalog alike: how many Products
+ * offer the Color. One Product takes the singular, as a quantity does everywhere else a Unit
+ * is spelled out.
+ */
+export function colorUsageLabel(productCount: number): string {
+  return `Used by ${productCount} ${productCount === 1 ? 'product' : 'products'}`;
+}

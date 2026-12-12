@@ -8,7 +8,7 @@
  */
 
 import { todayIsoDate } from '../shared/format.ts';
-import { colorStatusLabel } from '../shared/productColor.ts';
+import { colorStatusLabel, colorUsageLabel } from '../shared/productColor.ts';
 import {
   contentWidth,
   documentColours,
@@ -19,7 +19,7 @@ import {
   documentStatusInk,
   documentTable,
 } from '../shared/documentStyle.ts';
-import type { MetalColorRow } from './db.ts';
+import type { MetalColorCatalogRow } from './db.ts';
 import {
   type DocumentCell,
   createDocument,
@@ -36,10 +36,18 @@ import {
 const HEADER_TITLE = 'Colors Catalog';
 
 /**
+ * The columns the row loop addresses by name rather than by number: the one that carries the
+ * swatch, and the one whose word is the Color's state and keeps an ink of its own. Naming them
+ * keeps a column inserted between them from moving the swatch or recolouring the status.
+ */
+const COLOR_COLUMN = 1;
+const STATUS_COLUMN = 4;
+
+/**
  * The one source of what each column's cell says and how it is set: the fitter and the row
  * loop both read from here, so a cell can never be measured one way and drawn another.
  */
-const CELL_OF: Array<(color: MetalColorRow, index: number) => DocumentCell> = [
+const CELL_OF: Array<(color: MetalColorCatalogRow, index: number) => DocumentCell> = [
   (_color, index) => ({
     text: String(index + 1),
     font: documentFonts.mono,
@@ -54,13 +62,18 @@ const CELL_OF: Array<(color: MetalColorRow, index: number) => DocumentCell> = [
     size: documentSizes.tableBody,
   }),
   (color) => ({
+    text: colorUsageLabel(color.product_count),
+    font: documentFonts.body,
+    size: documentSizes.tableBody,
+  }),
+  (color) => ({
     text: colorStatusLabel(color.is_available === 1),
     font: documentFonts.body,
     size: documentSizes.tableBody,
   }),
 ];
 
-export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
+export async function buildColorsPdf(colors: MetalColorCatalogRow[]): Promise<Buffer> {
   const doc = createDocument();
   // The header every page carries. The builder declares it once; `finishDocument` stamps it
   // on this page and on each continuation page alike.
@@ -105,6 +118,17 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
       cells: colors.map((color, index) => CELL_OF[2](color, index)),
     },
     {
+      label: 'Usage',
+      align: 'center',
+      // The column is as wide as the sentence it prints — `Used by 12 products` — and the
+      // floor only covers a catalog whose every Color is offered by few Products.
+      minW: 80,
+      padX,
+      headerFont,
+      headerSize,
+      cells: colors.map((color, index) => CELL_OF[3](color, index)),
+    },
+    {
       label: 'Status',
       align: 'center',
       minW: 70,
@@ -133,10 +157,10 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
   const swatch = documentTable.swatch;
   const colorCell = centredTileColumn(
     doc,
-    columns[1],
+    columns[COLOR_COLUMN],
     documentInsets.cell,
     swatch,
-    colors.map((color, index) => [CELL_OF[1](color, index)])
+    colors.map((color, index) => [CELL_OF[COLOR_COLUMN](color, index)])
   );
 
   colors.forEach((color, index) => {
@@ -160,10 +184,10 @@ export async function buildColorsPdf(colors: MetalColorRow[]): Promise<Buffer> {
       const column = columns[c];
       // The Color column carries the swatch, so its text box is the one the swatch's geometry
       // set; every other cell starts at its own column's inset.
-      const textX = c === 1 ? colorCell.textX : column.x + documentInsets.cell;
-      const width = c === 1 ? colorCell.textW : column.w - padX;
+      const textX = c === COLOR_COLUMN ? colorCell.textX : column.x + documentInsets.cell;
+      const width = c === COLOR_COLUMN ? colorCell.textW : column.w - padX;
 
-      doc.font(cell.font).fontSize(cell.size).fillColor(c === 3 ? statusInk : ink);
+      doc.font(cell.font).fontSize(cell.size).fillColor(c === STATUS_COLUMN ? statusInk : ink);
       drawCellText(doc, cell.text, textX, rowTop, rowHeight, {
         width,
         height: cellHeight,

@@ -14,8 +14,10 @@ import {
   attachColors,
   attachComponents,
   attachMaterials,
+  attachProductCount,
   ensureDataDirs,
   getDb,
+  type MetalColorCatalogRow,
   type MetalColorRow,
   type MetalProductRow,
   PRODUCT_IMAGES_DIR,
@@ -278,10 +280,17 @@ function parseProductInput(req: Request): { ok: true; value: ProductInput } | { 
 /** A refused declaration, whose message is meant for the user; thrown to roll the save back. */
 class DeclarationRefused extends Error {}
 
-function getAllColors(): MetalColorRow[] {
-  return getDb()
+/**
+ * The Colors catalog as the Colors tab and its PDF are served: every row, each carrying how
+ * many Products offer it — the one figure neither the row nor the Product table can answer
+ * on its own.
+ */
+function getAllColors(): MetalColorCatalogRow[] {
+  const db = getDb();
+  const rows = db
     .prepare('SELECT * FROM metal_colors ORDER BY sort_order ASC, id ASC')
     .all() as MetalColorRow[];
+  return attachProductCount(db, rows);
 }
 
 function getAllProducts(): MetalProductRow[] {
@@ -351,8 +360,10 @@ export function createCatalogRouter(): Router {
         'INSERT INTO metal_colors (name, hex_code, price_per_lf_cents, is_available, sort_order, created_at) VALUES (?, ?, 0, 1, ?, ?)'
       )
       .run(name, hex, maxSort.m + 1, now);
-    const created = db.prepare('SELECT * FROM metal_colors WHERE id = ?').get(info.lastInsertRowid);
-    res.status(201).json(created);
+    const created = db.prepare('SELECT * FROM metal_colors WHERE id = ?').get(info.lastInsertRowid) as MetalColorRow;
+    // A Color added now is already offered by every Product that offers the whole catalog, so
+    // its usage is read back rather than assumed to be none.
+    res.status(201).json(attachProductCount(db, [created])[0]);
   });
 
   router.put('/colors/:id', requireAuth, requirePermission('colors_manage'), (req: Request, res: Response) => {
@@ -381,7 +392,9 @@ export function createCatalogRouter(): Router {
       hex,
       id
     );
-    res.json(db.prepare('SELECT * FROM metal_colors WHERE id = ?').get(id));
+    // The saved row goes back whole, with the usage figure the table prints beside it.
+    const updated = db.prepare('SELECT * FROM metal_colors WHERE id = ?').get(id) as MetalColorRow;
+    res.json(attachProductCount(db, [updated])[0]);
   });
 
   router.patch(

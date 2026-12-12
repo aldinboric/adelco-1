@@ -28,6 +28,11 @@ export interface MetalColor {
   is_available: number;
   sort_order: number;
   created_at: string;
+  /**
+   * How many Products offer this Color, counted by the server as the catalog is read. It says
+   * something about the Color rather than being a column of its own.
+   */
+  product_count: number;
 }
 
 export interface ProductMaterialSize {

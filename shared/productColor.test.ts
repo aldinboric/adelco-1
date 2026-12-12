@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   colorStatusLabel,
+  colorUsageLabel,
   noAvailableColorsReason,
   offeredColors,
   offersNoAvailableColors,
@@ -88,5 +89,13 @@ describe('productColorsLabel', () => {
     expect(productColorsLabel({ all_colors: 0, color_ids: [] })).toBe('No colors');
     expect(productColorsLabel({ all_colors: 0, color_ids: [1] })).toBe('1 color');
     expect(productColorsLabel({ all_colors: 0, color_ids: [1, 2, 3] })).toBe('3 colors');
+  });
+});
+
+describe('colorUsageLabel', () => {
+  it('counts the Products that offer the Color, one taking the singular', () => {
+    expect(colorUsageLabel(0)).toBe('Used by 0 products');
+    expect(colorUsageLabel(1)).toBe('Used by 1 product');
+    expect(colorUsageLabel(12)).toBe('Used by 12 products');
   });
 });

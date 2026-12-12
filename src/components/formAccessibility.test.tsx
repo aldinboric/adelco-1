@@ -39,7 +39,7 @@ const admin = {
 } as AuthUser;
 
 const colors = [
-  { id: 1, name: 'Charcoal Slate', hex_code: '#36414C', price_per_lf_cents: 0, is_available: 1, sort_order: 0, created_at: '' },
+  { id: 1, name: 'Charcoal Slate', hex_code: '#36414C', price_per_lf_cents: 0, is_available: 1, sort_order: 0, created_at: '', product_count: 0 },
 ] as MetalColor[];
 
 const products = [

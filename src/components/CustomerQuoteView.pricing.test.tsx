@@ -94,6 +94,7 @@ const colors: MetalColor[] = [
     is_available: 1,
     sort_order: 0,
     created_at: STAMP,
+    product_count: 0,
   },
   {
     id: 22,
@@ -103,6 +104,7 @@ const colors: MetalColor[] = [
     is_available: 1,
     sort_order: 1,
     created_at: STAMP,
+    product_count: 0,
   },
   // Withheld from sale: offered by the Products that name it, and sold to none of them.
   {
@@ -113,6 +115,7 @@ const colors: MetalColor[] = [
     is_available: 0,
     sort_order: 2,
     created_at: STAMP,
+    product_count: 0,
   },
 ];
 

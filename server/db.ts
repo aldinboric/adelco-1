@@ -863,6 +863,52 @@ export function attachColors<T extends { id: number }>(
   return products.map((p) => ({ ...p, color_ids: byProduct.get(p.id) ?? [] }));
 }
 
+/** A Color as the Colors table lists it: the stored row, plus how many Products offer it. */
+export interface MetalColorCatalogRow extends MetalColorRow {
+  product_count: number;
+}
+
+/**
+ * How many Products offer each Color, keyed by Color id: the answer the Colors table prints
+ * and the printed catalog repeats.
+ *
+ * A Product offering the whole catalog counts for every Color at once, and one offering a
+ * chosen few counts only for those (ADR-0009). While the flag is on, the ids the Product was
+ * saved with say nothing about what it offers, so they are not counted — a Color cannot be
+ * counted twice for one Product, and a Product cannot count for a Color it does not offer.
+ */
+export function getProductCountByColorId(db: Database.Database): Map<number, number> {
+  const rows = db
+    .prepare(
+      `SELECT
+         c.id AS color_id,
+         (SELECT COUNT(*) FROM metal_products WHERE all_colors = 1) + COALESCE(chosen.n, 0)
+           AS product_count
+       FROM metal_colors c
+       LEFT JOIN (
+         SELECT pc.color_id AS color_id, COUNT(*) AS n
+         FROM product_colors pc
+         JOIN metal_products p ON p.id = pc.product_id
+         WHERE p.all_colors = 0
+         GROUP BY pc.color_id
+       ) AS chosen ON chosen.color_id = c.id`
+    )
+    .all() as Array<{ color_id: number; product_count: number }>;
+
+  const counts = new Map<number, number>();
+  for (const row of rows) counts.set(row.color_id, row.product_count);
+  return counts;
+}
+
+/** Attach how many Products offer each Color to the Color rows the catalog serves. */
+export function attachProductCount<T extends { id: number }>(
+  db: Database.Database,
+  colors: T[]
+): Array<T & { product_count: number }> {
+  const counts = getProductCountByColorId(db);
+  return colors.map((color) => ({ ...color, product_count: counts.get(color.id) ?? 0 }));
+}
+
 async function createProfileThumbnail(filename: string, svgMarkup: string): Promise<string> {
   ensureDataDirs();
   const outPath = path.join(PRODUCT_IMAGES_DIR, filename);

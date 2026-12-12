@@ -8,7 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
-import { colorStatusLabel } from '../../shared/productColor.ts';
+import { colorStatusLabel, colorUsageLabel } from '../../shared/productColor.ts';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import { useReorderableList } from '../hooks/useReorderableList';
 import type { MetalColor } from '../types';
@@ -17,6 +17,33 @@ import { normalizeHexPreview } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
 import { ExportPdfButton } from './ExportPdfButton';
 import { TableSkeleton } from './TableSkeleton';
+
+/**
+ * The gutter every column keeps on both sides — the reorder handle and the Actions buttons
+ * included. One value for the whole table, so the columns read as one rhythm of gaps instead
+ * of a run of different ones.
+ */
+const CELL_PAD = 'px-4 py-3';
+
+/**
+ * How the table divides its width: every column states a share of it, so the room the table
+ * has over its content is spread across all of them at once.
+ *
+ * The shares are drawn from what each column holds — the swatch and a name take the largest, a
+ * HEX code and a badge the smallest. Leaving any one column without a width instead hands it
+ * the whole remainder, and the table then carries a single wide gap right beside that column,
+ * wherever it happens to sit: before HEX when the Color column absorbs it, before the Actions
+ * buttons when that column does.
+ */
+const COLUMN_WIDTH = {
+  reorder: 'w-[7%]',
+  number: 'w-[7%]',
+  color: 'w-[24%]',
+  hex: 'w-[10%]',
+  usage: 'w-[16%]',
+  status: 'w-[15%]',
+  actions: 'w-[21%]',
+} as const;
 
 interface MetalColorsViewProps {
   colors: MetalColor[];
@@ -223,12 +250,13 @@ export function MetalColorsView({
             <table className="w-full min-w-max border-collapse text-left text-sm">
               <thead>
                 <tr className="ui-table-head">
-                  {canReorder && <th className="px-2 py-3 w-10" aria-label="Reorder" />}
-                  <th className="px-4 py-3 w-16 text-left">#</th>
-                  <th className="px-4 py-3 text-left">Color</th>
-                  <th className="px-4 py-3 w-28 text-left">HEX</th>
-                  <th className="px-4 py-3 w-32 text-left">Status</th>
-                  {canManage && <th className="px-4 py-3 w-52 text-right">Actions</th>}
+                  {canReorder && <th className={`${CELL_PAD} ${COLUMN_WIDTH.reorder}`} aria-label="Reorder" />}
+                  <th className={`${CELL_PAD} ${COLUMN_WIDTH.number} text-left`}>#</th>
+                  <th className={`${CELL_PAD} ${COLUMN_WIDTH.color} whitespace-nowrap text-left`}>Color</th>
+                  <th className={`${CELL_PAD} ${COLUMN_WIDTH.hex} text-left`}>HEX</th>
+                  <th className={`${CELL_PAD} ${COLUMN_WIDTH.usage} text-left`}>Usage</th>
+                  <th className={`${CELL_PAD} ${COLUMN_WIDTH.status} text-left`}>Status</th>
+                  {canManage && <th className={`${CELL_PAD} ${COLUMN_WIDTH.actions} text-right`}>Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -266,7 +294,7 @@ export function MetalColorsView({
                       }`}
                     >
                       {canReorder && (
-                        <td className="px-2 py-3 text-left">
+                        <td className={`${CELL_PAD} text-left`}>
                           <span
                             className="inline-flex cursor-grab text-slate-400 hover:text-slate-600 active:cursor-grabbing"
                             title="Drag to reorder"
@@ -275,10 +303,10 @@ export function MetalColorsView({
                           </span>
                         </td>
                       )}
-                      <td className="px-4 py-3 text-left font-mono text-xs tabular-nums text-slate-400">
+                      <td className={`${CELL_PAD} text-left font-mono text-xs tabular-nums text-slate-400`}>
                         {idx + 1}
                       </td>
-                      <td className="px-4 py-3 text-left">
+                      <td className={`${CELL_PAD} whitespace-nowrap text-left`}>
                         <div className="flex items-center gap-3">
                           <div
                             className={`h-6 w-10 shrink-0 rounded-md border border-slate-200/90 shadow-2xs ${
@@ -296,10 +324,13 @@ export function MetalColorsView({
                           </span>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-left font-mono text-xs tabular-nums text-slate-500">
+                      <td className={`${CELL_PAD} text-left font-mono text-xs tabular-nums text-slate-500`}>
                         {color.hex_code}
                       </td>
-                      <td className="px-4 py-3 text-left">
+                      <td className={`${CELL_PAD} whitespace-nowrap text-left text-xs text-slate-500`}>
+                        {colorUsageLabel(color.product_count)}
+                      </td>
+                      <td className={`${CELL_PAD} text-left`}>
                         {unavailable ? (
                           <span className="ui-badge-unavailable">
                             {colorStatusLabel(false)}
@@ -309,7 +340,7 @@ export function MetalColorsView({
                         )}
                       </td>
                       {canManage && (
-                        <td className="px-4 py-3 text-right">
+                        <td className={`${CELL_PAD} text-right`}>
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               type="button"

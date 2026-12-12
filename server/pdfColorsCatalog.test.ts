@@ -13,12 +13,16 @@ import {
   documentTable,
   pageFooterLabel,
 } from '../shared/documentStyle.ts';
-import type { MetalColorRow } from './db.ts';
+import type { MetalColorCatalogRow } from './db.ts';
 import { buildColorsPdf } from './pdfColorsCatalog.ts';
 import { createDocument } from './pdfDocument.ts';
 import { pageCount, paintedRects, printedText, textRuns } from './testPdfText.ts';
 
-function color(index: number, name: string, over: Partial<MetalColorRow> = {}): MetalColorRow {
+function color(
+  index: number,
+  name: string,
+  over: Partial<MetalColorCatalogRow> = {}
+): MetalColorCatalogRow {
   return {
     id: index + 1,
     name,
@@ -29,6 +33,7 @@ function color(index: number, name: string, over: Partial<MetalColorRow> = {}): 
     is_available: 1,
     sort_order: index,
     created_at: '2026-11-01',
+    product_count: 0,
     ...over,
   };
 }
@@ -104,8 +109,8 @@ describe('the Colors catalog', () => {
   });
 
   it('prints a Color and no money: no price column, no amount', async () => {
-    // A Color carries no price, so the catalog has nothing to bill: name, HEX and Status,
-    // and not one figure on the page (ADR-0007).
+    // A Color carries no price, so the catalog has nothing to bill: name, HEX, how many
+    // Products offer it, and Status — and not one amount on the page (ADR-0007).
     const pdf = await buildColorsPdf([color(0, 'Charcoal'), color(1, 'Ivory', { is_available: 0 })]);
     const page = printedText(pdf).join('\n');
     expect(page).toContain('HEX');
@@ -122,6 +127,40 @@ describe('the Colors catalog', () => {
     expect(hex, '#333333').toBeDefined();
     expect(hex!.family).toBe(documentFonts.body);
     expect(hex!.size).toBe(documentSizes.tableBody);
+  });
+
+  it('states how many Products offer each Color, in a column after HEX', async () => {
+    const pdf = await buildColorsPdf([
+      color(0, 'Charcoal', { product_count: 12 }),
+      color(1, 'Ivory', { product_count: 1, is_available: 0 }),
+      color(2, 'Sandstone', { product_count: 0 }),
+    ]);
+    const page = printedText(pdf).join('\n');
+    expect(page).toContain('Usage');
+    expect(page).toContain('Used by 12 products');
+    expect(page).toContain('Used by 1 product');
+    expect(page).toContain('Used by 0 products');
+
+    // The column stands between HEX and Status, where the table reads it.
+    const runs = textRuns(pdf).flat();
+    const xOf = (text: string) => {
+      const run = runs.find((printed) => printed.text === text);
+      expect(run, text).toBeDefined();
+      return run!.x;
+    };
+    expect(xOf('HEX')).toBeLessThan(xOf('Usage'));
+    expect(xOf('Usage')).toBeLessThan(xOf('Status'));
+  });
+
+  it('sets the Usage column in the table’s body cut, beside the codes', async () => {
+    const pdf = await buildColorsPdf([color(0, 'Charcoal', { product_count: 3 })]);
+    const run = textRuns(pdf)
+      .flat()
+      .find((printed) => printed.text === 'Used by 3 products');
+
+    expect(run).toBeDefined();
+    expect(run!.family).toBe(documentFonts.body);
+    expect(run!.size).toBe(documentSizes.tableBody);
   });
 
   it('prints ć, đ and š as those glyphs, not as their base letters', async () => {

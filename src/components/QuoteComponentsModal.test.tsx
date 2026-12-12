@@ -72,6 +72,7 @@ const colors: MetalColor[] = [
     is_available: 1,
     sort_order: 0,
     created_at: STAMP,
+    product_count: 0,
   },
 ];
 

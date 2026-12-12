@@ -29,6 +29,7 @@ function quote(over: Partial<IssuedQuote> & Pick<IssuedQuote, 'id' | 'quote_numb
   return {
     quote_date: '2026-03-15',
     customer_name: null,
+    customer_address: null,
     seller_name: null,
     down_payment_pct: null,
     senior_discount_pct: null,

@@ -87,6 +87,11 @@ The person or organization a **Customer Quote** is addressed to, named in the qu
 AdelCo keeps no customer records: the same customer is a new name on every quote.
 _Avoid_: Client, Buyer, Account
 
+**Customer Address**:
+Where the **Customer** is reached, written as one free-text line the quote carries beside the name — a street, a city, a postal code — and printed under it in the quote's metadata card.
+Like the name, it belongs to the quote rather than to a customer record: the same customer is a new address on every quote.
+_Avoid_: Billing address, Shipping address, Contact, Location
+
 **Customer Quote**:
 A quote under construction from the catalog. Becomes an **Issued Quote** once issued.
 _Avoid_: Draft order, Basket
@@ -127,3 +132,8 @@ _Avoid_: Deposit, Advance, Prepayment
 **Senior Discount**:
 A fixed percentage taken off the **Grand Total** for senior customers. A quote prints both the **Grand Total** and the reduced amount.
 _Avoid_: Discount, Rebate, Concession
+
+**Signature**:
+The two rules a quote is signed on at the foot of its document, one for the **Customer** and one for the Seller.
+A signature is required for any sale over $3,000.00, and the document states that rule beneath them — on every quote, whatever its own total.
+_Avoid_: Sign-off, Initials, Autograph

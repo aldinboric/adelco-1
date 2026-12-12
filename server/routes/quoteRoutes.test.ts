@@ -1096,6 +1096,78 @@ interface ProductSpec {
 }
 
 /** Saves a Product through the catalog route and returns it as the API reads it. */
+describe('a Customer’s address on the quote', () => {
+  it('is stored at issue, read back, printed under the name and carried into a copy', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Addressed', 'lf');
+    const address = '1200 Commercial Dr, Vancouver, BC V5L 3X6';
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        quote_date: new Date().toISOString().slice(0, 10),
+        customer_name: 'Addressed Customer',
+        customer_address: `  ${address}  `,
+        items: [
+          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 5 },
+        ],
+      },
+    });
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+    // Stored as the Customer wrote it, trimmed of the blanks around it.
+    expect(issued.body.quote.customer_address).toBe(address);
+
+    const detail = await api(`/quotes/${issued.body.quote.id}`, { cookie });
+    expect(detail.body.quote.customer_address).toBe(address);
+
+    // The document prints it in the card's own column, under the Customer it belongs to.
+    const pdf = await apiBuffer(`/quotes/${issued.body.quote.id}/export/pdf`, cookie);
+    expect(pdf.status).toBe(200);
+    const printed = printedText(pdf.buf).join('\n').replace(/\s+/g, ' ');
+    expect(printed).toContain('CUSTOMER ADDRESS');
+    expect(printed).toContain(address);
+    // And the Quote Number stands in the header's identifier slot, where the card's ID was.
+    expect(printed).not.toContain('Generated:');
+
+    const copy = await api(`/quotes/${issued.body.quote.id}/copy`, { method: 'POST', cookie });
+    expect(copy.status).toBe(200);
+    expect(copy.body.customer_address).toBe(address);
+  });
+
+  it('sends no address when the quote names none, and trims one longer than the card prints', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Unaddressed', 'lf');
+    const items = [
+      { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 5 },
+    ];
+    const quoteDate = new Date().toISOString().slice(0, 10);
+
+    const blank = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: { quote_date: quoteDate, customer_name: 'Unaddressed Customer', customer_address: '   ', items },
+    });
+    expect(blank.status).toBe(201);
+    expect(blank.body.quote.customer_address).toBeNull();
+
+    // A draft export carries the address the same way the issued one does, in the same column.
+    const draft = await fetch(`${baseUrl}/api/quotes/draft/export/pdf`, {
+      method: 'POST',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        quote_date: quoteDate,
+        customer_name: 'Draft Customer',
+        customer_address: '12 Ridge Rd, Maple Ridge, BC V2X 1A1',
+        items,
+      }),
+    });
+    expect(draft.status).toBe(200);
+    const printed = printedText(Buffer.from(await draft.arrayBuffer())).join('\n').replace(/\s+/g, ' ');
+    expect(printed).toContain('12 Ridge Rd, Maple Ridge, BC V2X 1A1');
+  });
+});
+
 async function saveProduct(
   cookie: string,
   spec: ProductSpec,

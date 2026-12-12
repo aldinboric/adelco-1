@@ -143,6 +143,8 @@ export interface QuoteDraftComponent {
 
 export interface QuoteDraftState {
   customer_name: string;
+  /** Where the Customer is reached, printed under the name in the quote's document. */
+  customer_address: string;
   seller_name: string;
   quote_date: string;
   /** Chosen Down Payment percentage, or null when the quote leaves it unset. */
@@ -187,6 +189,7 @@ export interface IssuedQuote {
   quote_number: string;
   quote_date: string;
   customer_name: string | null;
+  customer_address: string | null;
   seller_name: string | null;
   /** Snapshotted Down Payment share of the Grand Total, or null when none was agreed. */
   down_payment_pct: number | null;

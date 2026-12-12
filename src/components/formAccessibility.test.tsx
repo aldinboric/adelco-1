@@ -51,13 +51,14 @@ const products = [
 ] as unknown as MetalProduct[];
 
 const draft: QuoteDraftState = {
-  customer_name: '', seller_name: '', quote_date: '2026-03-15',
+  customer_name: '', customer_address: '', seller_name: '', quote_date: '2026-03-15',
   down_payment_pct: null, senior_discount_pct: null, items: [], copiedFromQuoteNumber: null,
 } as QuoteDraftState;
 
 const quoteDetail = {
   quote: {
-    id: 1, quote_number: '2026-0001', quote_date: '2026-03-15', customer_name: 'Acme', seller_name: null,
+    id: 1, quote_number: '2026-0001', quote_date: '2026-03-15', customer_name: 'Acme',
+    customer_address: null, seller_name: null,
     down_payment_pct: null, senior_discount_pct: null, total_cents: 6000, created_by: 'admin', created_at: '',
   },
   items: [],

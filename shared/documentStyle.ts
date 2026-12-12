@@ -92,9 +92,8 @@ export const documentSizes = {
    * the page number uses. Set a point above the eyebrow size the signature labels print in.
    */
   footerNote: 9.1,
-  /** The quote metadata card: its values, and the quote number at its larger size. */
+  /** The quote metadata card's values. */
   metadataValue: 10.5,
-  metadataIdentifier: 11,
   /** A quote Line's Product or Color name. */
   quoteLineName: 8.3,
   /**

@@ -218,6 +218,20 @@ export function rectFills(pdf: Buffer): string[][] {
 }
 
 /**
+ * The shears a page draws its text through, in page order: the `c` operand of the `cm` matrices
+ * that lean a block of words. A document that sets a line in italic without shipping an italic
+ * cut leans it this way, so a test can say the lean reached the paper rather than trust the
+ * option that asked for it.
+ */
+export function textShears(pdf: Buffer): number[][] {
+  return pageContents(pdf).map(({ content }) =>
+    [...content.matchAll(/[-\d.]+ [-\d.]+ (?<shear>[-\d.]+) [-\d.]+ [-\d.]+ [-\d.]+ cm/g)]
+      .map((op) => Number(op.groups?.shear))
+      .filter((shear) => shear !== 0)
+  );
+}
+
+/**
  * Every path a page stroked, as its points in order, in points from the page's top-left corner.
  * A path with three or more points is one stroked outline — the corners where its segments meet
  * are joined, so the sides and the rule that closes them meet in a right angle; a path of two

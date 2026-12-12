@@ -47,13 +47,15 @@ export function QuoteViewModal({
     })),
   }));
 
-  // Seller and Down Payment join the metadata row only when the Issued Quote carries
-  // them, so a quote without either keeps today's two cells.
+  // The address, the Seller and the Down Payment join the metadata row only when the Issued
+  // Quote carries them, so a quote without them keeps today's two cells.
+  const customerAddress = quote.customer_address?.trim() ?? '';
   const sellerName = quote.seller_name?.trim() ?? '';
   const downPaymentPct = quote.down_payment_pct ?? null;
   const metaCells: Array<{ label: string; value: string; mono?: boolean; strong?: boolean }> = [
     { label: 'Customer', value: quote.customer_name || 'Walk-in / General Quote', strong: true },
     { label: 'Quote Date', value: quote.quote_date, mono: true },
+    ...(customerAddress ? [{ label: 'Customer Address', value: customerAddress }] : []),
     ...(sellerName ? [{ label: 'Seller', value: sellerName, strong: true }] : []),
     ...(downPaymentPct !== null
       ? [{ label: 'Down Payment', value: formatDownPaymentPct(downPaymentPct), mono: true, strong: true }]

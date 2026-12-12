@@ -76,6 +76,16 @@ export function parseOptionalCustomerName(raw: unknown): string | null {
   return trimmed ? trimmed.slice(0, 120) : null;
 }
 
+/**
+ * The Customer's address: one free-text line, longer than a name because a street, a city and
+ * a postal code have to fit on it.
+ */
+export function parseOptionalCustomerAddress(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed ? trimmed.slice(0, 200) : null;
+}
+
 export function parseOptionalSellerName(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();

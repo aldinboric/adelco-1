@@ -631,6 +631,7 @@ export function CustomerQuoteView({
         body: JSON.stringify({
           quote_date: draft.quote_date,
           customer_name: draft.customer_name.trim() || null,
+          customer_address: draft.customer_address.trim() || null,
           seller_name: draft.seller_name.trim() || null,
           down_payment_pct: draft.down_payment_pct,
           senior_discount_pct: draft.senior_discount_pct,
@@ -665,6 +666,7 @@ export function CustomerQuoteView({
         body: JSON.stringify({
           quote_date: draft.quote_date,
           customer_name: draft.customer_name.trim() || null,
+          customer_address: draft.customer_address.trim() || null,
           seller_name: draft.seller_name.trim() || null,
           down_payment_pct: draft.down_payment_pct,
           senior_discount_pct: draft.senior_discount_pct,
@@ -709,7 +711,7 @@ export function CustomerQuoteView({
       {/* Quote Header Metadata Bar */}
       <div className="ui-card p-5">
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-3 lg:max-w-2xl">
+          <div className="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label className="ui-label" htmlFor="quote-customer-name">
                 Customer Name <span className="font-normal text-slate-400">(optional)</span>
@@ -721,6 +723,21 @@ export function CustomerQuoteView({
                 value={draft.customer_name}
                 onChange={(e) => onChangeDraft({ ...draft, customer_name: e.target.value })}
                 placeholder="First & Last Name"
+                className="ui-input"
+              />
+            </div>
+
+            <div>
+              <label className="ui-label" htmlFor="quote-customer-address">
+                Customer Address <span className="font-normal text-slate-400">(optional)</span>
+              </label>
+              <input
+                id="quote-customer-address"
+                type="text"
+                maxLength={200}
+                value={draft.customer_address}
+                onChange={(e) => onChangeDraft({ ...draft, customer_address: e.target.value })}
+                placeholder="Street, City, Postal Code"
                 className="ui-input"
               />
             </div>

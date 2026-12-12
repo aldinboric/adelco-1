@@ -1,19 +1,19 @@
 /**
  * The Customer Quote / Invoice: the document a customer keeps, the same one for a draft
  * export and an issued quote. It is drawn entirely from `shared/documentStyle.ts` through
- * the shared primitives in `pdfDocument.ts` — the lockup with the generated date in the
+ * the shared primitives in `pdfDocument.ts` — the lockup with the Quote Number in the
  * header's identifier slot, stamped on every page, the square metadata card with eyebrow
- * labels and the Quote Number as its ID, the shared table treatment at the quote's own
- * tighter inset, and the one totals bar that `pdfDocument.ts` draws for every document with
- * a total.
+ * labels over the date, the Customer, the Customer's address and the Seller, the shared
+ * table treatment at the quote's own tighter inset, and the one totals bar that
+ * `pdfDocument.ts` draws for every document with a total.
  *
  * Everything the document says is what it has always said: the same columns, the same Line
  * detail sizes, the same notes, the same Down Payment geometry, and the same closing block —
- * the payment note under the bar and the signatures at the foot of the page. What it wears
- * comes from the tokens.
+ * the payment note under the bar, then the signatures at the foot of the page with the rule
+ * they sign under. What it wears comes from the tokens.
  */
 
-import { formatCAD, splitCAD, todayIsoDate } from '../shared/format.ts';
+import { formatCAD, splitCAD } from '../shared/format.ts';
 import { formatDownPaymentPct } from '../shared/downPayment.ts';
 import { type GrandTotalLine, seniorDiscountLines } from '../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../shared/size.ts';
@@ -38,6 +38,7 @@ import {
   documentRules,
   documentSizes,
   documentTable,
+  documentTracking,
   rowHeightFor,
 } from '../shared/documentStyle.ts';
 import {
@@ -108,12 +109,18 @@ export const SWATCH_PAD = PAD_X + documentTable.swatch.width + documentTable.swa
 /** The air a Total Price cell leaves between its currency symbol and its digits. */
 const MONEY_SYMBOL_GAP = documentMoney.symbolGap;
 
-/** The metadata card's height and the gap between the card and the table. */
-const METADATA_H = 50;
+/** The gap between the card and the table. */
 const METADATA_GAP = 14;
 /** The card's labels and values sit at these offsets from the card's top. */
 const METADATA_LABEL_OFFSET = 10;
 const METADATA_VALUE_OFFSET = 25;
+/**
+ * The air the card keeps under its values: a step like the one above its labels. The card's own
+ * height is never declared — it is what its labels, its tallest value and this air come to, so
+ * a card whose values all fit their columns is the one-line card it has always been, and each
+ * line a name or an address wraps to makes it one line taller.
+ */
+const METADATA_FOOT = 12;
 
 /** A row is never shorter than this, and grows by the height of its wrapped note. */
 const MIN_ROW_H = 56;
@@ -159,6 +166,28 @@ const signaturesHeight = (labelH: number): number =>
 export const SIGNATURES_FOOT_GAP = documentNote.paragraphGap + 24;
 
 /**
+ * The sale a signature is required from, in cents. It is the figure the note under the
+ * signatures names — stated on every quote, whatever its own total, so a customer reads the
+ * rule that governs the sale before signing it.
+ */
+const SIGNATURE_REQUIRED_ABOVE_CENTS = 300_000;
+
+/**
+ * The note under the signature labels, in the words the customer reads: a starred line, set in
+ * italic, and no full stop — the star is the punctuation the sentence ends on.
+ */
+export const SIGNATURE_NOTE = `* A signature is required for any sale over ${formatCAD(SIGNATURE_REQUIRED_ABOVE_CENTS)}`;
+
+/** Between a label's line box and the note under it. */
+export const SIGNATURE_NOTE_GAP = 18;
+
+/** The note's own height, wrapped to the page: measured, never guessed. */
+const signatureNoteHeight = (doc: PDFKit.PDFDocument): number => {
+  doc.font(documentFonts.body).fontSize(documentSizes.footerNote);
+  return doc.heightOfString(SIGNATURE_NOTE, { width: contentWidth() });
+};
+
+/**
  * Fits the table to the page and shares a retired column's room out: `retiredW` points, two
  * thirds to the column at `widenedIndex` and the last third divided evenly between the rest.
  * `fitColumns` fills the page, so every column already holds its proportional share of that
@@ -189,6 +218,8 @@ export interface ExportQuotePayload {
   quote_number: string;
   quote_date: string;
   customer_name: string | null;
+  /** Where the Customer is reached; absent when the quote names none. */
+  customer_address?: string | null;
   seller_name?: string | null;
   /** Down Payment share of the Grand Total; absent when none was agreed. */
   down_payment_pct?: number | null;
@@ -219,27 +250,97 @@ export interface ExportQuotePayload {
   }>;
 }
 
+/** One column of the metadata card: what it is called, and the room it takes on the card. */
+export interface MetadataColumn {
+  key: MetadataColumnKey;
+  label: string;
+  x: number;
+  w: number;
+}
+
 /**
- * The quote's metadata card, in the geometry it has always had: four columns, or five with a
- * Down Payment right of SELLER, which then shifts left to make room. A value is ellipsised
- * within its own column, so the customer and seller never overlap.
+ * The card's columns, in the order they print: the date, the Customer, the Customer's address
+ * under the name it belongs to, the Seller, and the Down Payment last when one was agreed — the
+ * order the Issued Quote's sheet reads on screen.
  */
-function metadataColumns(hasDownPayment: boolean) {
-  return hasDownPayment
-    ? {
-        quoteNumber: { x: 54, w: 104 },
-        date: { x: 172, w: 70 },
-        customer: { x: 256, w: 104 },
-        seller: { x: 374, w: 96 },
-        downPayment: { x: 484, w: 74 },
-      }
-    : {
-        quoteNumber: { x: 54, w: 128 },
-        date: { x: 192, w: 88 },
-        customer: { x: 290, w: 128 },
-        seller: { x: 428, w: 130 },
-        downPayment: null,
-      };
+type MetadataColumnKey = 'date' | 'customer' | 'address' | 'seller' | 'downPayment';
+
+/** What each column's eyebrow says — the words the card has always printed. */
+const METADATA_LABELS: Record<MetadataColumnKey, string> = {
+  date: 'DATE',
+  customer: 'CUSTOMER',
+  address: 'CUSTOMER ADDRESS',
+  seller: 'SELLER',
+  downPayment: 'DOWN PAYMENT',
+};
+
+/**
+ * The card's inner edge: its frame stands on the margin, and its labels and values sit one
+ * step inside it, so the card's text never touches its own rule.
+ */
+const METADATA_INSET = 14;
+const METADATA_LEFT = documentPage.margin + METADATA_INSET;
+const METADATA_RIGHT = documentPage.margin + contentWidth() - METADATA_INSET;
+/** The air between two columns, so no two values can run together. */
+const METADATA_COLUMN_GAP = 14;
+/**
+ * The two fixed columns hold a fixed string as well as an eyebrow: a date of ten digits and a
+ * percentage of three. Their columns are measured against the widest either can print, and an
+ * eyebrow never wraps — a label left to wrap would run into the value under it. A name and an
+ * address are measured by their eyebrow alone: they wrap rather than push the card out of shape.
+ */
+const METADATA_DATE_SHAPE = '0000-00-00';
+const METADATA_PERCENTAGE_SHAPE = '00%';
+const METADATA_VALUE_SHAPES: Partial<Record<MetadataColumnKey, string>> = {
+  date: METADATA_DATE_SHAPE,
+  downPayment: METADATA_PERCENTAGE_SHAPE,
+};
+
+/**
+ * The quote's metadata card, from its inner left edge to its inner right one, one gap between
+ * the columns: the date, the Customer, the Customer's address, the Seller, and the Down Payment
+ * last when one was agreed.
+ *
+ * Every column is as wide as it has to be — its eyebrow, or the value it prints where that value
+ * is a fixed shape — and then takes the same share of the air the card has left over. The air is
+ * divided evenly rather than the room, so the columns read as one rhythm however many of them the
+ * quote fills: an address is wider than a name because it says more, never because the columns
+ * were dealt unequal shares. Taken together the shares spend the room exactly, so the card closes
+ * on the same inner edge it opens on, with or without a Down Payment.
+ */
+export function metadataColumns(
+  doc: PDFKit.PDFDocument,
+  hasDownPayment: boolean
+): MetadataColumn[] {
+  const keys: MetadataColumnKey[] = hasDownPayment
+    ? ['date', 'customer', 'address', 'seller', 'downPayment']
+    : ['date', 'customer', 'address', 'seller'];
+
+  // An eyebrow is measured in the face and the tracking it prints in, so a column is never
+  // narrower than the word over its value.
+  const labelWidth = (key: MetadataColumnKey): number => {
+    doc.font(documentFonts.bodySemibold).fontSize(documentSizes.eyebrow);
+    const label = METADATA_LABELS[key];
+    return doc.widthOfString(label) + documentTracking.eyebrow * label.length;
+  };
+  const valueWidth = (shape: string): number => {
+    doc.font(documentFonts.mono).fontSize(documentSizes.metadataValue);
+    return doc.widthOfString(shape);
+  };
+
+  const needs = keys.map((key) => {
+    const shape = METADATA_VALUE_SHAPES[key];
+    return Math.max(labelWidth(key), shape ? valueWidth(shape) : 0);
+  });
+  const room = METADATA_RIGHT - METADATA_LEFT - METADATA_COLUMN_GAP * (keys.length - 1);
+  const air = (room - needs.reduce((sum, need) => sum + need, 0)) / keys.length;
+
+  let x = METADATA_LEFT;
+  return keys.map((key, i) => {
+    const column: MetadataColumn = { key, label: METADATA_LABELS[key], x, w: needs[i] + air };
+    x += column.w + METADATA_COLUMN_GAP;
+    return column;
+  });
 }
 
 export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Buffer> {
@@ -250,81 +351,77 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   // and the signature block is anchored above the note from `footerNote.top`.
   const footerNote = footerNoteLayout(doc, FOOTER_NOTE);
   const contentBottom = footerNote.contentBottom;
-  // The header every page carries: its identifier slot takes the generated date, in the form
-  // the catalogs and the register print — the Quote Number is the metadata card's ID column
-  // instead. `finishDocument` stamps it on the first page and on each continuation page
-  // alike, so the builder only declares it.
+  // The header every page carries: its identifier slot takes the Quote Number, the one value
+  // the quote is known by — a draft has none and prints `DRAFT` there. `finishDocument` stamps
+  // it on the first page and on each continuation page alike, so the builder only declares it.
   const header = {
     title: HEADER_TITLE,
-    identifier: `Generated: ${todayIsoDate()}`,
+    identifier: quote.quote_number,
   };
   let y = documentContentTop;
 
   // ------------------------------------------------------------------
-  // The metadata card: square, its labels set as eyebrows, its values in the faces their
-  // roles give them — the quote number and the date in the monospaced face, the names in the
-  // sans. Its frame is the table's frame: same colour, same weight.
+  // The metadata card: its labels set as eyebrows, its values in the faces their roles give
+  // them — the date and the bare percentage in the monospaced face, the two names in the sans,
+  // the Customer's address in the same sans a cut lighter. Its frame is the table's frame: same
+  // colour, same weight, and as tall as the values it holds.
   // ------------------------------------------------------------------
   const downPaymentPct = typeof quote.down_payment_pct === 'number' ? quote.down_payment_pct : null;
   const hasDownPayment = downPaymentPct !== null;
-  const meta = metadataColumns(hasDownPayment);
+  const meta = metadataColumns(doc, hasDownPayment);
+
+  // What each column prints, in the face its role gives it: the date and the bare percentage —
+  // no label text, no amount — in the monospaced face, a name in the sans, and the Customer's
+  // address one cut lighter, as a detail under the name it belongs to. A column the quote has
+  // nothing for prints the dash the card has always printed.
+  const cardValues: Partial<Record<MetadataColumnKey, { text: string; font: string }>> = {
+    date: { text: quote.quote_date, font: documentFonts.mono },
+    customer: { text: quote.customer_name?.trim() || '//', font: documentFonts.bodyBold },
+    seller: { text: quote.seller_name?.trim() || '//', font: documentFonts.bodyBold },
+    address: { text: quote.customer_address?.trim() || '//', font: documentFonts.body },
+    ...(downPaymentPct !== null
+      ? {
+          downPayment: {
+            text: formatDownPaymentPct(downPaymentPct),
+            font: documentFonts.mono,
+          },
+        }
+      : {}),
+  };
+
+  // The card is as tall as what it prints: the taller of its values — wrapped in the column it
+  // has to fit, in the face it prints in — under the labels, over its foot air. Nothing is cut
+  // to fit: a name or an address that runs past its column pushes the card down with it.
+  const valueHeight = Math.max(
+    ...meta.map((column) => {
+      const value = cardValues[column.key];
+      if (!value) return 0;
+      doc.font(value.font).fontSize(documentSizes.metadataValue);
+      return doc.heightOfString(value.text, { width: column.w });
+    })
+  );
+  const cardH = METADATA_VALUE_OFFSET + valueHeight + METADATA_FOOT;
 
   doc.save();
   doc
     .lineWidth(documentRules.hairline)
     .strokeColor(documentColours.hairline)
-    .rect(documentPage.margin, y, contentWidth(), METADATA_H)
+    .rect(documentPage.margin, y, contentWidth(), cardH)
     .fillAndStroke(documentColours.neutralFill, documentColours.hairline);
   doc.restore();
 
-  const eyebrow = (text: string, x: number) => drawEyebrow(doc, text, x, y + METADATA_LABEL_OFFSET);
-
-  eyebrow('ID', meta.quoteNumber.x);
-  eyebrow('DATE', meta.date.x);
-  eyebrow('CUSTOMER', meta.customer.x);
-  eyebrow('SELLER', meta.seller.x);
-  if (meta.downPayment) {
-    eyebrow('DOWN PAYMENT', meta.downPayment.x);
-  }
-
-  // With five columns each value is narrower, so a value stays on its single line
-  // (ellipsised) instead of wrapping past the card. The quote number and the date never
-  // ellipsize, exactly as they never have; without a Down Payment the boxes are exactly as
-  // wide as they have always been.
-  const plainBox = (col: { w: number }) =>
-    hasDownPayment ? { width: col.w, height: 14 } : { width: col.w };
-  const ellipsisBox = (col: { w: number }) =>
-    hasDownPayment ? { width: col.w, height: 14, ellipsis: true } : { width: col.w, ellipsis: true };
-
-  doc
-    .font(documentFonts.mono)
-    .fontSize(documentSizes.metadataIdentifier)
-    .fillColor(documentColours.brandBlue)
-    .text(quote.quote_number, meta.quoteNumber.x, y + METADATA_VALUE_OFFSET, plainBox(meta.quoteNumber));
-
-  doc
-    .font(documentFonts.mono)
-    .fontSize(documentSizes.metadataValue)
-    .fillColor(documentColours.textDark)
-    .text(quote.quote_date, meta.date.x, y + METADATA_VALUE_OFFSET, plainBox(meta.date));
-
-  doc
-    .font(documentFonts.bodyBold)
-    .fontSize(documentSizes.metadataValue)
-    .fillColor(documentColours.textDark)
-    .text(quote.customer_name?.trim() || '//', meta.customer.x, y + METADATA_VALUE_OFFSET, ellipsisBox(meta.customer))
-    .text(quote.seller_name?.trim() || '//', meta.seller.x, y + METADATA_VALUE_OFFSET, ellipsisBox(meta.seller));
-
-  // The fifth column carries the bare percentage only — no label text, no amount.
-  if (meta.downPayment && downPaymentPct !== null) {
+  for (const column of meta) {
+    const value = cardValues[column.key];
+    if (!value) continue;
+    drawEyebrow(doc, column.label, column.x, y + METADATA_LABEL_OFFSET);
     doc
-      .font(documentFonts.mono)
+      .font(value.font)
       .fontSize(documentSizes.metadataValue)
       .fillColor(documentColours.textDark)
-      .text(formatDownPaymentPct(downPaymentPct), meta.downPayment.x, y + METADATA_VALUE_OFFSET, ellipsisBox(meta.downPayment));
+      .text(value.text, column.x, y + METADATA_VALUE_OFFSET, { width: column.w });
   }
 
-  y += METADATA_H + METADATA_GAP;
+  y += cardH + METADATA_GAP;
 
   // ------------------------------------------------------------------
   // The table: the shared head and hairlines at the quote's own tighter inset. The columns
@@ -920,8 +1017,12 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   // signatures open a page of their own rather than sit on top of it.
   // ------------------------------------------------------------------
   const labelH = labelLineHeight(doc);
+  const noteH = signatureNoteHeight(doc);
+  // The block closes on the note under the labels, so its foot is the note's own bottom: the
+  // labels' boxes stand above it, and the heading above them, one gap over the labels.
   const signaturesBottom = footerNote.top - SIGNATURES_FOOT_GAP;
-  const headingY = signaturesBottom - signaturesHeight(labelH);
+  const noteY = signaturesBottom - noteH;
+  const headingY = noteY - SIGNATURE_NOTE_GAP - signaturesHeight(labelH);
 
   // The note travels as one block: its sentence and the thank-you under it are measured
   // together and placed together, so no page break can leave the thank-you behind on the page
@@ -960,6 +1061,19 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   for (const c of sigCols) {
     drawEyebrow(doc, c.label, c.x, sigY + SIGNATURE_LABEL_OFFSET, { width: halfW });
   }
+
+  // What the two rules are for: the rule the sale is signed under, set in the notes' own face
+  // and muted ink, and leaned over — the document ships no italic cut, so the line takes the
+  // oblique `PDFKit` draws a synthetic italic with.
+  doc
+    .font(documentFonts.body)
+    .fontSize(documentSizes.footerNote)
+    .fillColor(documentColours.textMuted)
+    .text(SIGNATURE_NOTE, documentPage.margin, noteY, {
+      width: contentWidth(),
+      lineBreak: true,
+      oblique: true,
+    });
 
   return finishDocument(doc, { header, footerNote: FOOTER_NOTE });
 }

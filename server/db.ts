@@ -95,6 +95,8 @@ export interface IssuedQuoteRow {
   quote_number: string;
   quote_date: string;
   customer_name: string | null;
+  /** Where the Customer is reached, printed under the name in the quote's metadata card. */
+  customer_address: string | null;
   seller_name: string | null;
   /** The Down Payment share of the Grand Total, or null when none was agreed. */
   down_payment_pct: number | null;
@@ -421,6 +423,7 @@ export function initSchema(db: Database.Database): void {
       quote_number TEXT UNIQUE NOT NULL,
       quote_date TEXT NOT NULL,
       customer_name TEXT,
+      customer_address TEXT,
       seller_name TEXT,
       total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
       created_by TEXT,
@@ -498,6 +501,9 @@ export function initSchema(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_product_components_component ON product_components(component_product_id);
   `);
 
+  // The card named the Customer by name alone until the address joined it, so every quote
+  // issued before then carries none.
+  ensureColumn(db, 'issued_quotes', 'customer_address', 'customer_address TEXT');
   ensureColumn(db, 'issued_quotes', 'seller_name', 'seller_name TEXT');
   ensureColumn(db, 'issued_quotes', 'down_payment_pct', 'down_payment_pct INTEGER');
   ensureColumn(db, 'issued_quotes', 'senior_discount_pct', 'senior_discount_pct INTEGER');

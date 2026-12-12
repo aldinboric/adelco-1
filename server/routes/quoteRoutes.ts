@@ -23,6 +23,7 @@ import {
 import { buildSingleQuotePdf, type ExportQuotePayload } from '../exports.ts';
 import {
   parseIsoDate,
+  parseOptionalCustomerAddress,
   parseOptionalCustomerName,
   parseOptionalPct,
   parseOptionalSellerName,
@@ -116,6 +117,7 @@ function queryIssuedQuotes(query: Request['query']): IssuedQuoteRow[] {
 function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuotePayload {
   const quoteDate = parseIsoDate(body.quote_date);
   const customerName = parseOptionalCustomerName(body.customer_name);
+  const customerAddress = parseOptionalCustomerAddress(body.customer_address);
   const sellerName = parseOptionalSellerName(body.seller_name);
   const downPaymentPct = parseOptionalPct(body.down_payment_pct, DOWN_PAYMENT_PCTS, 'Down Payment');
   const seniorDiscountPct = parseOptionalPct(
@@ -142,6 +144,7 @@ function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuoteP
     quote_number: 'DRAFT',
     quote_date: quoteDate,
     customer_name: customerName,
+    customer_address: customerAddress,
     seller_name: sellerName,
     down_payment_pct: downPaymentPct,
     senior_discount_pct: seniorDiscountPct,
@@ -196,6 +199,7 @@ export function createQuoteRouter(): Router {
       try {
         const quoteDate = parseIsoDate(req.body?.quote_date);
         const customerName = parseOptionalCustomerName(req.body?.customer_name);
+        const customerAddress = parseOptionalCustomerAddress(req.body?.customer_address);
         const sellerName = parseOptionalSellerName(req.body?.seller_name);
         const downPaymentPct = parseOptionalPct(
           req.body?.down_payment_pct,
@@ -218,12 +222,13 @@ export function createQuoteRouter(): Router {
 
           const quoteInfo = db
             .prepare(
-              'INSERT INTO issued_quotes (quote_number, quote_date, customer_name, seller_name, down_payment_pct, senior_discount_pct, total_cents, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+              'INSERT INTO issued_quotes (quote_number, quote_date, customer_name, customer_address, seller_name, down_payment_pct, senior_discount_pct, total_cents, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )
             .run(
               quoteNumber,
               quoteDate,
               customerName,
+              customerAddress,
               sellerName,
               downPaymentPct,
               seniorDiscountPct,
@@ -483,6 +488,7 @@ export function createQuoteRouter(): Router {
 
       res.json({
         customer_name: quote.customer_name ?? '',
+        customer_address: quote.customer_address ?? '',
         seller_name: quote.seller_name ?? '',
         down_payment_pct: downPaymentPct,
         senior_discount_pct: seniorDiscountPct,
@@ -546,6 +552,7 @@ export function createQuoteRouter(): Router {
         quote_number: quote.quote_number,
         quote_date: quote.quote_date,
         customer_name: quote.customer_name,
+        customer_address: quote.customer_address,
         seller_name: quote.seller_name,
         down_payment_pct: quote.down_payment_pct ?? null,
         senior_discount_pct: quote.senior_discount_pct ?? null,

@@ -240,6 +240,7 @@ function component(over: Partial<QuoteDraftComponent> = {}): QuoteDraftComponent
 function draft(over: Partial<QuoteDraftState> = {}): QuoteDraftState {
   return {
     customer_name: '',
+    customer_address: '',
     seller_name: '',
     quote_date: '2026-03-15',
     down_payment_pct: null,
@@ -553,6 +554,7 @@ describe('the Customer Quote screen, priced', () => {
     const { container } = renderQuote(
       draft({
         customer_name: 'Maple Ridge Contracting',
+        customer_address: '12 Ridge Rd, Maple Ridge, BC',
         seller_name: 'Adel',
         down_payment_pct: 40,
         senior_discount_pct: 20,
@@ -583,6 +585,7 @@ describe('the Customer Quote screen, priced', () => {
     expect(JSON.parse(String(init.body))).toEqual({
       quote_date: '2026-03-15',
       customer_name: 'Maple Ridge Contracting',
+      customer_address: '12 Ridge Rd, Maple Ridge, BC',
       seller_name: 'Adel',
       down_payment_pct: 40,
       senior_discount_pct: 20,

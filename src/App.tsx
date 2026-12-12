@@ -58,6 +58,7 @@ import { reorderByIds } from './utils/reorder';
 function createEmptyDraft(): QuoteDraftState {
   return {
     customer_name: '',
+    customer_address: '',
     seller_name: '',
     quote_date: todayIsoDate(),
     down_payment_pct: null,
@@ -74,6 +75,7 @@ function hasPermission(user: AuthUser | null, key: PermissionKey): boolean {
 
 interface CopyQuoteApiResponse {
   customer_name: string;
+  customer_address: string;
   seller_name: string;
   down_payment_pct: number | null;
   senior_discount_pct: number | null;
@@ -450,6 +452,7 @@ export default function App() {
 
       setDraft({
         customer_name: data.customer_name,
+        customer_address: data.customer_address ?? '',
         seller_name: data.seller_name,
         quote_date: data.quote_date,
         down_payment_pct: data.down_payment_pct ?? null,

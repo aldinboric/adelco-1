@@ -16,6 +16,7 @@ import {
   documentPage,
   documentSizes,
   documentTable,
+  documentTracking,
 } from '../shared/documentStyle.ts';
 import {
   centredTileColumn,
@@ -28,10 +29,13 @@ import {
 } from './pdfDocument.ts';
 import {
   SIGNATURES_FOOT_GAP,
+  SIGNATURE_NOTE,
+  SIGNATURE_NOTE_GAP,
   SWATCH_PAD,
   THUMBNAIL_PAD,
   buildSingleQuotePdf,
   fitColumnsSharingRoom,
+  metadataColumns,
   type ExportQuotePayload,
 } from './pdfQuote.ts';
 import {
@@ -41,6 +45,7 @@ import {
   rectFills,
   runsBelow,
   textRuns,
+  textShears,
 } from './testPdfText.ts';
 
 /** The warranty note the quote sets above the footer rule, as the customer reads it. */
@@ -105,24 +110,41 @@ describe('the Customer Quote / Invoice', () => {
     expect(page).toContain('AdelCo Inc.');
     expect(page).toContain('Office: (604) 676 2155');
     expect(page).toContain('WhatsApp: (604) 369 9634');
-    // The title as an eyebrow above the generated date, exactly as the catalogs and the
-    // register set it, with the Quote Number in the metadata card's ID column instead.
+    // The title as an eyebrow above the Quote Number, the value a quote is known by.
     expect(page).toContain('CUSTOMER QUOTE / INVOICE');
-    expect(page).toMatch(/Generated: \d{4}-\d{2}-\d{2}/);
+    expect(page).toMatch(/CUSTOMER QUOTE \/ INVOICE2026-0001/);
+    expect(page).not.toContain('Generated:');
     expect(page.match(/2026-0001/g)).toHaveLength(1);
     expect(page).not.toContain('Currency');
-    // The metadata card's eyebrows and values.
-    expect(page).toContain('CUSTOMER');
-    expect(page).toContain('Albina Borić');
+    // The metadata card's eyebrows and values: no ID column, the date where it opens, the
+    // Customer's address right under the name it belongs to and the Seller after it.
+    expect(page).not.toContain('ID');
+    expect(page).toMatch(/DATE2026-12-02CUSTOMERAlbina BorićCUSTOMER ADDRESS\/\/SELLERAldin Basic/);
     // The page footer.
     expect(page).toMatch(/Page 1 of 1/);
+  });
+
+  it('prints the Customer’s address in the card’s own column', async () => {
+    const pdf = await buildSingleQuotePdf(
+      quote({ customer_address: '1200 Commercial Dr, Vancouver, BC V5L 3X6' })
+    );
+    const page = printedText(pdf).join('\n');
+    expect(page).toContain('CUSTOMER ADDRESS');
+    expect(page).toContain('1200 Commercial Dr, Vancouver, BC V5L 3X6');
+    // A quote that names none prints the dash the card has always printed for an empty value.
+    const without = printedText(await buildSingleQuotePdf(quote())).join('\n');
+    expect(without).toMatch(/CUSTOMER ADDRESS\/\//);
   });
 
   it('prints a customer name with Croatian diacritics exactly as it is spelled', async () => {
     const pdf = await buildSingleQuotePdf(
       quote({ customer_name: 'Albina Borić-Đakić, Šibenik' })
     );
-    expect(printedText(pdf).join('\n')).toContain('Albina Borić-Đakić, Šibenik');
+    // The card wraps a name that fills its column, so the words are read across the wrap: it
+    // prints what it was given, diacritics and all.
+    expect(printedText(pdf).join(' ').replace(/\s+/g, ' ')).toContain(
+      'Albina Borić-Đakić, Šibenik'
+    );
   });
 
   it('still renders a Line whose Product carries no Material Types', async () => {
@@ -162,8 +184,7 @@ describe('the Customer Quote / Invoice', () => {
     // not as a table that lost its letterhead.
     for (const page of pages) {
       expect(page).toContain('AdelCo Inc.');
-      expect(page).toContain('CUSTOMER QUOTE / INVOICE');
-      expect(page).toMatch(/Generated: \d{4}-\d{2}-\d{2}/);
+      expect(page).toMatch(/CUSTOMER QUOTE \/ INVOICE2026-0001/);
     }
     // Every page carries the page number; the warranty note closes the last page only.
     for (const page of pages) {
@@ -249,6 +270,94 @@ describe('the Customer Quote / Invoice', () => {
     const page = printedText(pdf).join('\n');
     expect(page).toContain('DOWN PAYMENT');
     expect(page).toContain('20%');
+  });
+
+  it('lays the card out from its inner edge to its inner edge, with or without a Down Payment', () => {
+    // The card's own frame stands on the margins and its text one step inside them, so its
+    // columns open on that step and close on the one across from it — one gap between them,
+    // and no column of its own for the Quote Number, which the header now carries.
+    const innerLeft = documentPage.margin + 14;
+    const innerRight = documentPage.margin + contentWidth() - 14;
+    // Measured in the faces the card prints in, so the columns are asked of a document.
+    const doc = createDocument();
+    // What a column has to hold before it takes any air: its eyebrow, and — for the date and
+    // the percentage — the shape of the value under it.
+    const labelWidth = (label: string) => {
+      doc.font(documentFonts.bodySemibold).fontSize(documentSizes.eyebrow);
+      return doc.widthOfString(label) + documentTracking.eyebrow * label.length;
+    };
+    const shapeWidth = (shape: string) => {
+      doc.font(documentFonts.mono).fontSize(documentSizes.metadataValue);
+      return doc.widthOfString(shape);
+    };
+
+    for (const hasDownPayment of [false, true]) {
+      const columns = metadataColumns(doc, hasDownPayment);
+      const expected = hasDownPayment
+        ? ['DATE', 'CUSTOMER', 'CUSTOMER ADDRESS', 'SELLER', 'DOWN PAYMENT']
+        : ['DATE', 'CUSTOMER', 'CUSTOMER ADDRESS', 'SELLER'];
+      expect(columns.map((column) => column.label)).toEqual(expected);
+      expect(columns[0].x).toBeCloseTo(innerLeft, 5);
+      const last = columns[columns.length - 1];
+      expect(last.x + last.w).toBeCloseTo(innerRight, 5);
+      // A column never starts before the one beside it ends, so no two values can collide.
+      for (let i = 1; i < columns.length; i += 1) {
+        expect(columns[i].x).toBeGreaterThan(columns[i - 1].x + columns[i - 1].w);
+      }
+
+      // The three columns that hold text take the same air over their eyebrows, so the card
+      // reads as one rhythm and an address is wider than a name only because it says more.
+      const width = (label: string) => columns.find((column) => column.label === label)!.w;
+      const air = (label: string) => width(label) - labelWidth(label);
+      expect(air('CUSTOMER ADDRESS')).toBeCloseTo(air('CUSTOMER'), 5);
+      expect(air('SELLER')).toBeCloseTo(air('CUSTOMER'), 5);
+      expect(width('CUSTOMER ADDRESS')).toBeGreaterThan(width('CUSTOMER'));
+      expect(width('CUSTOMER ADDRESS')).toBeGreaterThan(width('SELLER'));
+      // The two fixed columns hold their value whole, so neither the date nor the percentage
+      // is ever wrapped by the column it stands in.
+      expect(width('DATE')).toBeGreaterThanOrEqual(shapeWidth('0000-00-00'));
+      if (hasDownPayment) {
+        expect(width('DOWN PAYMENT')).toBeGreaterThanOrEqual(shapeWidth('00%'));
+      }
+    }
+  });
+
+  it('is as tall as its values, and prints them whole however long they are', async () => {
+    // The card declares no height of its own: it is its labels' step, the tallest value measured
+    // in the column it has to fit, and the air it keeps below. So it is the one-line card the
+    // document has always printed while every value fits its column — no room reserved for a
+    // second line nothing needs — and it grows with the lines a name or an address wraps to.
+    const page = async (over: Partial<ExportQuotePayload>) => {
+      const pdf = await buildSingleQuotePdf(quote(over));
+      const [card, head] = paintedRects(pdf)[0]
+        .filter((rect) => Math.abs(rect.w - contentWidth()) < 0.01)
+        .sort((a, b) => a.y - b.y);
+      return { pdf, card, head };
+    };
+
+    const one = await page({ customer_name: 'Albina', seller_name: 'Adin' });
+    expect(one.card.h).toBeLessThan(51);
+
+    const wrapped = 'Albina Borić-Đakić, Šibenik';
+    const two = await page({ customer_name: wrapped });
+    expect(two.card.h).toBeGreaterThan(one.card.h + 10);
+
+    // The table follows the card wherever its foot lands: the same gap below it, one line or
+    // five.
+    expect(one.head.y - (one.card.y + one.card.h)).toBeCloseTo(
+      two.head.y - (two.card.y + two.card.h),
+      5
+    );
+
+    // Whatever its length, the value reaches the page whole: the longest address the form takes
+    // prints to its last word, and nothing on the page is trimmed with an ellipsis.
+    const address =
+      'Unit 402, 1200 Commercial Drive, Building B, Vancouver, British Columbia, Canada V5L 3X6';
+    const tall = await page({ customer_address: address });
+    const printed = printedText(tall.pdf).join(' ').replace(/\s+/g, ' ');
+    expect(printed).toContain(address);
+    expect(printed).not.toContain('…');
+    expect(tall.card.h).toBeGreaterThan(two.card.h);
   });
 
   it('prints one total line when no Senior Discount was agreed', async () => {
@@ -827,15 +936,18 @@ describe('the Customer Quote / Invoice', () => {
     expect(printedThankYou[0].y).toBeGreaterThan(heading!.y);
     for (const label of labels) expect(heading!.y).toBeGreaterThan(label.y);
 
-    // The block is anchored from the foot of the page, not from the note it follows: the labels'
-    // line box ends the block's own air above the warranty note's first line — a step wider than
-    // the gap the thank-you keeps above its sentence. A probe prints one label at a known line
-    // top, so where the eyebrow face sets its baseline in its box is measured rather than
-    // assumed, and the two boxes can be compared box to box.
+    // The block is anchored from the foot of the page, not from the note it follows: the note
+    // under the labels closes it, and the block's own air stands between that note's last line
+    // and the warranty note's first — a step wider than the gap the thank-you keeps above its
+    // sentence. A probe prints one label at a known line top, so where the eyebrow face sets
+    // its baseline in its box is measured rather than assumed, and the boxes can be compared.
     const probe = createDocument();
     const footer = footerNoteLayout(probe, WARRANTY_NOTE);
     probe.font(documentFonts.bodySemibold).fontSize(documentSizes.eyebrow);
     const labelH = probe.heightOfString('M', { lineBreak: false });
+    probe.font(documentFonts.body).fontSize(documentSizes.footerNote);
+    const noteH = probe.heightOfString(SIGNATURE_NOTE, { width: contentWidth() });
+    probe.font(documentFonts.bodySemibold).fontSize(documentSizes.eyebrow);
     probe.text('CUSTOMER', documentPage.margin, 300, { lineBreak: false });
     const probeRun = textRuns(await finishDocument(probe))[0].find(
       (run) => run.text === 'CUSTOMER'
@@ -844,10 +956,37 @@ describe('the Customer Quote / Invoice', () => {
     const baselineInBox = documentPage.height - 300 - probeRun!.y;
 
     expect(SIGNATURES_FOOT_GAP).toBeGreaterThan(documentNote.paragraphGap);
-    const labelsTop = footer.top - SIGNATURES_FOOT_GAP - labelH;
+    const labelsTop =
+      footer.top - SIGNATURES_FOOT_GAP - noteH - SIGNATURE_NOTE_GAP - labelH;
     for (const label of labels) {
       expect(label.y).toBeCloseTo(documentPage.height - labelsTop - baselineInBox, 2);
     }
+
+    // What the two rules are for, stated under them: a starred line naming the figure a
+    // signature is required over, in the sans the app ships and the muted ink of the notes
+    // above it, read in print order from its first word to its last. The note's own band is
+    // where it sits in the runs' coordinates: it opens where the labels close and ends on the
+    // air the block keeps above the warranty note.
+    const noteFoot = documentPage.height - (footer.top - SIGNATURES_FOOT_GAP);
+    const noteRuns = runs
+      .filter((run) => run.y < labels[0].y && run.y >= noteFoot)
+      .sort((a, b) => b.y - a.y || a.x - b.x);
+    expect(noteRuns.length, 'the signature note').toBeGreaterThan(0);
+    expect(noteRuns.map((run) => run.text).join(' ').replace(/\s+/g, ' ').trim()).toBe(
+      SIGNATURE_NOTE
+    );
+    expect(noteRuns[0].x).toBeCloseTo(documentPage.margin, 2);
+    for (const run of noteRuns) {
+      expect(run.size).toBe(documentSizes.footerNote);
+      expect(run.ink).toBe(documentColours.textMuted.toUpperCase());
+      expect(run.family).toBe(documentFonts.body);
+    }
+    // It opens on the star, names the figure as the document spells money, and stops there:
+    // the line ends on the figure, with no full stop after it.
+    expect(SIGNATURE_NOTE).toBe('* A signature is required for any sale over $3,000.00');
+    // Set in italic, which the document draws as a lean — no italic cut ships with it, so the
+    // block carries a shear, and nothing else on the page does.
+    expect(textShears(pdf).flat()).toEqual([-0.25]);
   });
 
   it('draws a Product’s Components as one block beneath it, charging only the parts In Total', async () => {

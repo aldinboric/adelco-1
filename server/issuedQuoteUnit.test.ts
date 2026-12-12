@@ -473,3 +473,51 @@ describe('a database that predates the Unit', () => {
     oldDb.close();
   });
 });
+
+describe('a database whose quotes say nothing of the Customer’s address', () => {
+  it('lends the column on open, reads the row it holds and takes an address from here on', () => {
+    const oldDb = new Database(':memory:');
+    oldDb.exec(`
+      CREATE TABLE issued_quotes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        quote_number TEXT UNIQUE NOT NULL,
+        quote_date TEXT NOT NULL,
+        customer_name TEXT,
+        seller_name TEXT,
+        down_payment_pct INTEGER,
+        senior_discount_pct INTEGER,
+        total_cents INTEGER NOT NULL,
+        created_by TEXT,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO issued_quotes (quote_number, quote_date, customer_name, total_cents, created_at)
+        VALUES ('2026-0006', '2026-11-22', 'Unaddressed Customer', 5000, '2026-11-22T00:00:00.000Z');
+    `);
+    expect(columnNames(oldDb, 'issued_quotes')).not.toContain('customer_address');
+
+    initSchema(oldDb);
+
+    expect(columnNames(oldDb, 'issued_quotes')).toContain('customer_address');
+    // A quote issued before the column existed names no address, and nothing it held moved.
+    const row = oldDb.prepare('SELECT * FROM issued_quotes WHERE id = 1').get() as Record<
+      string,
+      unknown
+    >;
+    expect(row.customer_address).toBeNull();
+    expect(row.customer_name).toBe('Unaddressed Customer');
+    expect(row.total_cents).toBe(5000);
+
+    // And the next quote keeps the address it is given.
+    oldDb
+      .prepare(
+        "UPDATE issued_quotes SET customer_address = '1200 Commercial Dr, Vancouver, BC' WHERE id = 1"
+      )
+      .run();
+    const addressed = oldDb
+      .prepare('SELECT customer_address FROM issued_quotes WHERE id = 1')
+      .get() as { customer_address: string };
+    expect(addressed.customer_address).toBe('1200 Commercial Dr, Vancouver, BC');
+
+    oldDb.close();
+  });
+});

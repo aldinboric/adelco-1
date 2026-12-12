@@ -151,6 +151,12 @@ export interface QuoteDraftState {
   down_payment_pct: number | null;
   /** Chosen Senior Discount percentage, or null when the quote leaves it unset. */
   senior_discount_pct: number | null;
+  /**
+   * True when the quote records no quantity and no note on any Line: the table hides the
+   * Quantity, Notes and Total Price columns, nothing is billed, and the draft export prints
+   * those columns empty. Every other rule of the quote still holds.
+   */
+  without_quantity_and_notes: boolean;
   items: QuoteDraftItem[];
   copiedFromQuoteNumber?: string | null;
 }

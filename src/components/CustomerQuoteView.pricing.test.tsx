@@ -245,6 +245,7 @@ function draft(over: Partial<QuoteDraftState> = {}): QuoteDraftState {
     quote_date: '2026-03-15',
     down_payment_pct: null,
     senior_discount_pct: null,
+    without_quantity_and_notes: false,
     items: [],
     copiedFromQuoteNumber: null,
     ...over,
@@ -743,6 +744,26 @@ describe('the Customer Quote screen, priced', () => {
       })
     );
     expect(tableColumns(filling.container)).toEqual({ head: 8, body: 8, foot: 8 });
+    cleanup();
+
+    // A quote that records no quantity drops the three columns the switch turns off, and the
+    // footer covers the seven that remain whether the rows have reached pricing or not.
+    const quiet = renderQuote(
+      draft({
+        without_quantity_and_notes: true,
+        items: [line({ rowKey: 'a', quantity_input: '10' })],
+      })
+    );
+    expect(tableColumns(quiet.container)).toEqual({ head: 7, body: 7, foot: 7 });
+    cleanup();
+
+    const quietFilling = renderQuote(
+      draft({
+        without_quantity_and_notes: true,
+        items: [line({ rowKey: 'a', product_id: null, material_type: '', color_id: null })],
+      })
+    );
+    expect(tableColumns(quietFilling.container)).toEqual({ head: 7, body: 7, foot: 7 });
   });
 
   it('stands no row between a Product group and the next', () => {
@@ -824,5 +845,134 @@ describe('the Customer Quote screen, priced', () => {
     expect(screen.getByText(/no longer available, please select a new one/)).toBeInTheDocument();
     // An unresolved Size is not priced by guesswork, so the quote cannot be issued.
     expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
+  });
+});
+
+describe('a quote that records no quantity and no note', () => {
+  /** The footer's switch, as the seller flips it. */
+  function flipSwitch(): void {
+    fireEvent.click(screen.getByLabelText('Without quantity and notes'));
+  }
+
+  it('turns the Quantity, Notes and Total Price columns off, and leaves the rest of the table standing', () => {
+    const onChangeDraft = vi.fn();
+    const { container } = renderQuote(
+      draft({
+        items: [
+          line({
+            rowKey: 'a',
+            quantity_input: '10',
+            note_input: 'North elevation',
+            components: [component({ quantity_input: '40' })],
+          }),
+        ],
+      }),
+      { onChangeDraft }
+    );
+
+    // As it has always been: ten columns, 10 lf at $5.00 plus 40 brackets at $1.25.
+    expect(tableColumns(container)).toEqual({ head: 10, body: 10, foot: 10 });
+    expect(footerText(container)).toContain('Grand Total:$100.00');
+    expect(screen.getByLabelText('Additional note')).toBeInTheDocument();
+
+    flipSwitch();
+
+    // The switch is the draft's, and the three columns it turns off are gone — # through Color
+    // and the remove button — with the footer's spans still covering exactly those seven.
+    expect(onChangeDraft).toHaveBeenLastCalledWith(
+      expect.objectContaining({ without_quantity_and_notes: true })
+    );
+    expect(tableColumns(container)).toEqual({ head: 7, body: 7, foot: 7 });
+    expect(screen.queryByText('Quantity')).toBeNull();
+    expect(screen.queryByText('Notes')).toBeNull();
+    expect(screen.queryByText('Total Price')).toBeNull();
+    expect(screen.queryByLabelText('Additional note')).toBeNull();
+    expect(screen.queryByLabelText('Quantity (lf)')).toBeNull();
+    expect(screen.queryByLabelText('Quantity for Brackets')).toBeNull();
+
+    // Nothing is billed, so the bar keeps its label and its colon and states no amount — and
+    // the measures the columns would have added up are gone with them.
+    expect(footerText(container)).toContain('1 item(s)');
+    expect(footerText(container)).toContain('Grand Total:');
+    expect(footerText(container)).not.toContain('$');
+  });
+
+  it('exports the document with no quantity and no note, whatever the rows still hold', async () => {
+    // jsdom has no object URLs of its own; the download itself is not what this test reads.
+    URL.createObjectURL = vi.fn(() => 'blob:quote');
+    URL.revokeObjectURL = vi.fn();
+    apiFetchMock.mockResolvedValue({ ok: true, blob: async () => new Blob(['%PDF-1.7']) });
+
+    renderQuote(
+      draft({
+        without_quantity_and_notes: true,
+        down_payment_pct: 40,
+        items: [
+          line({
+            rowKey: 'a',
+            quantity_input: '10.5',
+            note_input: 'North elevation',
+            components: [component({ quantity_input: '40', in_total: true })],
+          }),
+        ],
+      })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
+
+    const [url, init] = apiFetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/quotes/draft/export/pdf');
+    expect(JSON.parse(String(init.body))).toEqual({
+      quote_date: '2026-03-15',
+      customer_name: null,
+      customer_address: null,
+      seller_name: null,
+      down_payment_pct: 40,
+      senior_discount_pct: null,
+      without_quantity_and_notes: true,
+      items: [
+        {
+          product_id: 1,
+          material_type: 'Aluminum',
+          size_id: 111,
+          color_id: 21,
+          quantity: null,
+          note: null,
+          components: [
+            {
+              product_id: 2,
+              material_type: 'Steel',
+              size_id: null,
+              color_id: 21,
+              quantity: null,
+              in_total: true,
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('closes the Issue Quote button, because an issued Line is one that bills', () => {
+    renderQuote(
+      draft({ without_quantity_and_notes: true, items: [line({ rowKey: 'a', quantity_input: '10' })] })
+    );
+
+    expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
+  });
+
+  it('asks for every other column before exporting', () => {
+    renderQuote(
+      draft({
+        without_quantity_and_notes: true,
+        items: [line({ rowKey: 'a', material_type: '', quantity_input: '' })],
+      })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
+
+    expect(screen.getByText('Line #1: Please select a Material Type.')).toBeInTheDocument();
+    expect(apiFetchMock).not.toHaveBeenCalled();
   });
 });

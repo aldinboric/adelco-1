@@ -158,7 +158,15 @@ function parseInTotal(raw: unknown): boolean {
  * A Component prices through the same function, which is why a part cannot be billed at
  * anything but its own Price.
  */
-function createLinePricer(requireAvailable: boolean) {
+function createLinePricer(options: {
+  requireAvailable: boolean;
+  /**
+   * True for a quote that records no quantity and no note: its Lines are read for everything
+   * else a Line must state, and demand neither, so nothing on them is priced.
+   */
+  withoutQuantityAndNotes: boolean;
+}) {
+  const { requireAvailable, withoutQuantityAndNotes } = options;
   const db = getDb();
   const getProd = db.prepare('SELECT * FROM metal_products WHERE id = ?');
   const getColor = db.prepare('SELECT * FROM metal_colors WHERE id = ?');
@@ -182,8 +190,12 @@ function createLinePricer(requireAvailable: boolean) {
     // A Color is optional in the payload: the Product decides whether one can be chosen.
     const colorId = parsePositiveInt(item.color_id);
 
+    // A quote that records no note carries none, whatever a payload still holds from before
+    // the seller turned its quantity and notes off.
     const note =
-      typeof item.note === 'string' && item.note.trim() ? item.note.trim().slice(0, 500) : null;
+      !withoutQuantityAndNotes && typeof item.note === 'string' && item.note.trim()
+        ? item.note.trim().slice(0, 500)
+        : null;
 
     const product = getProd.get(productId) as MetalProductRow | undefined;
 
@@ -201,7 +213,7 @@ function createLinePricer(requireAvailable: boolean) {
     // Quote whose Product has since become Fixed Price opens with no quantity, instead of
     // failing over a measure its Product no longer sells in.
     let quantity: number | null = null;
-    if (unit !== null) {
+    if (unit !== null && !withoutQuantityAndNotes) {
       const typed = Number(item.quantity);
       if (!Number.isFinite(typed) || typed <= 0 || typed > MAX_LINE_QUANTITY) {
         throw new ValidationError(
@@ -343,8 +355,11 @@ function createLinePricer(requireAvailable: boolean) {
     }
     // The Line's money comes from the shared module, so the issued figure and the one the
     // quote view shows are the same expression. The Product carries it: a Color adds
-    // nothing (ADR-0007).
-    const lineTotal = lineTotalCents({ quantity, pricePerUnitCents: basePriceCents });
+    // nothing (ADR-0007). A quote that records no quantity bills nothing at all, so its Lines
+    // carry no figure for the document's Total Price column to print.
+    const lineTotal = withoutQuantityAndNotes
+      ? 0
+      : lineTotalCents({ quantity, pricePerUnitCents: basePriceCents });
 
     return {
       source_product_id: product.id,
@@ -374,7 +389,7 @@ function createLinePricer(requireAvailable: boolean) {
 
 export function validateAndBuildQuoteLines(
   rawItemsInput: unknown,
-  options: { requireAvailable: boolean }
+  options: { requireAvailable: boolean; withoutQuantityAndNotes?: boolean }
 ): { items: ValidatedQuoteLine[]; totalCents: number } {
   const rawItems = Array.isArray(rawItemsInput) ? rawItemsInput : [];
   if (rawItems.length === 0) {
@@ -386,7 +401,10 @@ export function validateAndBuildQuoteLines(
 
   const db = getDb();
   const getProd = db.prepare('SELECT * FROM metal_products WHERE id = ?');
-  const priceLine = createLinePricer(options.requireAvailable);
+  const priceLine = createLinePricer({
+    requireAvailable: options.requireAvailable,
+    withoutQuantityAndNotes: options.withoutQuantityAndNotes === true,
+  });
   const getDeclaredComponents = db.prepare(
     'SELECT component_product_id FROM product_components WHERE parent_product_id = ? ORDER BY sort_order ASC, id ASC'
   );

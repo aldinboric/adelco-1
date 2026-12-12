@@ -52,7 +52,8 @@ const products = [
 
 const draft: QuoteDraftState = {
   customer_name: '', customer_address: '', seller_name: '', quote_date: '2026-03-15',
-  down_payment_pct: null, senior_discount_pct: null, items: [], copiedFromQuoteNumber: null,
+  down_payment_pct: null, senior_discount_pct: null, without_quantity_and_notes: false,
+  items: [], copiedFromQuoteNumber: null,
 } as QuoteDraftState;
 
 const quoteDetail = {
@@ -99,6 +100,41 @@ describe('every field is named by its label', () => {
     expect(screen.getByLabelText(/Customer Name/)).toBeInstanceOf(HTMLInputElement);
     expect(screen.getByLabelText(/Seller Name/)).toBeInstanceOf(HTMLInputElement);
     expect(screen.getByLabelText('Quote Date')).toBeInstanceOf(HTMLInputElement);
+  });
+
+  it('names the quote footer’s switch, and the two shares beside it', async () => {
+    const { CustomerQuoteView } = await import('./CustomerQuoteView');
+    render(
+      <CustomerQuoteView
+        draft={{
+          ...draft,
+          items: [
+            {
+              rowKey: 'row-1',
+              product_id: 1,
+              material_type: 'Aluminum',
+              sizeResolution: { size_id: null, sizeIssue: null, fallbackSizeLabel: null },
+              color_id: null,
+              quantity_input: '10',
+              note_input: '',
+              components: [],
+            },
+          ],
+        }}
+        onChangeDraft={noop}
+        products={products}
+        colors={colors}
+        onQuoteIssued={noop}
+        onClearDraftConfirmed={noop}
+        onNotify={noop}
+      />
+    );
+
+    // The switch that turns the quote's quantity and notes off reads as a checkbox by its name,
+    // exactly as the two shares of the Grand Total beside it read as selects.
+    expect(screen.getByLabelText('Without quantity and notes')).toBeInstanceOf(HTMLInputElement);
+    expect(screen.getByLabelText(/Down Payment/)).toBeInstanceOf(HTMLSelectElement);
+    expect(screen.getByLabelText(/Senior Discount/)).toBeInstanceOf(HTMLSelectElement);
   });
 
   it('names the Color editor fields', async () => {

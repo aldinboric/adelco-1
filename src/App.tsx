@@ -63,6 +63,8 @@ function createEmptyDraft(): QuoteDraftState {
     quote_date: todayIsoDate(),
     down_payment_pct: null,
     senior_discount_pct: null,
+    // A new quote records a quantity and a note on every Line until the seller says otherwise.
+    without_quantity_and_notes: false,
     items: [],
     copiedFromQuoteNumber: null,
   };
@@ -457,6 +459,8 @@ export default function App() {
         quote_date: data.quote_date,
         down_payment_pct: data.down_payment_pct ?? null,
         senior_discount_pct: data.senior_discount_pct ?? null,
+        // The copy carries the Lines' quantities across, so it starts out recording them.
+        without_quantity_and_notes: false,
         items: mappedItems,
         copiedFromQuoteNumber: data.source_quote_number,
       });

@@ -1722,3 +1722,67 @@ describe('a Product whose offered Colors are all Unavailable', () => {
     });
   });
 });
+
+describe('a draft quote exported without quantity and notes', () => {
+  it('accepts Lines that state neither, keeps every other rule, and prints those columns empty', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Without Quantity');
+
+    // The Line the table sends for such a quote: every column it names, and the two it does not
+    // left empty.
+    const draft = {
+      quote_date: new Date().toISOString().slice(0, 10),
+      customer_name: 'Draft Customer',
+      without_quantity_and_notes: true,
+      items: [
+        {
+          product_id: productId,
+          material_type: 'Aluminum',
+          size_id: sizeId,
+          color_id: colorId,
+          quantity: null,
+          note: null,
+        },
+      ],
+    };
+
+    const pdf = await fetch(`${baseUrl}/api/quotes/draft/export/pdf`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify(draft),
+    });
+    expect(pdf.status).toBe(200);
+    const pdfBuf = Buffer.from(await pdf.arrayBuffer());
+    expect(pdfBuf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+
+    // The document is the quote it always was, with the three columns left blank: no footage,
+    // and no figure where the Line's total or the Grand Total would print.
+    const page = printedText(pdfBuf).join('\n');
+    expect(page).toContain('Fascia Without Quantity');
+    expect(page).toContain('GRAND TOTAL');
+    expect(page).not.toContain('10 lf');
+    expect(page).not.toContain('50.00');
+
+    // Every other column is asked for exactly as it always was.
+    const noMaterial = await api('/quotes/draft/export/pdf', {
+      method: 'POST',
+      cookie,
+      body: { ...draft, items: [{ ...draft.items[0], material_type: '' }] },
+    });
+    expect(noMaterial.status).toBe(400);
+    expect(noMaterial.body).toEqual({
+      error: 'Every quote line for "Fascia Without Quantity" must have a Material Type selected.',
+    });
+
+    // And without the switch, the quantity it does not record is demanded as it always was.
+    const withoutSwitch = await api('/quotes/draft/export/pdf', {
+      method: 'POST',
+      cookie,
+      body: { ...draft, without_quantity_and_notes: false },
+    });
+    expect(withoutSwitch.status).toBe(400);
+    expect(withoutSwitch.body).toEqual({
+      error: 'Every quote line must have linear feet between 0 and 1000000.',
+    });
+  });
+});

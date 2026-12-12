@@ -1259,8 +1259,13 @@ export function rowFitsOnPage(
 /** One line of the bar's totals: a label and the amount printed beside it. */
 export interface TotalsBarLine {
   label: string;
-  /** The amount in cents; the bar formats it through the project's single money format. */
-  amountCents: number;
+  /**
+   * The amount in cents, which the bar formats through the project's single money format — or
+   * null for a line that has no amount to print. Such a line keeps its label and its colon and
+   * closes the block on the right edge the figures end on, so a quote that bills nothing still
+   * names what its bar is about.
+   */
+  amountCents: number | null;
 }
 
 /**
@@ -1301,7 +1306,9 @@ function measureTotalsBlock(
 ): TotalsBlock {
   const { gap } = documentTotalsBar;
   const size = documentSizes.money * scale;
-  const symbols = lines.map((line) => splitCAD(formatCAD(line.amountCents)));
+  const amounts = lines.map((line) =>
+    line.amountCents === null ? null : splitCAD(formatCAD(line.amountCents))
+  );
 
   let labelW = 0;
   doc.font(documentFonts.bodySemibold).fontSize(size);
@@ -1312,15 +1319,19 @@ function measureTotalsBlock(
 
   let digitsW = 0;
   doc.font(documentFonts.mono).fontSize(size);
-  lines.forEach((_line, i) => {
-    digitsW = Math.max(digitsW, doc.widthOfString(symbols[i].digits));
+  amounts.forEach((amount) => {
+    if (amount !== null) digitsW = Math.max(digitsW, doc.widthOfString(amount.digits));
   });
-  const symbolW = doc.widthOfString(symbols[0].symbol);
+  // A block with nothing to print in its figures takes no room for them: the currency symbol
+  // and the digits are measured only where a line carries an amount.
+  const symbol = amounts.find((amount) => amount !== null)?.symbol ?? null;
+  const figuresW =
+    symbol === null ? 0 : gap + doc.widthOfString(symbol) + documentMoney.symbolGap + digitsW;
 
   return {
     labelW,
     colonW,
-    width: labelW + colonW + symbolW + documentMoney.symbolGap + digitsW + gap * 2,
+    width: labelW + gap + colonW + figuresW,
   };
 }
 
@@ -1357,10 +1368,12 @@ function drawTotalsLines(
   const groupTop = box.top + (box.height - rowH * lines.length) / 2;
 
   // The amounts are split from the project's single money format so the currency symbol
-  // gets its own x position and the digits end on a shared one.
-  const money = lines.map((line) => splitCAD(formatCAD(line.amountCents)));
-  const symbol = money[0].symbol;
-  const digits = money.map((part) => part.digits);
+  // gets its own x position and the digits end on a shared one. A line with no amount keeps its
+  // label and its colon alone, and the colon closes the block on the figures' own edge.
+  const money = lines.map((line) =>
+    line.amountCents === null ? null : splitCAD(formatCAD(line.amountCents))
+  );
+  const symbol = money.find((part) => part !== null)?.symbol ?? null;
 
   const availableW = box.blockRight - box.x;
   const natural = measureTotalsBlock(doc, lines);
@@ -1378,11 +1391,12 @@ function drawTotalsLines(
     // Each figure ends on that edge, so the symbol and the colon before it step right for the
     // shorter amounts and the block still reads as one column of figures.
     doc.font(amountFont).fontSize(size * scale);
-    const symbolW = doc.widthOfString(symbol);
-    const lineDigitsW = doc.widthOfString(digits[i]);
+    const lineDigits = money[i]?.digits ?? '';
+    const symbolW = symbol === null ? 0 : doc.widthOfString(symbol);
+    const lineDigitsW = doc.widthOfString(lineDigits);
     const digitsX = figureRight - lineDigitsW;
     const symbolX = digitsX - documentMoney.symbolGap - symbolW;
-    const colonX = symbolX - gap - colonW;
+    const colonX = money[i] === null ? figureRight - colonW : symbolX - gap - colonW;
     const labelRight = colonX - gap;
 
     doc.font(labelFont).fontSize(size * scale).fillColor(ink);
@@ -1396,9 +1410,11 @@ function drawTotalsLines(
 
     // The amount — the currency symbol and the digits — in the family the table's TOTAL column
     // prints, so the column's figure and the total it adds up to are set alike.
-    doc.font(amountFont);
-    drawCellText(doc, symbol, symbolX, rowTop, rowH, { ...rowText, width: symbolW + 2 });
-    drawCellText(doc, digits[i], digitsX, rowTop, rowH, { ...rowText, width: lineDigitsW + 2 });
+    if (money[i] !== null && symbol !== null) {
+      doc.font(amountFont);
+      drawCellText(doc, symbol, symbolX, rowTop, rowH, { ...rowText, width: symbolW + 2 });
+      drawCellText(doc, lineDigits, digitsX, rowTop, rowH, { ...rowText, width: lineDigitsW + 2 });
+    }
   });
 }
 

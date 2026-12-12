@@ -116,6 +116,12 @@ One row of a **Customer Quote**: a **Product**, **Material Type**, a **Size** wh
 A **Component**'s **Line** sits beneath its **Product**'s and carries no note.
 _Avoid_: Item, Row, Entry
 
+**Without Quantity and Notes**:
+The state of a **Customer Quote** whose **Lines** record neither a quantity nor a note: the table shows no Quantity, Notes or Total Price column, nothing is billed, and the quote's document prints those three columns empty.
+Every other column is filled by the same rules as always, and the **Line** still names its **Product**, **Material Type**, **Size** and **Color**.
+Such a quote is exported, never issued: an **Issued Quote**'s **Line** is one that bills.
+_Avoid_: Unpriced quote, Price on request, Quote without prices
+
 **Include in Price**:
 A **Component**'s billing state: when set, its **Line** total counts toward the **Grand Total**; when clear, the **Component** is listed and not charged, its cost already inside the **Price** of the **Product** it comes with.
 Every **Component** starts out of the price.

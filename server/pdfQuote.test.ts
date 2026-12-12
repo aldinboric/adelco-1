@@ -44,8 +44,10 @@ import {
   printedText,
   rectFills,
   runsBelow,
+  strokePaths,
   textRuns,
   textShears,
+  type TextRun,
 } from './testPdfText.ts';
 
 /** The warranty note the quote sets above the footer rule, as the customer reads it. */
@@ -1284,5 +1286,118 @@ describe('the tile columns', () => {
     const drawn = textRuns(pdf).flat().map((run) => run.text);
     expect(drawn).toContain(productName);
     expect(drawn).toContain(colorName);
+  });
+});
+
+describe('a draft quote that records no quantity and no note', () => {
+  /**
+   * Where the Total Price column opens, read from the page: the head band draws a divider on
+   * every column's edge, so the last data column opens on the second one from the table's right
+   * edge.
+   */
+  function totalPriceColumnEdge(pdf: Buffer): number {
+    const band = paintedRects(pdf)[0].find(
+      (rect) => rect.h === documentTable.headHeight && rect.w === contentWidth()
+    );
+    expect(band, 'the head band').toBeDefined();
+    const edges = strokePaths(pdf)[0]
+      .filter((path) => path.length === 2 && Math.abs(path[0][0] - path[1][0]) < 0.01)
+      .filter(
+        (path) =>
+          Math.abs(path[0][1] - band!.y) < 0.01 &&
+          Math.abs(path[1][1] - (band!.y + band!.h)) < 0.01
+      )
+      .map((path) => path[0][0])
+      .sort((a, b) => a - b);
+    // The table's left edge, the five dividers between its six columns, and its right edge.
+    expect(edges).toHaveLength(7);
+    return edges[5];
+  }
+
+  /** The colons that close the bar's block, one per line it prints. */
+  function barColons(pdf: Buffer): TextRun[] {
+    const runs = textRuns(pdf).flat();
+    const label = runs.findIndex((run) => run.text === 'GRAND TOTAL');
+    expect(label, 'the bar').toBeGreaterThan(-1);
+    return runs
+      .slice(label + 1)
+      .filter((run) => run.text === ':')
+      .slice(0, 2);
+  }
+
+  /** Where a run's own text ends, measured in the face and size the run was drawn in. */
+  function rightEdge(run: TextRun): number {
+    const probe = createDocument();
+    probe.font(run.family).fontSize(run.size);
+    return run.x + probe.widthOfString(run.text);
+  }
+
+  it('keeps its three columns and fills them empty', async () => {
+    const pdf = await buildSingleQuotePdf(
+      quote({
+        without_quantity_and_notes: true,
+        items: [item(0, { quantity: null, note: 'North elevation', line_total_cents: 7500 })],
+      })
+    );
+    const page = printedText(pdf).join('\n');
+
+    // The document is the one it always was, column for column: only the cells the quote does
+    // not fill are empty — the quantity, the note, the Line's total and the Grand Total.
+    expect(page).toContain('Quantity');
+    expect(page).toContain('Notes');
+    expect(page).toContain('Product 1');
+    expect(page).toContain('Charcoal');
+    expect(page).not.toContain('12.5 lf');
+    expect(page).not.toContain('North elevation');
+    expect(page).not.toContain('75.00');
+  });
+
+  it('states its bar’s labels and leaves their amounts out, with every other figure as it was', async () => {
+    const pdf = await buildSingleQuotePdf(
+      quote({ without_quantity_and_notes: true, senior_discount_pct: 20 })
+    );
+    const runs = textRuns(pdf).flat();
+    const label = runs.findIndex((run) => run.text === 'GRAND TOTAL');
+
+    expect(label).toBeGreaterThan(-1);
+    // The colon closes the block: no currency symbol follows it, and no digit after that.
+    expect(runs[label + 1].text).toBe(':');
+    expect(runs.slice(label + 1).some((run) => run.text === '$')).toBe(false);
+    // The Senior Discount's line keeps its label too, and no amount beneath it.
+    expect(runs.some((run) => run.text === '(-20%)')).toBe(true);
+    expect(printedText(pdf).join('\n')).not.toContain('60.00');
+    // The per-Unit Price beside the product's name is not one of the three columns, so it
+    // prints as it always did.
+    expect(printedText(pdf).join('\n')).toContain('$5.00');
+  });
+
+  it('ends its block where the Total Price column opens, instead of reaching into it', async () => {
+    const blank = await buildSingleQuotePdf(
+      quote({ without_quantity_and_notes: true, senior_discount_pct: 20 })
+    );
+    const columnEdge = totalPriceColumnEdge(blank);
+
+    // Nothing is billed, so the labels take the room the figures would have had: both lines,
+    // the Grand Total and the Senior Discount beneath it, close on the edge that column opens
+    // on, and neither reaches inside it.
+    const colons = barColons(blank);
+    expect(colons).toHaveLength(2);
+    for (const colon of colons) expect(rightEdge(colon)).toBeCloseTo(columnEdge, 1);
+
+    // The quote that bills still ends its block on the figures' own right edge, inside the
+    // column of amounts it adds up — which is the edge the empty one had to leave.
+    const priced = await buildSingleQuotePdf(quote({ senior_discount_pct: 20 }));
+    for (const colon of barColons(priced)) {
+      expect(rightEdge(colon)).toBeGreaterThan(columnEdge);
+    }
+  });
+
+  it('is the quote it always was when the switch is off', async () => {
+    const page = printedText(
+      await buildSingleQuotePdf(quote({ items: [item(0, { note: 'North elevation' })] }))
+    ).join('\n');
+    expect(page).toContain('12.5 lf');
+    expect(page).toContain('North elevation');
+    expect(page).toContain('75.00');
   });
 });

@@ -194,6 +194,13 @@ export function CustomerQuoteView({
   // no dropdown is narrower than the choice it shows.
   const widthFloors = pickerWidthFloors(availableProducts, availableColors);
 
+  // The footer's switch: the quote records no quantity and no note on any Line, so the columns
+  // that would hold them — and the Total Price they feed — are not shown at all, nothing is
+  // billed, and the draft export prints those three columns empty. Every other column is filled
+  // by the same rules as always, and the quote cannot be issued while the switch is on: an
+  // issued Line is one that bills.
+  const withoutQuantityAndNotes = draft.without_quantity_and_notes === true;
+
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const colorById = useMemo(() => new Map(colors.map((c) => [c.id, c])), [colors]);
 
@@ -461,16 +468,31 @@ export function CustomerQuoteView({
   // the Components supplied with it: 12 lf + 3 pieces is not 15 of anything, and a part's pieces
   // count beside the feet that carry them (shared/quoteFooter). A Fixed Price Line has no
   // measure, so it is left out of the figures while still counting as an item.
-  const quantityTotals = formatQuantityTotals(footerQuantityLines(computedRows));
+  // The measures the quote's Lines add up to. A quote that records no quantity bills in none,
+  // so the bar states its item count alone.
+  const quantityTotals = withoutQuantityAndNotes
+    ? ''
+    : formatQuantityTotals(footerQuantityLines(computedRows));
   const hasAnySelectionError = computedRows.some(
     (r) => r.hasProductIssue || r.hasSizeIssue || r.hasColorIssue
   );
 
   // The Quantity and Total Price columns belong to rows that have reached pricing — which a
-  // row whose Product offers no Colors reaches without choosing one.
+  // row whose Product offers no Colors reaches without choosing one. A quote that records no
+  // quantity shows neither, and its Notes column goes with them: the three are the columns the
+  // switch in the footer turns off, so the table never offers a box nothing will be read from.
   const anyRowReachedPricing = computedRows.some(
     (r) => (r.productUsable && (!r.colorRequired || r.colorAvailable)) || r.hasColorIssue
   );
+  const showsMoneyColumns = anyRowReachedPricing && !withoutQuantityAndNotes;
+  const showsNotesColumn = !withoutQuantityAndNotes;
+
+  // The footer's spans always add up to the header's column count. The controls hold # through
+  // Quantity while the money columns are shown, and # through Color when the switch leaves the
+  // table seven columns wide. The Grand Total takes the figures' own columns beside them — Notes
+  // and Total Price — or the one column the switch leaves it, and the remove column stays last.
+  const controlsSpan = withoutQuantityAndNotes ? (anyRowReachedPricing ? 5 : 6) : 7;
+  const totalsSpan = withoutQuantityAndNotes ? 1 : 2;
 
   const validateBeforeSubmit = (): QuotePayloadItem[] | null => {
     if (draft.items.length === 0) {
@@ -513,15 +535,21 @@ export function CustomerQuoteView({
         setValidationError(`Line #${i + 1}: Please select an available color.`);
         return null;
       }
-      // A Fixed Price Line has no quantity to ask for, so nothing is demanded of it (ADR-0011).
-      if (r.unit !== null && (r.quantity ?? 0) <= 0) {
+      // A Fixed Price Line has no quantity to ask for, so nothing is demanded of it (ADR-0011);
+      // a quote that records no quantity demands none of any Line.
+      if (!withoutQuantityAndNotes && r.unit !== null && (r.quantity ?? 0) <= 0) {
         setValidationError(
           `Line #${i + 1}: Please enter ${UNIT_WORDS[r.unit].quantityLabel} greater than 0.`
         );
         return null;
       }
       // The server refuses half a piece too; asking here saves the round trip.
-      if (r.unit !== null && UNIT_WORDS[r.unit].whole && !Number.isInteger(r.quantity)) {
+      if (
+        !withoutQuantityAndNotes &&
+        r.unit !== null &&
+        UNIT_WORDS[r.unit].whole &&
+        !Number.isInteger(r.quantity)
+      ) {
         setValidationError(`Line #${i + 1}: Please enter a whole number of pieces.`);
         return null;
       }
@@ -559,8 +587,10 @@ export function CustomerQuoteView({
           colorId: color && color.is_available === 1 ? chosen.color_id : null,
           // A part whose own Product offers no Colors needs none (ADR-0009).
           colorRequired: componentRow.colorRequired,
-          quantity: componentRow.quantity,
-          unit: componentRow.unit,
+          // A quote that records no quantity asks none of its parts either; the Unit is left out
+          // so the row is read as one that has no quantity to be missing (ADR-0011).
+          quantity: withoutQuantityAndNotes ? null : componentRow.quantity,
+          unit: withoutQuantityAndNotes ? null : componentRow.unit,
         });
         if (reason !== null) {
           setValidationError(`Line #${i + 1}: Component "${componentName}": ${reason}`);
@@ -595,8 +625,13 @@ export function CustomerQuoteView({
         material_type: r.item.material_type.trim() || null,
         size_id: r.item.sizeResolution.size_id,
         color_id: r.colorRequired ? r.item.color_id : null,
-        quantity: r.quantity,
-        note: r.item.note_input.trim() ? r.item.note_input.trim().slice(0, 500) : null,
+        // A quote that records no quantity and no note sends neither, whatever the row still
+        // holds from before the switch was turned on.
+        quantity: withoutQuantityAndNotes ? null : r.quantity,
+        note:
+          withoutQuantityAndNotes || !r.item.note_input.trim()
+            ? null
+            : r.item.note_input.trim().slice(0, 500),
         // A row without a Product is refused above, and so is one missing the Color its own
         // Product offers; a Component whose Product offers none keeps no Color.
         components: r.components.flatMap((c) =>
@@ -608,7 +643,7 @@ export function CustomerQuoteView({
                   material_type: c.component.material_type.trim(),
                   size_id: c.component.size_id,
                   color_id: c.colorRequired ? c.component.color_id : null,
-                  quantity: c.quantity,
+                  quantity: withoutQuantityAndNotes ? null : c.quantity,
                   in_total: c.inTotal,
                 },
               ]
@@ -620,6 +655,12 @@ export function CustomerQuoteView({
 
   const handleIssueQuote = async () => {
     setValidationError(null);
+    // An issued Line is one that bills, and a Line with no quantity bills nothing: the switch
+    // has its own export, and the button that issues is closed while it is on.
+    if (withoutQuantityAndNotes) {
+      setValidationError('Turn "Without quantity and notes" off to issue this quote.');
+      return;
+    }
     const items = validateBeforeSubmit();
     if (!items) return;
 
@@ -670,6 +711,9 @@ export function CustomerQuoteView({
           seller_name: draft.seller_name.trim() || null,
           down_payment_pct: draft.down_payment_pct,
           senior_discount_pct: draft.senior_discount_pct,
+          // The draft export prints its Quantity, Notes and Total Price columns empty when the
+          // quote records neither, so the switch travels with the payload.
+          without_quantity_and_notes: withoutQuantityAndNotes,
           items,
         }),
       });
@@ -714,7 +758,7 @@ export function CustomerQuoteView({
           <div className="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label className="ui-label" htmlFor="quote-customer-name">
-                Customer Name <span className="font-normal text-slate-400">(optional)</span>
+                Customer Name
               </label>
               <input
                 id="quote-customer-name"
@@ -729,7 +773,7 @@ export function CustomerQuoteView({
 
             <div>
               <label className="ui-label" htmlFor="quote-customer-address">
-                Customer Address <span className="font-normal text-slate-400">(optional)</span>
+                Customer Address
               </label>
               <input
                 id="quote-customer-address"
@@ -744,7 +788,7 @@ export function CustomerQuoteView({
 
             <div>
               <label className="ui-label" htmlFor="quote-seller-name">
-                Seller Name <span className="font-normal text-slate-400">(optional)</span>
+                Seller Name
               </label>
               <input
                 id="quote-seller-name"
@@ -793,9 +837,14 @@ export function CustomerQuoteView({
                 )}
                 <button
                   type="button"
-                  disabled={issuing || hasAnySelectionError}
+                  disabled={issuing || hasAnySelectionError || withoutQuantityAndNotes}
                   onClick={handleIssueQuote}
-                  className="ui-btn-green"
+                  title={
+                    withoutQuantityAndNotes
+                      ? 'Turn "Without quantity and notes" off to issue this quote: an issued Line is one that bills.'
+                      : undefined
+                  }
+                  className="ui-btn-green border border-[#21572e] shadow-2xs disabled:border-slate-300"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   {issuing ? 'Issuing Quote...' : 'Issue Quote'}
@@ -881,11 +930,13 @@ export function CustomerQuoteView({
                       Color
                       <PickerWidthFloor label={widthFloors.color} />
                     </th>
-                    {anyRowReachedPricing && (
+                    {showsMoneyColumns && (
                       <th className="px-4 py-3 text-right">Quantity</th>
                     )}
-                    <th className="px-4 py-3 text-right">Notes</th>
-                    {anyRowReachedPricing && (
+                    {showsNotesColumn && (
+                      <th className="px-4 py-3 text-right">Notes</th>
+                    )}
+                    {showsMoneyColumns && (
                       <th className="px-4 py-3 text-right">Total Price</th>
                     )}
                     <th className="px-4 py-3 text-right" aria-label="Remove row" />
@@ -1225,7 +1276,7 @@ export function CustomerQuoteView({
                         </td>
 
                         {/* Step 3: Unit + quantity input — or neither, for a Fixed Price Line */}
-                        {anyRowReachedPricing && (
+                        {showsMoneyColumns && (
                           <td className="px-4 py-3 align-top text-right">
                             {showPricingAndLfStage && unitWords ? (
                               <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
@@ -1268,33 +1319,33 @@ export function CustomerQuoteView({
                         )}
 
                         {/* Step 3b: Notes — per-line note, printed as-is (empty stays empty) */}
-                        <td className="px-4 py-3 align-top text-left">
-                          <textarea
-                            rows={2}
-                            maxLength={500}
-                            value={item.note_input}
-                            onChange={(e) =>
-                              updateRow(item.rowKey, { note_input: e.target.value })
-                            }
-                            placeholder="Note (optional)"
-                            aria-label="Additional note"
-                            className="ml-auto block w-[90%] resize-y rounded-md border border-slate-300 bg-white px-2 py-1.5 text-right text-xs leading-snug text-slate-800 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
-                          />
-                        </td>
+                        {showsNotesColumn && (
+                          <td className="px-4 py-3 align-top text-left">
+                            <textarea
+                              rows={2}
+                              maxLength={500}
+                              value={item.note_input}
+                              onChange={(e) =>
+                                updateRow(item.rowKey, { note_input: e.target.value })
+                              }
+                              placeholder="Note (optional)"
+                              aria-label="Additional note"
+                              className="ml-auto block w-[90%] resize-y rounded-md border border-slate-300 bg-white px-2 py-1.5 text-right text-xs leading-snug text-slate-800 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
+                            />
+                          </td>
+                        )}
 
                         {/* Step 3c: Line Total */}
-                        {anyRowReachedPricing && (
-                          <>
-                            <td className="px-4 py-3 align-top text-right font-mono text-sm font-semibold tabular-nums text-[#2a6f3b]">
-                              {showPricingAndLfStage && row.lineTotalCents > 0 ? (
-                                <div>{formatCAD(row.lineTotalCents)}</div>
-                              ) : (
-                                <span className="block text-xs font-normal text-slate-300">
-                                  $0.00
-                                </span>
-                              )}
-                            </td>
-                          </>
+                        {showsMoneyColumns && (
+                          <td className="px-4 py-3 align-top text-right font-mono text-sm font-semibold tabular-nums text-[#2a6f3b]">
+                            {showPricingAndLfStage && row.lineTotalCents > 0 ? (
+                              <div>{formatCAD(row.lineTotalCents)}</div>
+                            ) : (
+                              <span className="block text-xs font-normal text-slate-300">
+                                $0.00
+                              </span>
+                            )}
+                          </td>
                         )}
 
                         <td className="px-4 py-3 align-top text-right">
@@ -1495,57 +1546,57 @@ export function CustomerQuoteView({
                               )}
                             </td>
 
-                            {anyRowReachedPricing && (
-                              <>
-                                <td className="px-4 py-2 align-middle text-right">
-                                  {componentUnitWords === null ? (
-                                    // A Fixed Price part has no quantity to type, and shows none.
+                            {showsMoneyColumns && (
+                              <td className="px-4 py-2 align-middle text-right">
+                                {componentUnitWords === null ? (
+                                  // A Fixed Price part has no quantity to type, and shows none.
+                                  <span
+                                    className="block text-xs text-slate-300"
+                                    title="This component is sold at a fixed price"
+                                  >
+                                    {NO_QUANTITY}
+                                  </span>
+                                ) : (
+                                  <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
+                                    {/* A Component is a Product: its own Unit, said the same way. */}
                                     <span
-                                      className="block text-xs text-slate-300"
-                                      title="This component is sold at a fixed price"
+                                      className="text-[11px] font-medium text-slate-600"
+                                      title={`This component is sold in ${componentUnitWords.choice}`}
                                     >
-                                      {NO_QUANTITY}
+                                      {componentUnitWords.quantityEntryLabel}
                                     </span>
-                                  ) : (
-                                    <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
-                                      {/* A Component is a Product: its own Unit, said the same way. */}
-                                      <span
-                                        className="text-[11px] font-medium text-slate-600"
-                                        title={`This component is sold in ${componentUnitWords.choice}`}
-                                      >
-                                        {componentUnitWords.quantityEntryLabel}
-                                      </span>
-                                      <input
-                                        type="number"
-                                        step={componentUnitWords.whole ? '1' : '0.01'}
-                                        min={componentUnitWords.whole ? '1' : '0.01'}
-                                        value={component.component.quantity_input}
-                                        disabled={!editable}
-                                        onChange={(e) =>
-                                          updateComponent(item.rowKey, index, {
-                                            quantity_input: e.target.value,
-                                          })
-                                        }
-                                        placeholder={componentUnitWords.whole ? '0' : '0.00'}
-                                        aria-label={`Quantity for ${componentName}`}
-                                        className="block w-20 rounded-md border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
-                                      />
-                                    </div>
-                                  )}
-                                </td>
-                              </>
+                                    <input
+                                      type="number"
+                                      step={componentUnitWords.whole ? '1' : '0.01'}
+                                      min={componentUnitWords.whole ? '1' : '0.01'}
+                                      value={component.component.quantity_input}
+                                      disabled={!editable}
+                                      onChange={(e) =>
+                                        updateComponent(item.rowKey, index, {
+                                          quantity_input: e.target.value,
+                                        })
+                                      }
+                                      placeholder={componentUnitWords.whole ? '0' : '0.00'}
+                                      aria-label={`Quantity for ${componentName}`}
+                                      className="block w-20 rounded-md border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                                    />
+                                  </div>
+                                )}
+                              </td>
                             )}
 
                             {/* The Notes column reads to the right edge, so a Component's dash
                                 sits where its Product's note above it ends. */}
-                            <td
-                              className="px-4 py-2 align-middle text-right text-xs text-slate-400"
-                              title="A Component carries no note"
-                            >
-                              —
-                            </td>
+                            {showsNotesColumn && (
+                              <td
+                                className="px-4 py-2 align-middle text-right text-xs text-slate-400"
+                                title="A Component carries no note"
+                              >
+                                —
+                              </td>
+                            )}
 
-                            {anyRowReachedPricing && (
+                            {showsMoneyColumns && (
                               <td className="px-4 py-2 align-middle text-right">
                                 <span
                                   className={`font-mono text-xs tabular-nums ${
@@ -1569,12 +1620,14 @@ export function CustomerQuoteView({
                 {/* Bottom Action + Grand Total Row */}
                 <tfoot>
                   <tr className="border-t border-slate-200 bg-slate-50/90">
-                    {/* Seven columns hold the controls at every stage: # through Quantity while
-                        the money columns are shown, # through Notes while they are not. The
-                        totals take the next two — Notes and Total Price — so the Grand Total
-                        ends on the right edge of the figures it adds up, and the remove column
-                        stays last. The spans always add up to the header's column count. */}
-                    <td colSpan={7} className="px-4 py-3.5 text-left">
+                    {/* The controls hold the table's opening columns: # through Quantity while
+                        the money columns are shown, # through Notes while they are not, and #
+                        through Color when the switch leaves the table seven wide. The totals take
+                        the figures' own columns beside them — Notes and Total Price, or the one
+                        the switch leaves — so the Grand Total ends on the right edge the figures
+                        end on, and the remove column stays last. The spans always add up to the
+                        header's column count. */}
+                    <td colSpan={controlsSpan} className="px-4 py-3.5 text-left">
                       <div className="flex flex-wrap items-center justify-between gap-4">
                         <div className="flex flex-wrap items-center gap-3">
                           <button
@@ -1588,6 +1641,34 @@ export function CustomerQuoteView({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-3">
+                          {/* The switch that turns the quote's quantity and notes off: leftmost of
+                              the footer's controls, ahead of the two shares of a Grand Total. */}
+                          <label
+                            className="flex shrink-0 cursor-pointer items-center gap-2 text-xs text-slate-600"
+                            title="Hide Quantity, Notes and Total Price on this quote, and export its PDF without them. An issued quote always bills, so this switch closes the Issue Quote button."
+                          >
+                            <input
+                              type="checkbox"
+                              checked={withoutQuantityAndNotes}
+                              onChange={(e) => {
+                                setValidationError(null);
+                                onChangeDraft({
+                                  ...draft,
+                                  without_quantity_and_notes: e.target.checked,
+                                });
+                              }}
+                              className="h-3.5 w-3.5 accent-[#084091]"
+                            />
+                            <span className="font-semibold">Without quantity and notes</span>
+                          </label>
+
+                          {/* A short rule parts the switch that hides two of the table's
+                              columns from the two shares of a Grand Total after it. */}
+                          <span
+                            className="hidden h-6 w-px shrink-0 bg-slate-200 sm:block"
+                            aria-hidden="true"
+                          />
+
                           <label className="flex shrink-0 items-center gap-2 text-xs text-slate-600">
                             <span className="font-semibold">Down Payment</span>
                             <select
@@ -1630,10 +1711,14 @@ export function CustomerQuoteView({
                             </select>
                           </label>
 
-                          {/* The divider that used to sit here is gone; the extra
-                              sm:ml-[13px] below keeps the same 25px of space the
-                              1px line and its two 12px gaps used to occupy. */}
-                          <div className="flex items-center gap-2 text-xs text-slate-500 sm:ml-[13px]">
+                          {/* The same short rule closes the shares off from the count: the
+                              line and its two gaps hold the 25px the margin alone kept. */}
+                          <span
+                            className="hidden h-6 w-px shrink-0 bg-slate-200 sm:block"
+                            aria-hidden="true"
+                          />
+
+                          <div className="flex items-center gap-2 text-xs text-slate-500">
                             <span>{draft.items.length} item(s)</span>
                             {quantityTotals && (
                               <>
@@ -1647,13 +1732,21 @@ export function CustomerQuoteView({
                     </td>
 
                     {anyRowReachedPricing && (
-                      <td colSpan={2} className="px-4 py-3.5 text-right">
+                      <td colSpan={totalsSpan} className="px-4 py-3.5 text-right">
                         {/* One row per printed line, four columns shared by both rows — the
                             labels right-aligned, the colon, the currency symbol and the digits —
                             so the two colons and the two amounts line up, as they do in the PDF.
                             Both lines print at the same size, so the discount reads as part of
-                            the total rather than as a footnote under it. */}
-                        <div className="inline-grid grid-cols-[auto_auto_auto_auto] items-baseline gap-x-1.5 gap-y-1">
+                            the total rather than as a footnote under it. A quote that records no
+                            quantity bills nothing, so the labels stand and the amounts are left
+                            empty, in the table as on the page. */}
+                        <div
+                          className={`inline-grid items-baseline gap-x-1.5 gap-y-1 ${
+                            withoutQuantityAndNotes
+                              ? 'grid-cols-[auto_auto]'
+                              : 'grid-cols-[auto_auto_auto_auto]'
+                          }`}
+                        >
                           {grandTotalLines.map((line) => {
                             const { symbol, digits } = splitCAD(formatCAD(line.amountCents));
                             return (
@@ -1662,12 +1755,16 @@ export function CustomerQuoteView({
                                   {line.label}
                                 </span>
                                 <span className="text-xs text-slate-600">:</span>
-                                <span className="font-mono text-base font-bold tabular-nums text-[#2a6f3b]">
-                                  {symbol}
-                                </span>
-                                <span className="font-mono text-base font-bold tabular-nums text-[#2a6f3b]">
-                                  {digits}
-                                </span>
+                                {!withoutQuantityAndNotes && (
+                                  <>
+                                    <span className="font-mono text-base font-bold tabular-nums text-[#2a6f3b]">
+                                      {symbol}
+                                    </span>
+                                    <span className="font-mono text-base font-bold tabular-nums text-[#2a6f3b]">
+                                      {digits}
+                                    </span>
+                                  </>
+                                )}
                               </Fragment>
                             );
                           })}

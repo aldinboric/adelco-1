@@ -125,7 +125,14 @@ function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuoteP
     SENIOR_DISCOUNT_PCTS,
     'Senior Discount'
   );
-  const { items, totalCents } = validateAndBuildQuoteLines(body.items, { requireAvailable: false });
+  // A quote that records no quantity and no note is exported as one: nothing on its Lines is
+  // priced, and the document prints its Quantity, Notes and Total Price columns empty.
+  const withoutQuantityAndNotes =
+    body.without_quantity_and_notes === true || body.without_quantity_and_notes === 'true';
+  const { items, totalCents } = validateAndBuildQuoteLines(body.items, {
+    requireAvailable: false,
+    withoutQuantityAndNotes,
+  });
 
   // The draft document prints the same two-level table the issued one does: each Line's
   // Components follow it, whichever their Include in Price state, and only their charge differs.
@@ -148,6 +155,7 @@ function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuoteP
     seller_name: sellerName,
     down_payment_pct: downPaymentPct,
     senior_discount_pct: seniorDiscountPct,
+    without_quantity_and_notes: withoutQuantityAndNotes,
     total_cents: totalCents,
     items: rows,
   };

@@ -47,6 +47,7 @@ import {
   type DocumentColumnSpec,
   type DocumentNote,
   type DocumentTotalsBar,
+  type TotalsBarLine,
   createDocument,
   centredTileColumn,
   drawCellText,
@@ -225,6 +226,12 @@ export interface ExportQuotePayload {
   down_payment_pct?: number | null;
   /** Senior Discount taken off the Grand Total; absent when none was agreed. */
   senior_discount_pct?: number | null;
+  /**
+   * True for a quote that records no quantity and no note: its Quantity, Notes and Total Price
+   * columns print empty, and its totals bar keeps its labels without their amounts. Every other
+   * column prints what it always printed.
+   */
+  without_quantity_and_notes?: boolean;
   total_cents: number;
   items: Array<{
     product_name: string;
@@ -466,17 +473,27 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     }
   }
 
+  // A quote that records no quantity and no note bills nothing: nothing on its Lines was priced,
+  // so the three columns those figures live in print empty, and the bar under the table keeps
+  // its labels without their amounts. Everything else prints as it always has.
+  const blankColumns = quote.without_quantity_and_notes === true;
+
   // The Senior Discount's lines close the table in the bar, and their amounts land in the Total
   // Price column: the column is fitted to them and every figure below aligns to them.
   const seniorDiscountPct =
     typeof quote.senior_discount_pct === 'number' ? quote.senior_discount_pct : null;
   const grandTotalLines: GrandTotalLine[] = seniorDiscountLines(quote.total_cents, seniorDiscountPct);
+  // The lines the bar prints: the same, with their amounts left blank when the quote bills
+  // nothing. The labels stand, so the customer still reads what the bar is about, and the
+  // figures they would have added up to are simply not there.
+  const barLines: TotalsBarLine[] = blankColumns
+    ? grandTotalLines.map((line) => ({ label: line.label, amountCents: null }))
+    : grandTotalLines;
   // Every figure that prints in the Total Price column — a Line's own total and the bar's
   // totals beneath the table — so the column is fitted to the widest of them and they align.
-  const totalPriceFigures = [
-    ...quote.items.map(chargedCents),
-    ...grandTotalLines.map((line) => line.amountCents),
-  ];
+  const totalPriceFigures = blankColumns
+    ? []
+    : [...quote.items.map(chargedCents), ...grandTotalLines.map((line) => line.amountCents)];
 
   /**
    * A Line's Price as the document states it: one figure, read per the Unit its Product is
@@ -539,9 +556,13 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     ];
   };
 
-  /** A Line's quantity as the table prints it, in the Unit it bills in — or the dash a Fixed Price Line takes instead. */
+  /**
+   * A Line's quantity as the table prints it, in the Unit it bills in — or the dash a Fixed
+   * Price Line takes instead. A quote that records no quantity prints nothing at all, so the
+   * column reads empty rather than claiming a Line has no measure.
+   */
   const quantityText = (it: ExportQuotePayload['items'][number]): string =>
-    formatLineQuantity(it.quantity, it.unit);
+    blankColumns ? '' : formatLineQuantity(it.quantity, it.unit);
 
   const specs: DocumentColumnSpec[] = [
     {
@@ -593,8 +614,9 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       headerSize,
       cells: quote.items.map((it) => ({
         // Measure only a capped prefix of long notes so the column width stays stable; the
-        // full text is hard-wrapped inside the cell at render time.
-        text: (it.note?.trim() || '').slice(0, 24),
+        // full text is hard-wrapped inside the cell at render time. A quote that records no
+        // note has none to measure.
+        text: blankColumns ? '' : (it.note?.trim() || '').slice(0, 24),
         font: documentFonts.body,
         size: documentSizes.quoteLineNote,
       })),
@@ -633,6 +655,14 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const totalFigureRight =
     cols[5].x + documentInsets.cellDense + (cols[5].w - PAD_X + widestFigure) / 2;
 
+  /**
+   * Where the bar's block ends: on the edge the Total Price column's figures end on, so the
+   * totals sit in the column of figures they add up. A quote that prints no figures has nothing
+   * there to line up with, so its block ends where that column opens — the labels stop on the
+   * column's own edge instead of reaching into it.
+   */
+  const totalsRight = blankColumns ? cols[5].x : totalFigureRight;
+
   const drawHead = (topY: number) => drawTableHead(doc, topY, cols, documentInsets.cellDense);
   y = drawHead(y);
 
@@ -667,7 +697,7 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   // The bar closes the table, so its height is reserved together with the last Line: a break
   // never separates the two. Its height depends only on the lines it prints, not on the
   // summary above them, so it can be reserved before the rows are drawn.
-  const barHeight = totalsBarHeight({ summary: '', lines: grandTotalLines });
+  const barHeight = totalsBarHeight({ summary: '', lines: barLines });
 
   /**
    * A figure in the Total Price column, ending on the column's one right edge: the currency
@@ -800,24 +830,27 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       ellipsis: true,
     });
 
-    // The quantity, under the head it prints under on a Line, at a Component's own size.
-    doc
-      .font(documentFonts.mono)
-      .fontSize(documentSizes.componentLineMoney)
-      .fillColor(documentColours.textDark);
-    drawCellText(doc, quantityText(item), cols[3].x + documentInsets.cellDense, top, lineHeight, {
-      width: cols[3].w - PAD_X,
-      align: 'center',
-      height: lineHeight - documentInsets.cellText,
-      ellipsis: true,
-    });
+    // The quantity, under the head it prints under on a Line, at a Component's own size — and
+    // nothing at all on a quote that records none.
+    if (!blankColumns) {
+      doc
+        .font(documentFonts.mono)
+        .fontSize(documentSizes.componentLineMoney)
+        .fillColor(documentColours.textDark);
+      drawCellText(doc, quantityText(item), cols[3].x + documentInsets.cellDense, top, lineHeight, {
+        width: cols[3].w - PAD_X,
+        align: 'center',
+        height: lineHeight - documentInsets.cellText,
+        ellipsis: true,
+      });
 
-    // The amount, on the column's one right edge — or the word that stands in for it.
-    const amount = componentAmountText(item);
-    if (amount === IN_TOTAL_ABSENT) {
-      drawAmountWord(amount, top, lineHeight, documentColours.textMuted);
-    } else {
-      drawFigure(amount, top, lineHeight, documentColours.brandGreen, documentSizes.componentLineMoney);
+      // The amount, on the column's one right edge — or the word that stands in for it.
+      const amount = componentAmountText(item);
+      if (amount === IN_TOTAL_ABSENT) {
+        drawAmountWord(amount, top, lineHeight, documentColours.textMuted);
+      } else {
+        drawFigure(amount, top, lineHeight, documentColours.brandGreen, documentSizes.componentLineMoney);
+      }
     }
   };
 
@@ -835,8 +868,9 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     const blockH = componentBlockHeight(componentIndexes.length);
 
     // A row whose note wraps onto more lines grows so the full note fits. The Notes column
-    // width is fitted from a capped prefix, so only the row height adapts.
-    const noteText = item.note?.trim() ?? '';
+    // width is fitted from a capped prefix, so only the row height adapts. A quote that records
+    // no note has none to wrap, so its rows keep the table's own height.
+    const noteText = blankColumns ? '' : item.note?.trim() ?? '';
     const noteW = cols[4].w - PAD_X;
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineNote);
     const wrappedNote = noteText ? wrapTextToWidth(doc, noteText, noteW) : '';
@@ -944,14 +978,16 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       });
     }
 
-    // Col 3: the quantity in its Unit.
-    doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textDark);
-    drawCellText(doc, quantityText(item), cols[3].x + documentInsets.cellDense, y, rowH, {
-      width: cols[3].w - PAD_X,
-      align: 'center',
-      height: rowH - 6,
-      ellipsis: true,
-    });
+    // Col 3: the quantity in its Unit — left empty on a quote that records none.
+    if (!blankColumns) {
+      doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textDark);
+      drawCellText(doc, quantityText(item), cols[3].x + documentInsets.cellDense, y, rowH, {
+        width: cols[3].w - PAD_X,
+        align: 'center',
+        height: rowH - 6,
+        ellipsis: true,
+      });
+    }
 
     // Col 4: Notes — the full note, hard-wrapped to the column's inner width and centred.
     // The row height was already grown above to fit it, so no ellipsis is applied.
@@ -966,8 +1002,11 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     }
 
     // Col 5: the Line total, on the column's one right edge — the Product's figure in the
-    // brand green, since it is what the Line adds to the Grand Total.
-    drawFigure(formatCAD(chargedCents(item)), y, rowH, documentColours.brandGreen);
+    // brand green, since it is what the Line adds to the Grand Total. A quote that records no
+    // quantity bills nothing, so the cell stays empty.
+    if (!blankColumns) {
+      drawFigure(formatCAD(chargedCents(item)), y, rowH, documentColours.brandGreen);
+    }
 
     drawRowBand(doc, y, rowH, cols);
     y += rowH;
@@ -996,17 +1035,18 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   // were billed in — never added across those Units, and read from the same rule the quote's own
   // footer reads (shared/quoteFooter), so the screen and the page never disagree.
   const itemCount = `${productNumber} item(s)`;
-  const unitTotalsText = formatQuantityTotals(footerQuantityLines(quote.items));
-
+  const unitTotalsText = blankColumns
+    ? ''
+    : formatQuantityTotals(footerQuantityLines(quote.items));
   const bar: DocumentTotalsBar = {
     // The count is of Products: a Component is a part of the Line above it, not an item, while
     // a Fixed Price Line counts like any other. The footage and piece totals still take every
     // Component, since a part is supplied like any other — and take no Fixed Price Line, which
     // has no measure to be filed under.
     summary: [itemCount, unitTotalsText].filter(Boolean).join('  ·  '),
-    lines: grandTotalLines,
+    lines: barLines,
   };
-  const totals = drawTotalsBar(doc, bar, y, contentBottom, { amountRight: totalFigureRight });
+  const totals = drawTotalsBar(doc, bar, y, contentBottom, { amountRight: totalsRight });
 
   // ------------------------------------------------------------------
   // The closing block, in the two parts it has: the payment note, which belongs directly under

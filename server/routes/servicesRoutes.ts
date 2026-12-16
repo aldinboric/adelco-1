@@ -21,6 +21,7 @@ import {
   type ServiceRow,
   SERVICE_IMAGES_DIR,
 } from '../db.ts';
+import { buildServicesPdf, sendExport } from '../exports.ts';
 import {
   attachCharges,
   getAllServices,
@@ -181,6 +182,21 @@ export function createServicesRouter(): Router {
     const db = getDb();
     res.json(attachCharges(db, getAllServices(db)));
   });
+
+  // The catalog as a sheet: what the card shows, printed. It is gated on `exports` beside
+  // `services_view`, as the products sheet is — seeing the card and taking it away are two
+  // permissions, and a reader holding only the first is not handed the document.
+  router.get(
+    '/services/export/pdf',
+    requireAuth,
+    requirePermission('services_view', 'exports'),
+    (_req: Request, res: Response) => {
+      const db = getDb();
+      void sendExport(res, 'application/pdf', 'AdelCo-Services.pdf', async () =>
+        buildServicesPdf(attachCharges(db, getAllServices(db)))
+      );
+    }
+  );
 
   router.post(
     '/services',

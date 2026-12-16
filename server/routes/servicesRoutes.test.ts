@@ -7,9 +7,10 @@ import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { printedText } from '../testPdfText.ts';
 import { startTestApp } from './testServer.ts';
 
-const { api, login, getDb, dataDir } = await startTestApp({
+const { api, apiBuffer, login, getDb, dataDir } = await startTestApp({
   label: 'adelco-services-route-',
   routers: async () => {
     const { createServicesRouter } = await import('./servicesRoutes.ts');
@@ -416,6 +417,34 @@ describe('who may reach the Services card', () => {
 
   it('refuses the card to a caller with no session at all', async () => {
     expect((await api('/services')).status).toBe(401);
+    expect((await apiBuffer('/services/export/pdf', '')).status).toBe(401);
+  });
+
+  it('gates the catalog sheet on exports as well as services_view, as the products sheet is', async () => {
+    // A reader of the card who may not take documents away: the sheet is not theirs to print.
+    const readerOnly = await userGranted('services-no-exports', {
+      services_view: true,
+      services_manage: true,
+      exports: false,
+    });
+    expect((await api('/services', { cookie: readerOnly })).status).toBe(200);
+    expect((await apiBuffer('/services/export/pdf', readerOnly)).status).toBe(403);
+
+    // A holder of exports without the card it prints is refused the sheet too.
+    const exportsOnly = await userGranted('exports-no-services', {
+      services_view: false,
+      services_manage: false,
+      exports: true,
+    });
+    expect((await apiBuffer('/services/export/pdf', exportsOnly)).status).toBe(403);
+
+    // Both held, and the sheet is theirs.
+    const both = await userGranted('services-and-exports', {
+      services_view: true,
+      services_manage: false,
+      exports: true,
+    });
+    expect((await apiBuffer('/services/export/pdf', both)).status).toBe(200);
   });
 });
 
@@ -698,5 +727,57 @@ describe('a Service photo', () => {
     expect(refused.body.error).toMatch(/PNG, JPEG, WebP or GIF/);
     expect(serviceImageFiles()).toEqual([]);
     expect((await api('/services', { cookie })).body).toEqual([]);
+  });
+});
+
+describe('the Services catalog sheet', () => {
+  const pressureWashing = {
+    name: 'Pressure Washing',
+    type: 'inclusive',
+    unit: 'sf',
+    charges: JSON.stringify(pressureWashingCharges),
+  };
+
+  it('downloads AdelCo-Services.pdf, carrying the rows the card holds', async () => {
+    const cookie = await login('admin', 'admin');
+    await saveService(cookie, gardenCleanup);
+    await saveService(cookie, pressureWashing);
+
+    const res = await apiBuffer('/services/export/pdf', cookie);
+
+    expect(res.status).toBe(200);
+    expect(res.contentType).toContain('application/pdf');
+    expect(res.contentDisposition).toContain('AdelCo-Services.pdf');
+
+    const text = printedText(res.buf).join('\n');
+    expect(text).toContain('SERVICES CATALOG');
+    // The Each service's one figure, and the schedule read as the ranges it holds.
+    expect(text).toContain('Garden Cleanup');
+    expect(text).toContain('$60.00/ea');
+    expect(text).toContain('Pressure Washing');
+    expect(text).toContain('Up to 1000 sf · $150.00');
+    expect(text).toContain('1000 – 1500 sf · $280.00');
+  });
+
+  it('prints the photo a Service carries, and a bare tile for one that carries none', async () => {
+    const cookie = await login('admin', 'admin');
+    await saveServiceWithImage(cookie, { ...gardenCleanup, name: 'With A Photo' }, await pngBytes());
+    await saveService(cookie, { ...gardenCleanup, name: 'Without A Photo' });
+
+    const pdf = (await apiBuffer('/services/export/pdf', cookie)).buf;
+    // The thumbnail is rasterized at the token's one resolution, so the sheet carries the
+    // Product-grade tile this row's photo was written as.
+    expect(pdf.toString('latin1')).toMatch(/\/Width 72[\s\S]{0,80}?\/Height 72/);
+  });
+
+  it('downloads an empty catalog as a sheet with its header and no rows', async () => {
+    const cookie = await login('admin', 'admin');
+
+    const res = await apiBuffer('/services/export/pdf', cookie);
+
+    expect(res.status).toBe(200);
+    const text = printedText(res.buf).join('\n');
+    expect(text).toContain('SERVICES CATALOG');
+    expect(text).not.toContain('No price yet');
   });
 });

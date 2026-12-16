@@ -98,6 +98,7 @@ describe('the document layer', () => {
       'server/pdfColorsCatalog.ts',
       'server/pdfProductsCatalog.ts',
       'server/pdfQuote.ts',
+      'server/pdfServicesCatalog.ts',
     ]);
     for (const builder of builders) {
       for (const primitive of ['drawTableHead', 'drawRowBand', 'finishDocument']) {

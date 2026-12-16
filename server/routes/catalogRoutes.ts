@@ -35,7 +35,7 @@ import {
   removeImageFileIfUnused,
   resolveSafeImagePath,
 } from '../db.ts';
-import { buildColorsPdf, buildProductsPdf } from '../exports.ts';
+import { buildColorsPdf, buildProductsPdf, sendExport } from '../exports.ts';
 import { makeAvailabilityHandler, makeReorderHandler } from './catalogRowHandlers.ts';
 import {
   materialTypeColumnValue,
@@ -54,7 +54,6 @@ import {
   paramAsString,
   parseCents,
   parsePositiveInt,
-  sendBufferDownload,
 } from '../validation.ts';
 
 // What may be uploaded, what the stored thumbnail is, and the sentences a refusal is written
@@ -73,23 +72,6 @@ const uploadProductImage = multer({
     }
   },
 });
-
-/** Runs an async export builder and converts failures into a clean 500 JSON. */
-async function sendExport(
-  res: Response,
-  contentType: string,
-  filename: string,
-  build: () => Promise<Buffer>
-): Promise<void> {
-  try {
-    sendBufferDownload(res, contentType, filename, await build());
-  } catch (err) {
-    console.error(`Export ${filename} failed:`, err);
-    if (!res.headersSent) {
-      res.status(500).json({ error: 'Export failed. Please try again.' });
-    }
-  }
-}
 
 interface ColorInput {
   name: string;

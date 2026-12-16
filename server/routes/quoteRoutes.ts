@@ -20,7 +20,7 @@ import {
   type MetalProductRow,
   removeImageFileIfUnused,
 } from '../db.ts';
-import { buildSingleQuotePdf, type ExportQuotePayload } from '../exports.ts';
+import { buildSingleQuotePdf, type ExportQuotePayload, sendExport } from '../exports.ts';
 import {
   parseIsoDate,
   parseOptionalCustomerAddress,
@@ -40,23 +40,6 @@ function errorMessageOrLog(err: unknown, fallback: string, logContext: string): 
   if (err instanceof ValidationError) return err.message;
   console.error(logContext, err);
   return fallback;
-}
-
-/** Runs an async export builder and converts failures into a clean 500 JSON. */
-async function sendExport(
-  res: Response,
-  contentType: string,
-  filename: string,
-  build: () => Promise<Buffer>
-): Promise<void> {
-  try {
-    sendBufferDownload(res, contentType, filename, await build());
-  } catch (err) {
-    console.error(`Export ${filename} failed:`, err);
-    if (!res.headersSent) {
-      res.status(500).json({ error: 'Export failed. Please try again.' });
-    }
-  }
 }
 
 /** Fetches one issued quote with its items, or null when missing. */

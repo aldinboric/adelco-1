@@ -47,7 +47,13 @@ export interface TestApp {
   apiBuffer(
     apiPath: string,
     cookie: string
-  ): Promise<{ status: number; contentType: string | null; buf: Buffer }>;
+  ): Promise<{
+    status: number;
+    contentType: string | null;
+    /** The download name the response states, or null when it states none. */
+    contentDisposition: string | null;
+    buf: Buffer;
+  }>;
   /** Signs in, expecting the password to be accepted, and returns the session cookie. */
   login(username: string, password: string): Promise<string>;
   /** The throwaway server's origin, for the few tests that need to call fetch themselves. */
@@ -136,11 +142,17 @@ export async function startTestApp({ label, routers }: TestAppOptions): Promise<
   async function apiBuffer(
     apiPath: string,
     cookie: string
-  ): Promise<{ status: number; contentType: string | null; buf: Buffer }> {
+  ): Promise<{
+    status: number;
+    contentType: string | null;
+    contentDisposition: string | null;
+    buf: Buffer;
+  }> {
     const res = await fetch(`${baseUrl}/api${apiPath}`, { headers: { Cookie: cookie } });
     return {
       status: res.status,
       contentType: res.headers.get('content-type'),
+      contentDisposition: res.headers.get('content-disposition'),
       buf: Buffer.from(await res.arrayBuffer()),
     };
   }

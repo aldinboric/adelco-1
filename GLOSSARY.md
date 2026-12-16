@@ -93,6 +93,12 @@ The switch also covers **Colors** added later, so a **Product** offering all of 
 A **Product** may offer none, a few, or all; a **Line** whose **Product** offers none carries no **Color** at all.
 _Avoid_: Palette, Allowed colors, Color list
 
+**Photo**:
+The picture a **Product** or a **Service** is recognized by in the catalog, so a row is read by sight before its name.
+One per offering: choosing another replaces it, and removing it leaves the same empty frame an offering that never had one shows.
+Kept small — a thumbnail — because it is drawn beside the name, never on its own.
+_Avoid_: Image, Picture, Icon, Avatar
+
 ### Services
 
 **Service**:

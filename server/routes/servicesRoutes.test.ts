@@ -3,10 +3,13 @@
 // What a caller sees is what these tests read — a status, a row, a refusal's sentence — and
 // never the SQL underneath.
 
+import fs from 'fs';
+import path from 'path';
+import sharp from 'sharp';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { startTestApp } from './testServer.ts';
 
-const { api, login, getDb } = await startTestApp({
+const { api, login, getDb, dataDir } = await startTestApp({
   label: 'adelco-services-route-',
   routers: async () => {
     const { createServicesRouter } = await import('./servicesRoutes.ts');
@@ -15,15 +18,45 @@ const { api, login, getDb } = await startTestApp({
 });
 
 // Every test starts on an empty Services table, so a case says only what it is about. The
-// Charges leave with their Service.
+// Charges leave with their Service, and so does the photo.
 beforeEach(() => {
   getDb().prepare('DELETE FROM services').run();
+  for (const name of serviceImageFiles()) {
+    fs.rmSync(path.join(dataDir, 'images', 'services', name), { force: true });
+  }
 });
+
+/** The files the throwaway data directory holds in the folder a Service's photo lands in. */
+function serviceImageFiles(): string[] {
+  const dir = path.join(dataDir, 'images', 'services');
+  return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+}
+
+/** A PNG the size the panel accepts, since the stored file is a thumbnail of it. */
+async function pngBytes(width = 600, height = 400): Promise<Buffer> {
+  return sharp({ create: { width, height, channels: 3, background: { r: 8, g: 64, b: 145 } } })
+    .png()
+    .toBuffer();
+}
 
 /** Saves a Service through the multipart endpoint the panel uses. */
 async function saveService(cookie: string, fields: Record<string, string>, path = '') {
   const form = new FormData();
   for (const [key, value] of Object.entries(fields)) form.append(key, value);
+  return api(`/services${path}`, { method: path ? 'PUT' : 'POST', form, cookie });
+}
+
+/** The same save, with a photo file attached to it. */
+async function saveServiceWithImage(
+  cookie: string,
+  fields: Record<string, string>,
+  bytes: Buffer,
+  path = '',
+  type = 'image/png'
+) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields)) form.append(key, value);
+  form.append('image', new Blob([Uint8Array.from(bytes)], { type }), 'photo.png');
   return api(`/services${path}`, { method: path ? 'PUT' : 'POST', form, cookie });
 }
 
@@ -542,6 +575,128 @@ describe('a service priced by a Charge Schedule', () => {
 
     expect(refused.status).toBe(400);
     expect(refused.body.error).toMatch(/no charges/i);
+    expect((await api('/services', { cookie })).body).toEqual([]);
+  });
+});
+
+describe('a Service photo', () => {
+  it('is uploaded with the row, stored as a thumbnail, and read back on the row', async () => {
+    const cookie = await login('admin', 'admin');
+    const saved = await saveServiceWithImage(cookie, gardenCleanup, await pngBytes());
+
+    expect(saved.status).toBe(201);
+    // The row names the file by the folder it sits in, which is the URL the card draws it from.
+    expect(saved.body.image_path).toMatch(/^services\/[\w.-]+\.png$/);
+
+    // What lands on disk is a thumbnail of the upload, not the upload itself: the picker
+    // accepts a 600×400 photograph and the row shows it 128 square.
+    const stored = path.join(dataDir, 'images', saved.body.image_path);
+    expect(fs.existsSync(stored)).toBe(true);
+    const meta = await sharp(stored).metadata();
+    expect([meta.width, meta.height]).toEqual([128, 128]);
+
+    const listed = await api('/services', { cookie });
+    expect(listed.body[0].image_path).toBe(saved.body.image_path);
+  });
+
+  it('is replaced by a second upload, which leaves the first no file behind', async () => {
+    const cookie = await login('admin', 'admin');
+    const first = await saveServiceWithImage(cookie, gardenCleanup, await pngBytes());
+    const second = await saveServiceWithImage(
+      cookie,
+      { ...gardenCleanup, name: 'Garden Cleanup (Revised)' },
+      await pngBytes(),
+      `/${first.body.id}`
+    );
+
+    expect(second.status).toBe(200);
+    expect(second.body.image_path).not.toBe(first.body.image_path);
+    // One row, one photo: the file the first upload left is gone, not orphaned beside the new one.
+    expect(serviceImageFiles()).toEqual([path.basename(second.body.image_path)]);
+    expect(fs.existsSync(path.join(dataDir, 'images', first.body.image_path))).toBe(false);
+  });
+
+  it('is removed by a save that says so, and its file leaves with it', async () => {
+    const cookie = await login('admin', 'admin');
+    const saved = await saveServiceWithImage(cookie, gardenCleanup, await pngBytes());
+
+    const removed = await saveService(
+      cookie,
+      { ...gardenCleanup, remove_image: 'true' },
+      `/${saved.body.id}`
+    );
+
+    expect(removed.status).toBe(200);
+    expect(removed.body.image_path).toBeNull();
+    expect(serviceImageFiles()).toEqual([]);
+  });
+
+  it('is kept by a save that says nothing about it', async () => {
+    const cookie = await login('admin', 'admin');
+    const saved = await saveServiceWithImage(cookie, gardenCleanup, await pngBytes());
+
+    const renamed = await saveService(
+      cookie,
+      { ...gardenCleanup, name: 'Autumn Cleanup' },
+      `/${saved.body.id}`
+    );
+
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.image_path).toBe(saved.body.image_path);
+    expect(serviceImageFiles()).toEqual([path.basename(saved.body.image_path)]);
+  });
+
+  it('leaves no file behind when the Service itself is deleted', async () => {
+    const cookie = await login('admin', 'admin');
+    const saved = await saveServiceWithImage(cookie, gardenCleanup, await pngBytes());
+
+    const deleted = await api(`/services/${saved.body.id}`, { method: 'DELETE', cookie });
+
+    expect(deleted.status).toBe(200);
+    expect(serviceImageFiles()).toEqual([]);
+  });
+
+  it('refuses a file that is not an image, naming the kinds it may be', async () => {
+    const cookie = await login('admin', 'admin');
+    // A declared mimetype is the client's word: the bytes are what decide.
+    const refused = await saveServiceWithImage(
+      cookie,
+      gardenCleanup,
+      Buffer.from('This is a shopping list, not a photograph.'),
+      '',
+      'image/png'
+    );
+
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/PNG, JPEG, WebP or GIF/);
+    expect(serviceImageFiles()).toEqual([]);
+    expect((await api('/services', { cookie })).body).toEqual([]);
+  });
+
+  it('refuses a photo larger than a photo may be, and says how large that is', async () => {
+    const cookie = await login('admin', 'admin');
+    const tooLarge = Buffer.concat([await pngBytes(8, 8), Buffer.alloc(11 * 1024 * 1024)]);
+
+    const refused = await saveServiceWithImage(cookie, gardenCleanup, tooLarge);
+
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/10 MB/);
+    expect(serviceImageFiles()).toEqual([]);
+    expect((await api('/services', { cookie })).body).toEqual([]);
+  });
+
+  it('refuses bytes that wear an image header but are not an image', async () => {
+    const cookie = await login('admin', 'admin');
+    // The magic bytes of a PNG, and then nothing a decoder can read: the header is the client's
+    // claim, and only the decoder knows whether the claim holds.
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const unreadable = Buffer.concat([pngHeader, Buffer.alloc(256, 0x7a)]);
+
+    const refused = await saveServiceWithImage(cookie, gardenCleanup, unreadable);
+
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/PNG, JPEG, WebP or GIF/);
+    expect(serviceImageFiles()).toEqual([]);
     expect((await api('/services', { cookie })).body).toEqual([]);
   });
 });

@@ -11,6 +11,7 @@ const DATA_DIR = process.env.ADELCO_DATA_DIR?.trim()
 export const IMAGES_DIR = path.join(DATA_DIR, 'images');
 export const PRODUCT_IMAGES_DIR = path.join(IMAGES_DIR, 'products');
 export const QUOTE_IMAGES_DIR = path.join(IMAGES_DIR, 'quotes');
+export const SERVICE_IMAGES_DIR = path.join(IMAGES_DIR, 'services');
 export const DB_PATH = path.join(DATA_DIR, 'adelco.db');
 
 export interface MetalColorRow {
@@ -189,6 +190,7 @@ export function ensureDataDirs(): void {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.mkdirSync(PRODUCT_IMAGES_DIR, { recursive: true });
   fs.mkdirSync(QUOTE_IMAGES_DIR, { recursive: true });
+  fs.mkdirSync(SERVICE_IMAGES_DIR, { recursive: true });
 }
 
 let dbInstance: Database.Database | null = null;
@@ -1154,7 +1156,10 @@ export function removeImageFileIfUnused(relPath: string | null | undefined): voi
   const quoteRef = db
     .prepare('SELECT 1 FROM issued_quote_items WHERE product_image_path = ? LIMIT 1')
     .get(relPath);
-  if (prodRef || quoteRef) {
+  const serviceRef = db
+    .prepare('SELECT 1 FROM services WHERE image_path = ? LIMIT 1')
+    .get(relPath);
+  if (prodRef || quoteRef || serviceRef) {
     return;
   }
 

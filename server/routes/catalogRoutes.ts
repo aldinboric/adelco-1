@@ -1,8 +1,20 @@
 import { type Request, type Response, Router } from 'express';
 import multer from 'multer';
-import path from 'path';
-import sharp from 'sharp';
-import { requireAnyPermission, requireAuth, requirePermission } from '../auth.ts';
+import {
+  type AuthenticatedRequest,
+  type PermissionKey,
+  requireAnyPermission,
+  requireAuth,
+  requirePermission,
+  roleHasPermission,
+} from '../auth.ts';
+import {
+  ALLOWED_IMAGE_MIMES,
+  hasValidImageMagic,
+  IMAGE_TYPE_REFUSAL,
+  MAX_IMAGE_BYTES,
+  processCatalogImage,
+} from '../catalogImage.ts';
 import {
   checkComponentDeclaration,
   parseComponentFlag,
@@ -15,7 +27,6 @@ import {
   attachComponents,
   attachMaterials,
   attachProductCount,
-  ensureDataDirs,
   getDb,
   type MetalColorCatalogRow,
   type MetalColorRow,
@@ -46,52 +57,22 @@ import {
   sendBufferDownload,
 } from '../validation.ts';
 
-// Whitelist of allowed upload types. The declared mimetype is client-controlled,
-// so the actual magic bytes are verified again in hasValidImageMagic().
-const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
-
+// What may be uploaded, what the stored thumbnail is, and the sentences a refusal is written
+// in: the picture rules are the same for every catalog card and live in catalogImage.ts.
 const uploadProductImage = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 10 * 1024 * 1024, // 10 MB max per image
+    fileSize: MAX_IMAGE_BYTES,
     files: 1,
   },
   fileFilter: (_req, file, cb) => {
     if (ALLOWED_IMAGE_MIMES.has(file.mimetype)) {
       cb(null, true);
     } else {
-      cb(new Error('Only PNG, JPEG, WebP or GIF images are allowed.'));
+      cb(new Error(IMAGE_TYPE_REFUSAL));
     }
   },
 });
-
-// Verifies actual file content (magic bytes), not just the client-supplied mimetype.
-function hasValidImageMagic(buffer: Buffer): boolean {
-  if (buffer.length < 12) return false;
-  const isPng = buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-  const isJpeg = buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
-  const head6 = buffer.subarray(0, 6).toString('latin1');
-  const isGif = head6 === 'GIF89a' || head6 === 'GIF87a';
-  const isWebp =
-    buffer.subarray(0, 4).toString('latin1') === 'RIFF' &&
-    buffer.subarray(8, 12).toString('latin1') === 'WEBP';
-  return isPng || isJpeg || isGif || isWebp;
-}
-
-async function processProductImage(buffer: Buffer): Promise<string> {
-  ensureDataDirs();
-  const filename = `prod-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
-  const outPath = path.join(PRODUCT_IMAGES_DIR, filename);
-  await sharp(buffer, { limitInputPixels: 4096 * 4096 })
-    .rotate()
-    .resize(128, 128, {
-      fit: 'contain',
-      background: { r: 247, g: 247, b: 247, alpha: 1 },
-    })
-    .png({ compressionLevel: 9 })
-    .toFile(outPath);
-  return `products/${filename}`;
-}
 
 /** Runs an async export builder and converts failures into a clean 500 JSON. */
 async function sendExport(
@@ -171,7 +152,7 @@ function parseProductInput(req: Request): { ok: true; value: ProductInput } | { 
     return { ok: false, error: `Valid non-negative ${priceWording(parsedUnit.unit)} is required.` };
   }
   if (req.file && !hasValidImageMagic(req.file.buffer)) {
-    return { ok: false, error: 'Only valid PNG, JPEG, WebP or GIF images are allowed.' };
+    return { ok: false, error: IMAGE_TYPE_REFUSAL };
   }
   const materialsResult = parseMaterialsInput(b.materials, parsedUnit.unit);
   if (!materialsResult.ok) return materialsResult;
@@ -238,19 +219,44 @@ function getAllProducts(): MetalProductRow[] {
     .all() as MetalProductRow[];
 }
 
+/**
+ * Which folder of stored photos is served to whom. A Product's photo is catalog and quote
+ * material, so any of the three screens that draw one may read it; a Service's photo belongs to
+ * the Services card alone, and a session that cannot open that card cannot read it either.
+ */
+const IMAGE_FOLDER_PERMISSIONS: Record<string, readonly PermissionKey[]> = {
+  products: ['customer_quote', 'issued_quotes_view', 'products_view'],
+  quotes: ['customer_quote', 'issued_quotes_view', 'products_view'],
+  services: ['services_view'],
+};
+
 export function createCatalogRouter(): Router {
   const router = Router();
 
-  // Serve stored product & quote snapshot images safely (authenticated)
+  // Serve stored product, service & quote snapshot images safely (authenticated)
   router.get(
     '/images/:folder/:filename',
     requireAuth,
-    requireAnyPermission('customer_quote', 'issued_quotes_view', 'products_view'),
-    (req: Request, res: Response) => {
+    (req: AuthenticatedRequest, res: Response) => {
       const folder = paramAsString(req.params.folder);
       const filename = paramAsString(req.params.filename);
-      if (folder !== 'products' && folder !== 'quotes') {
+      // Own property only: a folder named after a property every object carries is no folder
+      // this route holds.
+      const readers = Object.hasOwn(IMAGE_FOLDER_PERMISSIONS, folder)
+        ? IMAGE_FOLDER_PERMISSIONS[folder]
+        : undefined;
+      if (!readers) {
         res.status(404).end();
+        return;
+      }
+      // Readable by a live session that holds one of the folder's permissions.
+      const user = req.authUser;
+      if (
+        !user ||
+        !user.is_active ||
+        !readers.some((key) => roleHasPermission(user.role, user.permissions, key))
+      ) {
+        res.status(403).json({ error: 'You do not have permission to access this resource.' });
         return;
       }
       if (!/^[a-zA-Z0-9._-]+$/.test(filename)) {
@@ -418,7 +424,9 @@ export function createCatalogRouter(): Router {
           return;
         }
 
-        const imagePath = req.file ? await processProductImage(req.file.buffer) : null;
+        const imagePath = req.file
+          ? await processCatalogImage(req.file.buffer, PRODUCT_IMAGES_DIR)
+          : null;
 
         // One transaction: the row, its Material Types and its declaration appear together or
         // not at all.
@@ -501,7 +509,7 @@ export function createCatalogRouter(): Router {
 
         let nextImagePath = existing.image_path;
         if (req.file) {
-          nextImagePath = await processProductImage(req.file.buffer);
+          nextImagePath = await processCatalogImage(req.file.buffer, PRODUCT_IMAGES_DIR);
         } else if (removeImage) {
           nextImagePath = null;
         }

@@ -193,6 +193,10 @@ describe('every field is named by its label', () => {
     expect(screen.getByLabelText('Price')).toBeInstanceOf(HTMLInputElement);
     // An Each service holds no Charge at all, so the schedule leaves the panel with the measure.
     expect(screen.queryByLabelText('Charge #1 ceiling')).not.toBeInTheDocument();
+
+    // A service is recognized by its photo, chosen under a heading that says whose photo it is.
+    expect(screen.getByText('Service Thumbnail Image')).toBeInTheDocument();
+    expect(screen.getByLabelText('Choose Image')).toBeInstanceOf(HTMLInputElement);
   });
 
   it('names the Admin profile fields and the user editor fields', async () => {

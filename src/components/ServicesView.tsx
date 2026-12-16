@@ -1,5 +1,5 @@
-import { Ban, CheckCircle2, GripVertical, Pencil, Plus, Trash2, Wrench, X } from 'lucide-react';
-import { useState } from 'react';
+import { Ban, CheckCircle2, GripVertical, ImagePlus, Pencil, Plus, Trash2, Wrench, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import {
   chargeRangeLabel,
   parseCeilingQuantity,
@@ -29,7 +29,7 @@ import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import { useReorderableList } from '../hooks/useReorderableList';
 import type { Service } from '../types';
 import { apiFetch } from '../utils/api';
-import { centsToDollarsInput, dollarsInputToCents } from '../utils/format';
+import { centsToDollarsInput, dollarsInputToCents, getImageUrl } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
 import { ExportPdfButton } from './ExportPdfButton';
 import { ProductThumbnail } from './ProductThumbnail';
@@ -135,6 +135,11 @@ export function ServicesView({
   const [priceInput, setPriceInput] = useState('');
   // The rows of a measure-charged Service's Charge Schedule, added and removed in place.
   const [chargeRows, setChargeRows] = useState<ChargeRowDraft[]>([newChargeRow()]);
+  // The photo the row is recognized by: the file just chosen, what the row already holds, or
+  // the choice to drop what it holds.
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const [removeImage, setRemoveImage] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -177,6 +182,7 @@ export function ServicesView({
     setUnitInput(openingUnit('inclusive'));
     setPriceInput('');
     setChargeRows([newChargeRow()]);
+    clearPhoto();
     setFormError(null);
     setAddModalOpen(true);
   };
@@ -198,6 +204,9 @@ export function ServicesView({
           }))
         : [newChargeRow()]
     );
+    // The photo the row already holds shows until the seller chooses another one or drops it.
+    clearPhoto();
+    setImagePreviewUrl(getImageUrl(service.image_path));
     setFormError(null);
   };
 
@@ -209,10 +218,43 @@ export function ServicesView({
     setUnitInput(openingUnit('inclusive'));
     setPriceInput('');
     setChargeRows([newChargeRow()]);
+    clearPhoto();
     setFormError(null);
   };
 
   useEscapeToClose(isModalOpen, closeModal);
+
+  // A chosen photo is previewed from the browser's own copy of it, and that copy is released
+  // when the panel moves on: the chosen file, the saved photo and the placeholder are three
+  // states of one slot, so a new preview always drops the last one.
+  useEffect(() => {
+    return () => {
+      if (imagePreviewUrl?.startsWith('blob:')) URL.revokeObjectURL(imagePreviewUrl);
+    };
+  }, [imagePreviewUrl]);
+
+  /** The photo slot, empty: nothing chosen, nothing shown, nothing to remove. */
+  const clearPhoto = () => {
+    setImageFile(null);
+    setImagePreviewUrl(null);
+    setRemoveImage(false);
+  };
+
+  /** The seller's choice to drop the photo the row holds; it leaves with the save. */
+  const dropPhoto = () => {
+    setImageFile(null);
+    setImagePreviewUrl(null);
+    setRemoveImage(true);
+  };
+
+  const choosePhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    if (!file) return;
+    if (imagePreviewUrl?.startsWith('blob:')) URL.revokeObjectURL(imagePreviewUrl);
+    setImageFile(file);
+    setRemoveImage(false);
+    setImagePreviewUrl(URL.createObjectURL(file));
+  };
 
   const addChargeRow = () => setChargeRows((prev) => [...prev, newChargeRow()]);
   const removeChargeRow = (key: string) =>
@@ -294,6 +336,10 @@ export function ServicesView({
       if (!chargesInEach) formData.append('charges', JSON.stringify(charges));
       // A Preview is an explicit choice, never a save that happens to leave an amount blank.
       if (willSaveAsPreview) formData.append('saveAsPreview', 'true');
+      // The photo travels whole on every save, and dropping it is said out loud, so a save that
+      // omits both leaves the row's photo as it was.
+      if (imageFile) formData.append('image', imageFile);
+      if (removeImage) formData.append('remove_image', 'true');
 
       const endpoint = editingService ? `/api/services/${editingService.id}` : '/api/services';
       const method = editingService ? 'PUT' : 'POST';
@@ -827,6 +873,52 @@ export function ServicesView({
                       </p>
                     </div>
                   )}
+
+                  {/* The photo the row is recognized by, in the frame the products card uses:
+                      the chosen file, the saved one, or the same placeholder when there is none.
+                      The file input is named by the "Choose Image" label that wraps it. */}
+                  <div>
+                    <span className="ui-label">Service Thumbnail Image</span>
+                    <div className="flex items-center gap-4 rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5">
+                      {imagePreviewUrl && !removeImage ? (
+                        <img
+                          src={imagePreviewUrl}
+                          alt="Service preview"
+                          className="h-14 w-14 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                        />
+                      ) : (
+                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white text-slate-400">
+                          <ImagePlus className="h-5 w-5" />
+                        </div>
+                      )}
+
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <label className="ui-btn-secondary py-1.5">
+                          <ImagePlus className="h-3.5 w-3.5 text-[#084091]" />
+                          Choose Image
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={choosePhoto}
+                            className="sr-only"
+                          />
+                        </label>
+                        <p className="text-[11px] text-slate-500">
+                          A PNG, JPEG, WebP or GIF up to 10 MB. Automatically resized to a
+                          compact 128×128 thumbnail for tables & PDFs.
+                        </p>
+                        {imagePreviewUrl && !removeImage && (
+                          <button
+                            type="button"
+                            onClick={dropPhoto}
+                            className="text-[11px] font-medium text-red-600 hover:underline"
+                          >
+                            Remove image
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="ui-modal-footer shrink-0">

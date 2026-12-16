@@ -1,9 +1,10 @@
-export type AppTab = 'quote' | 'issued' | 'products' | 'colors' | 'admin';
+export type AppTab = 'quote' | 'issued' | 'products' | 'services' | 'colors' | 'admin';
 
 // Role & permission types come from the shared module (single source of truth with the backend).
 import type { UserPermissions, UserRole } from '../shared/permissions.ts';
+import type { ServiceType } from '../shared/service.ts';
 import type { CopiedSizeResolution } from '../shared/size.ts';
-import type { ProductUnit } from '../shared/unit.ts';
+import type { ProductUnit, ServiceUnit } from '../shared/unit.ts';
 export type { PermissionKey, UserPermissions, UserRole } from '../shared/permissions.ts';
 
 export interface AuthUser {
@@ -86,6 +87,37 @@ export interface MetalProduct {
   component_ids: number[];
   /** The ids of the Colors this Product offers while it does not offer them all, in that order. */
   color_ids: number[];
+}
+
+/** One Charge a Service bills by: a ceiling in the Service's Unit and the amount up to it. */
+export interface ServiceCharge {
+  id: number;
+  service_id: number;
+  ceiling_qty: number;
+  price_cents: number;
+  sort_order: number;
+  created_at: string;
+}
+
+/**
+ * A Service as the Services card lists it: a name, a Service Type, one Unit and what it bills
+ * by. It holds no Material Types, Sizes or Colors, and declares no Components (ADR-0018).
+ */
+export interface Service {
+  id: number;
+  name: string;
+  image_path: string | null;
+  /** What the amount already contains: the workers and the products, or a worker's time. */
+  type: ServiceType;
+  /** The measure it charges by, which its Type decides (ADR-0019). */
+  unit: ServiceUnit;
+  /** The one Price an Each Service charges by; null while it has none, and for a measure. */
+  price_cents: number | null;
+  is_available: number;
+  sort_order: number;
+  created_at: string;
+  /** The Charges a measure-charged Service bills by, in schedule order. */
+  charges: ServiceCharge[];
 }
 
 /** The editable fields of one Size row in the catalog editor and the in-quote add-size form. */

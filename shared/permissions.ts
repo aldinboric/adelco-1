@@ -8,6 +8,8 @@ export interface UserPermissions {
   issued_quotes_manage: boolean;
   products_view: boolean;
   products_manage: boolean;
+  services_view: boolean;
+  services_manage: boolean;
   colors_view: boolean;
   colors_manage: boolean;
   catalog_reorder: boolean;
@@ -23,6 +25,8 @@ export const ALL_PERMISSIONS: UserPermissions = {
   issued_quotes_manage: true,
   products_view: true,
   products_manage: true,
+  services_view: true,
+  services_manage: true,
   colors_view: true,
   colors_manage: true,
   catalog_reorder: true,
@@ -56,6 +60,7 @@ export function sanitizePermissions(
   // Enforce coherent dependency: manage implies view
   if (result.issued_quotes_manage) result.issued_quotes_view = true;
   if (result.products_manage) result.products_view = true;
+  if (result.services_manage) result.services_view = true;
   if (result.colors_manage) result.colors_view = true;
 
   return result;

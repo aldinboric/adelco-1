@@ -15,6 +15,7 @@ import { createAuthRouter } from './server/routes/authRoutes.ts';
 import { createBackupRouter } from './server/routes/backupRoutes.ts';
 import { createCatalogRouter } from './server/routes/catalogRoutes.ts';
 import { createQuoteRouter } from './server/routes/quoteRoutes.ts';
+import { createServicesRouter } from './server/routes/servicesRoutes.ts';
 
 const PORT = Number.parseInt(process.env.PORT ?? '3000', 10) || 3000;
 
@@ -103,6 +104,7 @@ async function startServer() {
   app.use('/api', createAuthRouter());
   app.use('/api', createCatalogRouter());
   app.use('/api', createQuoteRouter());
+  app.use('/api', createServicesRouter());
   app.use('/api', createBackupRouter());
 
   // Catch-all 404 JSON for unknown /api routes

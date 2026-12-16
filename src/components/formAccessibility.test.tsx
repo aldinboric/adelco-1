@@ -163,6 +163,26 @@ describe('every field is named by its label', () => {
     expect(screen.getByLabelText('Choose Image')).toBeInstanceOf(HTMLInputElement);
   });
 
+  it('names the Service editor fields, in the order the seller fills them', async () => {
+    const { ServicesView } = await import('./ServicesView');
+    render(
+      <ServicesView services={[]} loading={false} canManage canReorder canExport
+        onSaved={noop} onPatched={noop} onRemoved={noop} onOrderSaved={noop}
+        onNotify={noop} />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /add service/i }));
+    expect(screen.getByLabelText('Service Name')).toBeInstanceOf(HTMLInputElement);
+    expect(screen.getByLabelText('Service Type')).toBeInstanceOf(HTMLSelectElement);
+    expect(screen.getByLabelText('Charged By')).toBeInstanceOf(HTMLSelectElement);
+    // An All-inclusive service opens at linear feet, whose amounts are Charges rather than a
+    // Price; choosing Each is what puts one Price on the panel.
+    expect(screen.queryByLabelText('Price')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Charged By'), { target: { value: 'ea' } });
+    expect(screen.getByLabelText('Price')).toBeInstanceOf(HTMLInputElement);
+  });
+
   it('names the Admin profile fields and the user editor fields', async () => {
     const { AdminView } = await import('./AdminView');
     render(<AdminView currentUser={admin} onCurrentUserUpdated={noop} onNotify={noop} />);
@@ -209,6 +229,21 @@ describe('every window is named and closes on Escape', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /add product/i }));
     expect(screen.getByRole('dialog', { name: 'Add Product' })).toBeInTheDocument();
+
+    pressEscape();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('closes the Service window on Escape', async () => {
+    const { ServicesView } = await import('./ServicesView');
+    render(
+      <ServicesView services={[]} loading={false} canManage
+        onSaved={noop} onPatched={noop} onRemoved={noop} onOrderSaved={noop}
+        onNotify={noop} />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /add service/i }));
+    expect(screen.getByRole('dialog', { name: 'Add Service' })).toBeInTheDocument();
 
     pressEscape();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

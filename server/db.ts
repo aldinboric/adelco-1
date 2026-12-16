@@ -2,7 +2,8 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
-import type { ProductUnit } from '../shared/unit.ts';
+import type { ServiceType } from '../shared/service.ts';
+import type { ProductUnit, ServiceUnit } from '../shared/unit.ts';
 
 const DATA_DIR = process.env.ADELCO_DATA_DIR?.trim()
   ? path.resolve(process.env.ADELCO_DATA_DIR.trim())
@@ -89,6 +90,39 @@ export interface ProductMaterialSizeRow {
 export type MaterialTypeWithSizes = ProductMaterialRow & { sizes: ProductMaterialSizeRow[] };
 
 export type MetalProductWithMaterials = MetalProductRow & { materials: MaterialTypeWithSizes[] };
+
+/**
+ * A Service as the catalog stores it: a name, a Service Type, one Unit, and — for a Service
+ * charged in Each — one Price (ADR-0018, ADR-0019). It holds no Material Types, Sizes or
+ * Colors, which is why it is a table of its own rather than a row of the Products table.
+ */
+export interface ServiceRow {
+  id: number;
+  name: string;
+  image_path: string | null;
+  /** What the amount already contains: `'inclusive'` the workers and products, `'labor'` time. */
+  type: ServiceType;
+  /** The measure it charges by, which the Type decides. */
+  unit: ServiceUnit;
+  /** The one Price an Each Service charges by; null while it has none, and for a measure. */
+  price_cents: number | null;
+  is_available: number;
+  sort_order: number;
+  created_at: string;
+}
+
+/** One Charge a Service bills by: a ceiling in the Service's Unit and the amount up to it. */
+export interface ServiceChargeRow {
+  id: number;
+  service_id: number;
+  ceiling_qty: number;
+  price_cents: number;
+  sort_order: number;
+  created_at: string;
+}
+
+/** A Service as the API returns it: its Charges in schedule order. */
+export type ServiceWithCharges = ServiceRow & { charges: ServiceChargeRow[] };
 
 export interface IssuedQuoteRow {
   id: number;
@@ -381,6 +415,19 @@ function rebuildMetalProductsUnit(db: Database.Database): void {
   }
 }
 
+/**
+ * Every table the app reads, created if it is missing and never rebuilt here. The two Services
+ * tables are the catalog's own kind (ADR-0018): `services` carries a name, a Service Type, one
+ * Unit and — for a Service charged in Each — one Price, with two CHECKs carrying the model
+ * rather than the routes. `unit` takes the four measures a Service charges by, `type` and `unit`
+ * must agree — a Labor Service at the Worker-hour and nothing else, an All-inclusive one at
+ * linear feet, square feet or Each (ADR-0019) — and `price_cents` is null or an amount, so
+ * `$0.00` is stored as the amount it is and a negative one cannot be. `service_charges` holds the
+ * ranges a Service bills by (ADR-0020): a ceiling quantity in the Service's own measure and the
+ * amount that covers work up to it, cascading with its Service. There is no floor column — the
+ * floor is the previous Charge's ceiling, and zero for the first — so a schedule cannot hold a
+ * gap or an overlap, and no two Charges of one Service may share a ceiling.
+ */
 export function initSchema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS metal_colors (
@@ -457,6 +504,33 @@ export function initSchema(db: Database.Database): void {
       FOREIGN KEY (material_id) REFERENCES product_materials(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS services (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      image_path TEXT,
+      type TEXT NOT NULL CHECK (type IN ('inclusive', 'labor')),
+      unit TEXT NOT NULL CHECK (unit IN ('lf', 'sf', 'ea', 'wh')),
+      price_cents INTEGER CHECK (price_cents IS NULL OR price_cents >= 0),
+      is_available INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      CHECK (
+        (type = 'labor' AND unit = 'wh') OR
+        (type = 'inclusive' AND unit IN ('lf', 'sf', 'ea'))
+      )
+    );
+
+    CREATE TABLE IF NOT EXISTS service_charges (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      service_id INTEGER NOT NULL,
+      ceiling_qty REAL NOT NULL CHECK (ceiling_qty > 0),
+      price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      UNIQUE (service_id, ceiling_qty),
+      FOREIGN KEY (service_id) REFERENCES services(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS quote_sequences (
       year INTEGER PRIMARY KEY,
       last_seq INTEGER NOT NULL DEFAULT 0
@@ -499,6 +573,8 @@ export function initSchema(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_product_material_sizes_material ON product_material_sizes(material_id);
     CREATE INDEX IF NOT EXISTS idx_product_components_parent ON product_components(parent_product_id);
     CREATE INDEX IF NOT EXISTS idx_product_components_component ON product_components(component_product_id);
+    CREATE INDEX IF NOT EXISTS idx_services_sort ON services(sort_order);
+    CREATE INDEX IF NOT EXISTS idx_service_charges_service ON service_charges(service_id);
   `);
 
   // The card named the Customer by name alone until the address joined it, so every quote

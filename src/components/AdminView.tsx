@@ -69,6 +69,16 @@ const PERMISSION_GROUPS: Array<{
         description: 'Add, edit, disable/enable, and delete products',
       },
       {
+        key: 'services_view',
+        label: 'View Services',
+        description: 'Browse the Services catalog',
+      },
+      {
+        key: 'services_manage',
+        label: 'Manage Services',
+        description: 'Add, edit, disable/enable, and delete services',
+      },
+      {
         key: 'colors_view',
         label: 'View Colors',
         description: 'Browse the Colors catalog',
@@ -81,7 +91,7 @@ const PERMISSION_GROUPS: Array<{
       {
         key: 'catalog_reorder',
         label: 'Reorder Catalog Items',
-        description: 'Drag & drop rows to change the order of Products and Colors tables',
+        description: 'Drag & drop rows to change the order of Products, Services and Colors tables',
       },
     ],
   },
@@ -255,6 +265,8 @@ export function AdminView({
       if (key === 'issued_quotes_view' && !next.issued_quotes_view) next.issued_quotes_manage = false;
       if (key === 'products_manage' && next.products_manage) next.products_view = true;
       if (key === 'products_view' && !next.products_view) next.products_manage = false;
+      if (key === 'services_manage' && next.services_manage) next.services_view = true;
+      if (key === 'services_view' && !next.services_view) next.services_manage = false;
       if (key === 'colors_manage' && next.colors_manage) next.colors_view = true;
       if (key === 'colors_view' && !next.colors_view) next.colors_manage = false;
       return next;

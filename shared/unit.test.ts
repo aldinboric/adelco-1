@@ -11,6 +11,7 @@ import {
   PRODUCT_UNIT_CHOICES,
   PRODUCT_UNIT_REFUSAL,
   productUnit,
+  SERVICE_ONLY_UNITS,
   unitCellLabel,
   unitChoiceLabel,
   unitChoiceValue,
@@ -162,8 +163,9 @@ describe('a quantity read in its Unit', () => {
   });
 
   it('carries the words each Unit is written in, in one place', () => {
-    // One entry per Unit, so the measures cannot be added without saying how each one reads.
-    expect(LINE_UNITS).toEqual(Object.keys(UNIT_WORDS));
+    // One entry per measure the app sells in — a Product's, then the two only a Service
+    // declares — so a measure cannot be added without saying how it reads.
+    expect([...LINE_UNITS, ...SERVICE_ONLY_UNITS]).toEqual(Object.keys(UNIT_WORDS));
     // Footage keeps one form: linear feet are plural in the name itself.
     expect(UNIT_WORDS.lf).toMatchObject({
       choice: 'Linear feet',
@@ -197,6 +199,33 @@ describe('a quantity read in its Unit', () => {
       quantityLabel: 'a weight in pounds',
       whole: false,
     });
+    // Each counts pieces of work, so its quantity is a whole number like a piece count's...
+    expect(UNIT_WORDS.ea).toMatchObject({
+      choice: 'Each',
+      symbol: 'ea',
+      quantitySuffixes: { one: 'ea', other: 'ea' },
+      quantityEntryLabel: 'ea',
+      whole: true,
+    });
+    // ...and a worker-hour is time, measured rather than counted, so half of one is honest.
+    expect(UNIT_WORDS.wh).toMatchObject({
+      choice: 'Worker-hour',
+      symbol: 'wh',
+      quantitySuffixes: { one: 'wh', other: 'wh' },
+      quantityEntryLabel: 'wh',
+      quantityLabel: 'worker-hours',
+      whole: false,
+    });
+  });
+
+  it('leaves the Products vocabulary exactly as it was', () => {
+    // Each and the Worker-hour join the vocabulary as Service measures only (ADR-0019): a
+    // Product's choices, its refusal and the measures it may declare do not widen.
+    expect(LINE_UNITS).toEqual(['lf', 'sf', 'qty', 'lbs']);
+    expect(PRODUCT_UNIT_CHOICES).toEqual(['lf', 'sf', 'qty', 'lbs', null]);
+    expect(PRODUCT_UNIT_REFUSAL).toBe(
+      'The product unit must be Linear feet, Square feet, Pieces, Pounds, or none at all.'
+    );
   });
 });
 

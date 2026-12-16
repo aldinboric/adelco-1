@@ -25,6 +25,7 @@ import {
   resolveSafeImagePath,
 } from '../db.ts';
 import { buildColorsPdf, buildProductsPdf } from '../exports.ts';
+import { makeAvailabilityHandler, makeReorderHandler } from './catalogRowHandlers.ts';
 import {
   materialTypeColumnValue,
   type ParsedMaterialTypeInput,
@@ -90,68 +91,6 @@ async function processProductImage(buffer: Buffer): Promise<string> {
     .png({ compressionLevel: 9 })
     .toFile(outPath);
   return `products/${filename}`;
-}
-
-function applyReorder(
-  table: 'metal_colors' | 'metal_products',
-  rawIds: unknown
-): { ok: true; order: number[] } | { ok: false; error: string } {
-  const ids = Array.isArray(rawIds) ? rawIds : [];
-  const parsed = ids.map((v) => parsePositiveInt(v));
-  if (parsed.length === 0 || parsed.some((p) => p === null)) {
-    return { ok: false, error: 'ids must be a non-empty array of positive integers.' };
-  }
-  const order = parsed as number[];
-  if (new Set(order).size !== order.length) {
-    return { ok: false, error: 'ids must not contain duplicates.' };
-  }
-  const db = getDb();
-  const existing = (db.prepare(`SELECT id FROM ${table}`).all() as Array<{ id: number }>).map(
-    (r) => r.id
-  );
-  if (existing.length !== order.length || !order.every((id) => existing.includes(id))) {
-    return { ok: false, error: 'ids must match exactly the existing rows.' };
-  }
-  const stmt = db.prepare(`UPDATE ${table} SET sort_order = ? WHERE id = ?`);
-  db.transaction(() => {
-    order.forEach((id, idx) => stmt.run(idx, id));
-  })();
-  return { ok: true, order };
-}
-
-// ---------------------------------------------------------------------------
-// Shared route-handler factories (colors & products endpoints are structurally
-// identical — only the table and labels differ).
-// ---------------------------------------------------------------------------
-
-function makeAvailabilityHandler(table: 'metal_colors' | 'metal_products', label: string) {
-  return (req: Request, res: Response): void => {
-    const id = parsePositiveInt(req.params.id);
-    if (!id) {
-      res.status(400).json({ error: `Invalid ${label.toLowerCase()} ID.` });
-      return;
-    }
-    const isAvailable = req.body?.is_available ? 1 : 0;
-    const db = getDb();
-    const existing = db.prepare(`SELECT id FROM ${table} WHERE id = ?`).get(id);
-    if (!existing) {
-      res.status(404).json({ error: `${label} not found.` });
-      return;
-    }
-    db.prepare(`UPDATE ${table} SET is_available = ? WHERE id = ?`).run(isAvailable, id);
-    res.json(db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id));
-  };
-}
-
-function makeReorderHandler(table: 'metal_colors' | 'metal_products') {
-  return (req: Request, res: Response): void => {
-    const result = applyReorder(table, req.body?.ids);
-    if (!result.ok) {
-      res.status(400).json({ error: result.error });
-      return;
-    }
-    res.json({ ok: true, order: result.order });
-  };
 }
 
 /** Runs an async export builder and converts failures into a clean 500 JSON. */

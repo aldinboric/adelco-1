@@ -1,0 +1,148 @@
+// A Service is its own entity (ADR-0018): a name, a Service Type, one Unit, and a way of
+// charging. Nothing here is a flag on a Product. What this module answers is what a Service's
+// own kind leaves to be derived — the Status a row shows, and the words its rows and its panel
+// print — the way shared/preview.ts answers them for a Product.
+
+import { formatCAD } from './format.ts';
+import { productStatusLabel } from './preview.ts';
+import { UNIT_WORDS, type ServiceUnit } from './unit.ts';
+
+/** What a Service's amount already contains: the workers and the products, or a worker's time. */
+export type ServiceType = 'inclusive' | 'labor';
+
+/**
+ * Where a Service stands: its completeness first, then its stock state. The same three words a
+ * Product uses, read from the emptiness a Service can have.
+ */
+export type ServiceStatus = 'preview' | 'available' | 'unavailable';
+
+/** Every Service Type, in the order the panel offers them. */
+export const SERVICE_TYPES: readonly ServiceType[] = ['inclusive', 'labor'];
+
+/**
+ * The measures each Service Type may charge by (ADR-0019). The Type decides them, so the
+ * seller never pairs the two by hand: an All-inclusive job is charged by what it measures, and
+ * a Labor Service by the worker's time alone.
+ */
+export const SERVICE_TYPE_UNITS: Record<ServiceType, readonly ServiceUnit[]> = {
+  inclusive: ['lf', 'sf', 'ea'],
+  labor: ['wh'],
+};
+
+/** How a Service Type is named, on the card's Type column and in the panel's control. */
+export function serviceTypeLabel(type: ServiceType): string {
+  return type === 'labor' ? 'Labor' : 'All-inclusive';
+}
+
+/** The measures a Service of that Type is offered — and the only ones the server accepts. */
+export function serviceUnitsForType(type: ServiceType): readonly ServiceUnit[] {
+  return SERVICE_TYPE_UNITS[type];
+}
+
+/** The refusal for a Type the app does not hold, its two names left beside it. */
+export const SERVICE_TYPE_REFUSAL = `The service type must be ${SERVICE_TYPES.map(serviceTypeLabel).join(
+  ' or '
+)}.`;
+
+export function parseServiceType(
+  raw: unknown
+): { ok: true; type: ServiceType } | { ok: false; error: string } {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  const known = SERVICE_TYPES.find((type) => type === trimmed);
+  return known ? { ok: true, type: known } : { ok: false, error: SERVICE_TYPE_REFUSAL };
+}
+
+/**
+ * A list of measures read as a sentence reads it: `a, b or c`, and the one measure of a Type
+ * that offers a single one said plainly.
+ */
+function eitherOf(words: readonly string[]): string {
+  if (words.length <= 1) return words[0] ?? '';
+  return `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}`;
+}
+
+/**
+ * The refusal for a measure the Type does not offer, its measures named from the vocabulary
+ * above and written as the control writes them — so a measure cannot join a Type without the
+ * sentence saying so.
+ */
+export function serviceUnitRefusal(type: ServiceType): string {
+  const measures = eitherOf(serviceUnitsForType(type).map((unit) => UNIT_WORDS[unit].choice));
+  const article = type === 'labor' ? 'a' : 'an';
+  return `The service unit must be ${measures} for ${article} ${serviceTypeLabel(type)} service.`;
+}
+
+/**
+ * The Unit a Service charges by. A measure the Type does not offer is refused rather than
+ * corrected — a Labor Service silently recorded at square feet would price a job in a measure
+ * nobody chose — and a measure left out is refused too, since no Service is Fixed Price
+ * (ADR-0019) and none has a default to fall back on.
+ */
+export function parseServiceUnit(
+  raw: unknown,
+  type: ServiceType
+): { ok: true; unit: ServiceUnit } | { ok: false; error: string } {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  const known = SERVICE_TYPE_UNITS[type].find((unit) => unit === trimmed);
+  return known ? { ok: true, unit: known } : { ok: false, error: serviceUnitRefusal(type) };
+}
+
+/** One Charge as this module reads it: a ceiling in the Service's measure and an amount. */
+export interface ServiceChargeAmount {
+  ceiling_qty: number;
+  price_cents: number;
+}
+
+/** The amount a Service holds, if it holds one: a Price, or the Charges that stand in for one. */
+export interface ServiceAmounts {
+  unit: ServiceUnit;
+  /** The one Price an Each Service charges by; null when it has none, and never for a measure. */
+  price_cents: number | null;
+  /** The Charges a measure-charged Service bills by, in schedule order; none for Each. */
+  charges: readonly ServiceChargeAmount[];
+}
+
+/** What a Service reads where it has nothing to bill with, on the card and on the sheet. */
+export const SERVICE_NO_AMOUNT = 'No price yet';
+
+/**
+ * A Service is a Preview exactly while it has nothing to bill with — no Price in Each, no Charge
+ * otherwise (ADR-0018). It is derived from the row and never stored, so saving a Price promotes
+ * the Service and clearing it demotes it, with no separate step to keep in step. `$0.00` is an
+ * amount like any other, so a service given away never reads as one that was never priced.
+ */
+export function isServicePreview(service: ServiceAmounts): boolean {
+  return service.price_cents === null && service.charges.length === 0;
+}
+
+/**
+ * Where a Service stands. Preview outranks Available and Unavailable: a Service with nothing to
+ * bill with reads as a Preview even while it is withheld from sale.
+ */
+export function serviceStatus(service: ServiceAmounts, isAvailable: boolean): ServiceStatus {
+  if (isServicePreview(service)) return 'preview';
+  return isAvailable ? 'available' : 'unavailable';
+}
+
+/** The word the Services table's Status column shows — the one the Products table shows. */
+export function serviceStatusLabel(status: ServiceStatus): string {
+  return productStatusLabel(status);
+}
+
+/**
+ * A Service's amount in words for the card's Rates and the sheet's: `$250.00/ea` where a Price
+ * exists, and the honest absence where there is nothing to bill with. `$0.00/ea` is an amount
+ * like any other, so a service given away never reads as one that was never priced.
+ */
+export function serviceAmountLabel(service: ServiceAmounts): string {
+  if (service.price_cents === null) return SERVICE_NO_AMOUNT;
+  return `${formatCAD(service.price_cents)}/${UNIT_WORDS[service.unit].symbol}`;
+}
+
+/** How a Service's one Price is labelled in the panel: the amount an Each Service charges by. */
+export const SERVICE_PRICE_LABEL = 'Price';
+
+/** What follows the amount in that field, so the figure says what it is per: `/ea`. */
+export function servicePriceSuffix(unit: ServiceUnit): string {
+  return `/${UNIT_WORDS[unit].symbol}`;
+}

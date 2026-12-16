@@ -9,6 +9,7 @@ import {
   Menu,
   Palette,
   ShieldCheck,
+  Wrench,
   X,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -32,6 +33,9 @@ const MetalColorsView = lazy(() =>
 const MetalProductsView = lazy(() =>
   import('./components/MetalProductsView').then((m) => ({ default: m.MetalProductsView }))
 );
+const ServicesView = lazy(() =>
+  import('./components/ServicesView').then((m) => ({ default: m.ServicesView }))
+);
 
 const VIEW_FALLBACK = (
   <div className="flex items-center justify-center py-16 text-xs font-medium text-slate-500">
@@ -48,6 +52,7 @@ import type {
   MetalProduct,
   QuoteDraftItem,
   QuoteDraftState,
+  Service,
   ToastMessage,
 } from './types';
 import { apiFetch, setUnauthorizedHandler } from './utils/api';
@@ -123,6 +128,7 @@ export default function App() {
 
   const [colors, setColors] = useState<MetalColor[]>([]);
   const [products, setProducts] = useState<MetalProduct[]>([]);
+  const [services, setServices] = useState<Service[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   // Only the newest catalog read may write state, so a slow read cannot land on top of a save.
   const catalogReadRef = useRef(0);
@@ -154,6 +160,7 @@ export default function App() {
     setDraft(createEmptyDraft());
     setColors([]);
     setProducts([]);
+    setServices([]);
   }, []);
 
   // Register global 401 session-expiration handler
@@ -196,6 +203,8 @@ export default function App() {
   const canManageIssued = hasPermission(currentUser, 'issued_quotes_manage');
   const canViewProducts = hasPermission(currentUser, 'products_view');
   const canManageProducts = hasPermission(currentUser, 'products_manage');
+  const canViewServices = hasPermission(currentUser, 'services_view');
+  const canManageServices = hasPermission(currentUser, 'services_manage');
   const canViewColors = hasPermission(currentUser, 'colors_view');
   const canManageColors = hasPermission(currentUser, 'colors_manage');
   const canReorderCatalog = hasPermission(currentUser, 'catalog_reorder');
@@ -208,10 +217,12 @@ export default function App() {
     if (canCustomerQuote) items.push({ id: 'quote', label: 'Customer Quote', icon: FilePlus2 });
     if (canViewIssued) items.push({ id: 'issued', label: 'Issued Quotes', icon: Archive });
     if (canViewProducts) items.push({ id: 'products', label: 'Products', icon: Layers });
+    // Work sits directly beneath the goods it is sold beside.
+    if (canViewServices) items.push({ id: 'services', label: 'Services', icon: Wrench });
     if (canViewColors) items.push({ id: 'colors', label: 'Colors', icon: Palette });
     if (isAdmin) items.push({ id: 'admin', label: 'Admin', icon: ShieldCheck });
     return items;
-  }, [canCustomerQuote, canViewIssued, canViewProducts, canViewColors, isAdmin]);
+  }, [canCustomerQuote, canViewIssued, canViewProducts, canViewServices, canViewColors, isAdmin]);
 
   // Ensure activeTab always points to an allowed tab
   useEffect(() => {
@@ -226,10 +237,13 @@ export default function App() {
       if (!currentUser) return;
       const needColors = canViewColors || canCustomerQuote;
       const needProducts = canViewProducts || canCustomerQuote;
+      // No Line carries a Service yet, so only the Services card asks for the work catalog.
+      const needServices = canViewServices;
 
-      if (!needColors && !needProducts) {
+      if (!needColors && !needProducts && !needServices) {
         setColors([]);
         setProducts([]);
+        setServices([]);
         return;
       }
 
@@ -238,30 +252,37 @@ export default function App() {
       // re-read behind a save without the page appearing to reload.
       if (!options.silent) setCatalogLoading(true);
       try {
-        const [colorsRes, productsRes] = await Promise.all([
+        const [colorsRes, productsRes, servicesRes] = await Promise.all([
           needColors ? apiFetch('/api/colors') : Promise.resolve(null),
           needProducts ? apiFetch('/api/products') : Promise.resolve(null),
+          needServices ? apiFetch('/api/services') : Promise.resolve(null),
         ]);
 
-        if ((colorsRes && !colorsRes.ok) || (productsRes && !productsRes.ok)) {
+        if (
+          (colorsRes && !colorsRes.ok) ||
+          (productsRes && !productsRes.ok) ||
+          (servicesRes && !servicesRes.ok)
+        ) {
           throw new Error('Failed to load catalog data.');
         }
 
-        const [colorsData, productsData] = await Promise.all([
+        const [colorsData, productsData, servicesData] = await Promise.all([
           colorsRes ? (colorsRes.json() as Promise<MetalColor[]>) : Promise.resolve([]),
           productsRes ? (productsRes.json() as Promise<MetalProduct[]>) : Promise.resolve([]),
+          servicesRes ? (servicesRes.json() as Promise<Service[]>) : Promise.resolve([]),
         ]);
 
         if (read !== catalogReadRef.current) return;
         setColors(colorsData);
         setProducts(productsData);
+        setServices(servicesData);
       } catch (err) {
         notify('error', err instanceof Error ? err.message : 'Failed to load catalog.');
       } finally {
         if (!options.silent) setCatalogLoading(false);
       }
     },
-    [currentUser, canViewColors, canViewProducts, canCustomerQuote, notify]
+    [currentUser, canViewColors, canViewProducts, canViewServices, canCustomerQuote, notify]
   );
 
   useEffect(() => {
@@ -287,6 +308,11 @@ export default function App() {
   const writeProducts = useCallback((update: (prev: MetalProduct[]) => MetalProduct[]) => {
     catalogReadRef.current += 1;
     setProducts(update);
+  }, []);
+
+  const writeServices = useCallback((update: (prev: Service[]) => Service[]) => {
+    catalogReadRef.current += 1;
+    setServices(update);
   }, []);
 
   const handleColorSaved = useCallback(
@@ -348,6 +374,40 @@ export default function App() {
       writeProducts((prev) => reorderByIds(prev, ids));
     },
     [writeProducts]
+  );
+
+  const handleServiceSaved = useCallback(
+    (saved: Service) => {
+      writeServices((prev) => {
+        const index = prev.findIndex((s) => s.id === saved.id);
+        if (index === -1) return [...prev, saved]; // the server appends a new Service last
+        const next = [...prev];
+        next[index] = saved;
+        return next;
+      });
+    },
+    [writeServices]
+  );
+
+  const handleServicePatched = useCallback(
+    (id: number, patch: Partial<Service>) => {
+      writeServices((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+    },
+    [writeServices]
+  );
+
+  const handleServiceRemoved = useCallback(
+    (id: number) => {
+      writeServices((prev) => prev.filter((s) => s.id !== id));
+    },
+    [writeServices]
+  );
+
+  const handleServiceOrderSaved = useCallback(
+    (ids: number[]) => {
+      writeServices((prev) => reorderByIds(prev, ids));
+    },
+    [writeServices]
   );
 
   const isDraftDirty = Boolean(
@@ -494,6 +554,7 @@ export default function App() {
     quote: 'Customer Quote',
     issued: 'Issued Quotes',
     products: 'Products',
+    services: 'Services',
     colors: 'Colors',
     admin: 'Admin',
   };
@@ -715,6 +776,21 @@ export default function App() {
                     onRemoved={handleProductRemoved}
                     onOrderSaved={handleProductOrderSaved}
                     onRefresh={refreshCatalogsSilently}
+                    onNotify={notify}
+                  />
+                )}
+
+                {activeTab === 'services' && canViewServices && (
+                  <ServicesView
+                    services={services}
+                    loading={catalogLoading}
+                    canManage={canManageServices}
+                    canReorder={canReorderCatalog}
+                    canExport={canExport}
+                    onSaved={handleServiceSaved}
+                    onPatched={handleServicePatched}
+                    onRemoved={handleServiceRemoved}
+                    onOrderSaved={handleServiceOrderSaved}
                     onNotify={notify}
                   />
                 )}

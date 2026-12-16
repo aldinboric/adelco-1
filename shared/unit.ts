@@ -13,6 +13,19 @@ export type LineUnit = 'lf' | 'sf' | 'qty' | 'lbs';
  */
 export type ProductUnit = LineUnit | null;
 
+/**
+ * The measures only a Service may declare (ADR-0019). A Product still sells by the foot, the
+ * square foot, the piece or the pound, and the two below are never offered to one: a job is
+ * counted in Each, and a worker's time in the Worker-hour.
+ */
+export type ServiceUnit = 'lf' | 'sf' | 'ea' | 'wh';
+
+/**
+ * The measures a Service declares and a Product does not, in the order the Service panel
+ * offers them once the Service Type allows: the count of work, then the hour of it.
+ */
+export const SERVICE_ONLY_UNITS: readonly Exclude<ServiceUnit, LineUnit>[] = ['ea', 'wh'];
+
 /** The Unit a Product is sold in unless it declares otherwise. */
 export const DEFAULT_LINE_UNIT: LineUnit = 'lf';
 
@@ -57,7 +70,11 @@ export interface UnitWords {
   whole: boolean;
 }
 
-export const UNIT_WORDS: Record<LineUnit, UnitWords> = {
+/**
+ * How every measure the app sells in is written — a Product's four and the two only a Service
+ * declares. One entry per measure, so a Unit cannot be added without the words it reads in.
+ */
+export const UNIT_WORDS: Record<LineUnit | ServiceUnit, UnitWords> = {
   lf: {
     choice: 'Linear feet',
     symbol: 'lf',
@@ -93,6 +110,25 @@ export const UNIT_WORDS: Record<LineUnit, UnitWords> = {
     quantityEntryLabel: 'lb(s)',
     quantityLabel: 'a weight in pounds',
     // A pound is weighed, not counted: half a pound of something is an honest sale.
+    whole: false,
+  },
+  ea: {
+    choice: 'Each',
+    symbol: 'ea',
+    // A piece of work is not done one and a half times, so one Each and twelve read the same.
+    quantitySuffixes: { one: 'ea', other: 'ea' },
+    quantityEntryLabel: 'ea',
+    quantityLabel: 'a count of work',
+    whole: true,
+  },
+  wh: {
+    choice: 'Worker-hour',
+    symbol: 'wh',
+    // An hour of a worker is measured like footage, so one and twelve read the same.
+    quantitySuffixes: { one: 'wh', other: 'wh' },
+    quantityEntryLabel: 'wh',
+    quantityLabel: 'worker-hours',
+    // Half an hour is honest work, so the quantity carries decimals.
     whole: false,
   },
 };
@@ -133,8 +169,11 @@ function isLineUnit(raw: string): raw is LineUnit {
   return (LINE_UNITS as readonly string[]).includes(raw);
 }
 
-/** How a choice reads in the Unit control, including the one that declares no Unit at all. */
-export function unitChoiceLabel(unit: ProductUnit): string {
+/**
+ * How a choice reads in the Unit control, including the one that declares no Unit at all. A
+ * Service's measure reads the same way in its own control, since the words live here once.
+ */
+export function unitChoiceLabel(unit: ProductUnit | ServiceUnit): string {
   return unit === null ? 'No unit - fixed price' : UNIT_WORDS[unit].choice;
 }
 
@@ -144,11 +183,12 @@ export function unitChoiceValue(unit: ProductUnit): string {
 }
 
 /**
- * How a Product's Unit reads where a row states it as a fact rather than offering it: the
- * catalog table's column. The measure stands as its symbol, as the Price beside it does, and
- * the Product that declares none is Fixed Price, which is the whole of what it does (ADR-0011).
+ * How a Unit reads where a row states it as a fact rather than offering it: the catalog table's
+ * column. The measure stands as its symbol, as the Price beside it does, and the Product that
+ * declares none is Fixed Price, which is the whole of what it does (ADR-0011). A Service always
+ * declares one, and its column reads it the same way.
  */
-export function unitCellLabel(unit: ProductUnit): string {
+export function unitCellLabel(unit: ProductUnit | ServiceUnit): string {
   return unit === null ? 'Fixed Price' : UNIT_WORDS[unit].symbol;
 }
 

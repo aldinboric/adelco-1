@@ -16,8 +16,6 @@ import {
   getDb,
   getSetting,
   IMAGES_DIR,
-  PRODUCT_IMAGES_DIR,
-  QUOTE_IMAGES_DIR,
   reloadDb,
   setSetting,
 } from '../db.ts';
@@ -78,8 +76,9 @@ function safelyExtractBackupArchive(zipBuffer: Buffer, destDir: string): string 
       continue;
     }
 
-    // Only permit safe image files inside images/products/ or images/quotes/
-    const imageMatch = /^images\/(products|quotes)\/([a-zA-Z0-9._-]+)$/.exec(normalized);
+    // Only permit safe image files inside the folders the catalog keeps photos in: a Product's,
+    // a Service's and a quote's snapshot.
+    const imageMatch = /^images\/(products|quotes|services)\/([a-zA-Z0-9._-]+)$/.exec(normalized);
     if (imageMatch) {
       const folder = imageMatch[1];
       const filename = imageMatch[2];
@@ -246,9 +245,17 @@ export function createBackupRouter(): Router {
         testDb.close();
 
         const tableNames = new Set(tables.map((t) => t.name));
+        // The tables no catalog is empty of: every Color, Product, Service, issued quote and
+        // account is written in one of them, so an archive missing one holds no catalog to
+        // restore. It is refused, and the refusal names the table. The tables a catalog may
+        // legitimately hold nothing in — the material ones, the Charges — are carried when
+        // present and not named here: an archive taken before a catalog held any of them is
+        // early rather than corrupt, and the schema that opens the restored file puts back
+        // whatever table it does not find.
         const required = [
           'metal_colors',
           'metal_products',
+          'services',
           'issued_quotes',
           'issued_quote_items',
           'quote_sequences',
@@ -295,8 +302,10 @@ export function createBackupRouter(): Router {
           fs.rmSync(IMAGES_DIR, { recursive: true, force: true });
           fs.renameSync(stagedImagesDir, IMAGES_DIR);
         }
-        fs.mkdirSync(PRODUCT_IMAGES_DIR, { recursive: true });
-        fs.mkdirSync(QUOTE_IMAGES_DIR, { recursive: true });
+        // Every folder the catalog keeps photos in is put back — from the one list that names
+        // them — so a photo uploaded after the backup lands in a folder that exists rather than
+        // in one the archive never held.
+        ensureDataDirs();
 
         reloadDb();
         ensureInitialAdminUser();

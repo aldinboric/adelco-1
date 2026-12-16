@@ -1,6 +1,6 @@
 # AdelCo Catalog & Quotes
 
-A catalog of products — metal or otherwise — sold by the foot, by the piece, by the pound, or at a **Fixed Price**, and the customer quotes assembled from them.
+A catalog of **Products** — metal or otherwise — sold by the foot, by the piece, by the pound, or at a **Fixed Price**, of **Services** charged by the range of work or of hours they cover, and the customer quotes assembled from the **Products**.
 
 ## Language
 
@@ -36,36 +36,49 @@ A **Customer Quote** adds only **Components** the **Product** itself declares.
 _Avoid_: Kit, Assembly, BOM, Bundle
 
 **Unit**:
-The measure the **Product** is sold in: linear feet, square feet, pieces, or pounds.
-Chosen on the **Product** when it is added; every **Line** that quotes it counts in it and no **Line** may choose another.
-Spelled out where it is offered as a choice — Linear feet, Square feet, Pieces, Pounds — and written as a symbol where a row states it or a figure reads in it: lf, sf, pc, lb. A quantity of exactly one takes the singular, as in 1 pc or 1 lb; a measure of a surface keeps one form either way, as in 1 sf.
+The measure an offering is sold in.
+The app knows six — linear feet, square feet, pieces, pounds, **Each** and **Worker-hour** — and what an offering may declare is narrower. A **Product** declares linear feet, square feet, pieces or pounds, or none at all and is **Fixed Price**; a **Service** declares linear feet, square feet, **Each** or **Worker-hour**, and never none.
+Chosen on the offering when it is added; every **Line** that quotes it counts in it and no **Line** may choose another.
+Spelled out where it is offered as a choice — Linear feet, Square feet, Pieces, Pounds, Each, Worker-hour — and written as a symbol where a row states it or a figure reads in it: lf, sf, pc, lb, ea, wh. A quantity of exactly one takes the singular, as in 1 pc or 1 lb; a measure of a surface or of work keeps one form either way, as in 1 sf and 1 ea.
 _Avoid_: Measure, Mode, Basis, Quantity type, Sold by
+
+**Each**:
+A **Unit** counting work performed rather than goods delivered: a garden cleaned twice is 2 ea.
+Only a **Service** declares it, and always in whole things, since a piece of work is not done one and a half times.
+_Avoid_: Visit, Trip, Time, Hour
+
+**Worker-hour**:
+A **Unit** counting one worker's hour of work: 2 wh is two hours, or two workers for one.
+Only a **Labor** **Service** declares it, and an amount stated per **Worker-hour** is per worker.
+_Avoid_: Man-hour, Labour hour, Hour
 
 **Fixed Price**:
 The state of a **Product** that declares no **Unit**: its **Line** has no quantity, and its **Price** is charged once rather than per unit.
+A **Service** is never **Fixed Price**: it always declares a **Unit**, and a flat rate is `1 ea`.
 _Avoid_: Flat fee, Flat rate, Lump sum, No quantity
 
 **Price**:
 The amount charged per **Unit**, or the amount charged once for a **Fixed Price** **Product**. A **Size**'s **Price** wins; a **Material Type**'s **Price** covers its **Sizes** when it has none.
+A **Service** charges in **Each** by one **Price**, and by a **Charge Schedule** otherwise: one priced by the foot, the square foot or the **Worker-hour** holds no **Price** at all.
 _Avoid_: Rate, Cost, Unit price
 
 **Currency**:
-Canadian dollars, the only money a **Price** or a **Grand Total** is stated in. Never converted, never mixed.
+Canadian dollars, the only money a **Price**, a **Charge** or a **Grand Total** is stated in. Never converted, never mixed.
 _Avoid_: Money, Denomination, FX
 
 **Preview**:
-A **Product** with no **Material Types**, saved for completion later.
-A **Preview** **Product** cannot be quoted.
+An offering saved for completion later, visibly incomplete: a **Product** with no **Material Types**, a **Service** with nothing to bill with — no **Price** when it charges in **Each**, no **Charge** otherwise.
+A **Preview** cannot be quoted.
 _Avoid_: Draft, Placeholder, Out of stock
 
 **Unavailable**:
-A **Product** or **Color** temporarily withheld from sale: excluded from new quotes, preserved in history.
+A **Product**, **Service** or **Color** temporarily withheld from sale: excluded from new quotes, preserved in history.
 A declared **Component** that goes **Unavailable** stays declared; the quote names it as unavailable rather than quietly dropping it.
 _Avoid_: Inactive, Out of stock, Preview
 
 **Status**:
-The one state a **Product** shows: Available, **Unavailable**, or **Preview**.
-**Preview** outranks **Unavailable**: a **Product** with no **Material Types** reads as a **Preview** even while withheld from sale.
+The one state an offering shows: Available, **Unavailable**, or **Preview**.
+**Preview** outranks **Unavailable**: a **Product** with no **Material Types**, or a **Service** with nothing to bill with, reads as a **Preview** even while withheld from sale.
 _Avoid_: Condition, State, Phase
 
 **Color**:
@@ -79,6 +92,37 @@ The **Colors** a **Product** sells: the ones ticked for it, or every **Color** i
 The switch also covers **Colors** added later, so a **Product** offering all of them needs no re-save when the catalog grows.
 A **Product** may offer none, a few, or all; a **Line** whose **Product** offers none carries no **Color** at all.
 _Avoid_: Palette, Allowed colors, Color list
+
+### Services
+
+**Service**:
+A named piece of work a customer can be charged for, such as Garden Cleanup.
+Carries a **Service Type** and one **Unit**, and either a **Price** or a **Charge Schedule**; no **Material Types**, **Sizes** or **Colors**.
+A **Service** is not quoted yet: it is priced and kept in the catalog, and no **Line** carries one.
+_Avoid_: Job, Task, Labour, Work item
+
+**Service Type**:
+What a **Service**'s amount already contains: **All-inclusive**, the workers and the products, or **Labor**, the worker's time alone.
+Decides the **Unit** the **Service** may charge by, so the seller never pairs the two.
+_Avoid_: Kind, Category, Class, Mode
+
+**All-inclusive**:
+The **Service Type** whose amount covers the workers and the products a job takes, so the job is charged by what it measures: linear feet, square feet, or **Each**.
+_Avoid_: Complete, Turnkey, Full service, Package, Fixed
+
+**Labor**:
+The **Service Type** whose amount covers a worker's time alone, so the **Service** is charged by the **Worker-hour** and by nothing else.
+_Avoid_: Labour, Labour-only, Hourly, Time and materials
+
+**Charge**:
+An amount that covers a range of work rather than a unit of it: `1000 – 1500 sf`, $280.00.
+The first runs from zero and so sets the **Service**'s minimum; the last is its ceiling, and the **Service** charges nothing beyond it.
+_Avoid_: Tier, Band, Bracket, Slab, Step, Rate
+
+**Charge Schedule**:
+The **Charges** a **Service** declares, each range picking up where the last one ended.
+Only a **Service** charging by the foot, the square foot or the **Worker-hour** has one; one charging in **Each** has a **Price** instead.
+_Avoid_: Rate card, Price list, Ladder, Table, Tiered pricing
 
 ### Quotes
 

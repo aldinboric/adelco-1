@@ -1,5 +1,5 @@
 import type { Response } from 'express';
-import { todayIsoDate } from '../shared/format.ts';
+import { MAX_AMOUNT_CENTS, todayIsoDate } from '../shared/format.ts';
 import { normalizeHexStrict } from '../shared/hex.ts';
 import { lineTotalCents } from '../shared/lineTotal.ts';
 import { isPreview } from '../shared/preview.ts';
@@ -18,7 +18,6 @@ const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 /** User-facing validation error — safe to send to the client. Anything else is logged server-side only. */
 export class ValidationError extends Error {}
 
-const MAX_PRICE_CENTS = 100_000_000; // $1,000,000.00 max
 const MAX_LINE_QUANTITY = 1_000_000;
 const MAX_QUOTE_ITEMS = 200;
 
@@ -39,14 +38,14 @@ export function normalizeHex(raw: unknown): string | null {
 }
 
 export function parseCents(raw: unknown): number | null {
-  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw <= MAX_PRICE_CENTS) {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw <= MAX_AMOUNT_CENTS) {
     return raw;
   }
   if (typeof raw === 'string' && raw.trim() !== '') {
     const n = Number(raw);
     if (Number.isFinite(n) && n >= 0) {
       const rounded = Math.round(n);
-      if (rounded <= MAX_PRICE_CENTS) return rounded;
+      if (rounded <= MAX_AMOUNT_CENTS) return rounded;
     }
   }
   return null;

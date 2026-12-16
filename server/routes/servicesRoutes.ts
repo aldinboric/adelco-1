@@ -6,7 +6,13 @@ import { type Request, type Response, Router } from 'express';
 import multer from 'multer';
 import { requireAuth, requirePermission } from '../auth.ts';
 import { getDb, type ServiceRow } from '../db.ts';
-import { attachCharges, getAllServices, parseServiceInput, readService } from '../services.ts';
+import {
+  attachCharges,
+  getAllServices,
+  parseServiceInput,
+  readService,
+  replaceServiceCharges,
+} from '../services.ts';
 import { parsePositiveInt } from '../validation.ts';
 import { makeAvailabilityHandler, makeReorderHandler } from './catalogRowHandlers.ts';
 
@@ -41,7 +47,7 @@ function saveService(req: Request, res: Response, serviceId: number | null): voi
     res.status(400).json({ error: parsed.error });
     return;
   }
-  const { name, type, unit, priceCents } = parsed.value;
+  const { name, type, unit, priceCents, charges } = parsed.value;
 
   const db = getDb();
   const existing = serviceId
@@ -63,6 +69,8 @@ function saveService(req: Request, res: Response, serviceId: number | null): voi
         priceCents,
         serviceId
       );
+      // The schedule is written as one schedule: what the panel states replaces what it held.
+      replaceServiceCharges(db, existing.id, charges);
       return existing.id;
     }
     const now = new Date().toISOString();
@@ -74,7 +82,9 @@ function saveService(req: Request, res: Response, serviceId: number | null): voi
         'INSERT INTO services (name, image_path, type, unit, price_cents, is_available, sort_order, created_at) VALUES (?, NULL, ?, ?, ?, 1, ?, ?)'
       )
       .run(name, type, unit, priceCents, maxSort.m + 1, now);
-    return Number(info.lastInsertRowid);
+    const createdId = Number(info.lastInsertRowid);
+    replaceServiceCharges(db, createdId, charges);
+    return createdId;
   })();
 
   const written = readService(db, id);

@@ -179,8 +179,20 @@ describe('every field is named by its label', () => {
     // Price; choosing Each is what puts one Price on the panel.
     expect(screen.queryByLabelText('Price')).not.toBeInTheDocument();
 
+    // A service charged by a measure states a Charge Schedule: a ceiling and an amount per row.
+    expect(screen.getByLabelText('Charge #1 ceiling')).toBeInstanceOf(HTMLInputElement);
+    expect(screen.getByLabelText('Charge #1 amount')).toBeInstanceOf(HTMLInputElement);
+
+    // Rows are added and removed in place, and each new row is the next one to fill.
+    fireEvent.click(screen.getByRole('button', { name: /add charge/i }));
+    expect(screen.getByLabelText('Charge #2 ceiling')).toBeInstanceOf(HTMLInputElement);
+    fireEvent.click(screen.getByRole('button', { name: /remove charge #2/i }));
+    expect(screen.queryByLabelText('Charge #2 ceiling')).not.toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText('Charged By'), { target: { value: 'ea' } });
     expect(screen.getByLabelText('Price')).toBeInstanceOf(HTMLInputElement);
+    // An Each service holds no Charge at all, so the schedule leaves the panel with the measure.
+    expect(screen.queryByLabelText('Charge #1 ceiling')).not.toBeInTheDocument();
   });
 
   it('names the Admin profile fields and the user editor fields', async () => {

@@ -1,5 +1,11 @@
 // Shared formatting helpers used by BOTH the frontend (src/) and the backend (server/).
 
+/**
+ * The largest amount the catalog holds, in cents: $1,000,000.00. A Price, a Charge and every
+ * figure a quote prints are money, so the ceiling is stated once, beside the money it bounds.
+ */
+export const MAX_AMOUNT_CENTS = 100_000_000;
+
 export function formatCAD(cents: number): string {
   const value = cents / 100;
   return `$${value.toLocaleString('en-CA', {

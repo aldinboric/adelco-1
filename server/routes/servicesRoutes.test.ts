@@ -385,3 +385,163 @@ describe('who may reach the Services card', () => {
     expect((await api('/services')).status).toBe(401);
   });
 });
+
+// The schedule the spec states: a thousand square feet of pressure washing, then fifteen hundred.
+const pressureWashingCharges = [
+  { ceiling_qty: 1000, price_cents: 15000 },
+  { ceiling_qty: 1500, price_cents: 28000 },
+];
+
+describe('a service priced by a Charge Schedule', () => {
+  const pressureWashing = { name: 'Pressure Washing', type: 'inclusive', unit: 'sf' };
+
+  it('is saved with its Charges, and read back in the order the schedule runs', async () => {
+    const cookie = await login('admin', 'admin');
+    const created = await saveService(cookie, {
+      ...pressureWashing,
+      charges: JSON.stringify(pressureWashingCharges),
+    });
+
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ name: 'Pressure Washing', unit: 'sf', price_cents: null });
+    expect(
+      (created.body.charges as Array<{ ceiling_qty: number; price_cents: number }>).map(
+        (charge) => [charge.ceiling_qty, charge.price_cents]
+      )
+    ).toEqual([
+      [1000, 15000],
+      [1500, 28000],
+    ]);
+
+    // What the card draws after a reload is what was saved.
+    const listed = await api('/services', { cookie });
+    const reloaded = (listed.body as Array<{ id: number; charges: unknown[] }>).find(
+      (row) => row.id === created.body.id
+    );
+    expect(reloaded?.charges).toHaveLength(2);
+  });
+
+  it('is one Charge short of a Preview: the first range is the service minimum', async () => {
+    const cookie = await login('admin', 'admin');
+    const created = await saveService(cookie, {
+      ...pressureWashing,
+      charges: JSON.stringify([{ ceiling_qty: 1000, price_cents: 15000 }]),
+    });
+
+    expect(created.status).toBe(201);
+    expect(created.body.charges).toHaveLength(1);
+  });
+
+  it('keys a Labor schedule in hours, its amounts per worker', async () => {
+    const cookie = await login('admin', 'admin');
+    const created = await saveService(cookie, {
+      name: 'Two-Hour Callout',
+      type: 'labor',
+      unit: 'wh',
+      charges: JSON.stringify([{ ceiling_qty: 2, price_cents: 20000 }]),
+    });
+
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ unit: 'wh' });
+    expect((created.body.charges as Array<{ ceiling_qty: number }>)[0].ceiling_qty).toBe(2);
+  });
+
+  it('replaces the schedule an edit states, rather than adding to it', async () => {
+    const cookie = await login('admin', 'admin');
+    const created = await saveService(cookie, {
+      ...pressureWashing,
+      charges: JSON.stringify(pressureWashingCharges),
+    });
+
+    const edited = await saveService(
+      cookie,
+      {
+        ...pressureWashing,
+        name: 'Pressure Washing (Revised)',
+        charges: JSON.stringify([{ ceiling_qty: 1200, price_cents: 16000 }]),
+      },
+      `/${created.body.id}`
+    );
+
+    expect(edited.status).toBe(200);
+    expect(
+      (edited.body.charges as Array<{ ceiling_qty: number; price_cents: number }>).map(
+        (charge) => [charge.ceiling_qty, charge.price_cents]
+      )
+    ).toEqual([[1200, 16000]]);
+  });
+
+  it('leaves no Charge behind a service turned into Each', async () => {
+    const cookie = await login('admin', 'admin');
+    const created = await saveService(cookie, {
+      ...pressureWashing,
+      charges: JSON.stringify(pressureWashingCharges),
+    });
+
+    const turned = await saveService(
+      cookie,
+      { ...gardenCleanup, name: 'Pressure Washing' },
+      `/${created.body.id}`
+    );
+
+    expect(turned.status).toBe(200);
+    expect(turned.body).toMatchObject({ unit: 'ea', price_cents: 6000, charges: [] });
+  });
+
+  it('refuses an empty schedule on a save that does not confirm a Preview', async () => {
+    const cookie = await login('admin', 'admin');
+    const refused = await saveService(cookie, { ...pressureWashing, charges: JSON.stringify([]) });
+
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/Preview/);
+    expect((await api('/services', { cookie })).body).toEqual([]);
+  });
+
+  it('refuses a repeated ceiling, a ceiling that does not rise, and one at or below zero', async () => {
+    const cookie = await login('admin', 'admin');
+
+    const repeated = await saveService(cookie, {
+      ...pressureWashing,
+      charges: JSON.stringify([
+        { ceiling_qty: 1000, price_cents: 15000 },
+        { ceiling_qty: 1000, price_cents: 28000 },
+      ]),
+    });
+    expect(repeated.status).toBe(400);
+    expect(repeated.body.error).toMatch(/share a ceiling/i);
+
+    const backwards = await saveService(cookie, {
+      ...pressureWashing,
+      charges: JSON.stringify([
+        { ceiling_qty: 1500, price_cents: 15000 },
+        { ceiling_qty: 1400, price_cents: 28000 },
+      ]),
+    });
+    expect(backwards.status).toBe(400);
+    expect(backwards.body.error).toMatch(/rise above/i);
+
+    for (const ceiling of [0, -50]) {
+      const refused = await saveService(cookie, {
+        ...pressureWashing,
+        charges: JSON.stringify([{ ceiling_qty: ceiling, price_cents: 15000 }]),
+      });
+      expect(refused.status, String(ceiling)).toBe(400);
+      expect(refused.body.error).toMatch(/above zero/i);
+    }
+
+    // None of the refusals wrote anything.
+    expect((await api('/services', { cookie })).body).toEqual([]);
+  });
+
+  it('refuses a Charge on an Each service, whose amount is its one Price', async () => {
+    const cookie = await login('admin', 'admin');
+    const refused = await saveService(cookie, {
+      ...gardenCleanup,
+      charges: JSON.stringify([{ ceiling_qty: 1, price_cents: 6000 }]),
+    });
+
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/no charges/i);
+    expect((await api('/services', { cookie })).body).toEqual([]);
+  });
+});

@@ -4,6 +4,7 @@ import {
   parseServiceType,
   parseServiceUnit,
   serviceAmountLabel,
+  serviceAmountLines,
   serviceStatus,
   serviceStatusLabel,
   serviceTypeLabel,
@@ -137,6 +138,37 @@ describe("a Service's amount in words", () => {
 
   it('accepts $0.00 as an amount, and says so rather than calling it missing', () => {
     expect(serviceAmountLabel(service({ price_cents: 0 }))).toBe('$0.00/ea');
+  });
+
+  it('gives a Charge Schedule one line per range, as the card and the sheet read it', () => {
+    const pressureWashing = service({
+      unit: 'sf',
+      price_cents: null,
+      charges: [
+        { ceiling_qty: 1000, price_cents: 15000 },
+        { ceiling_qty: 1500, price_cents: 28000 },
+      ],
+    });
+    expect(serviceAmountLines(pressureWashing)).toEqual([
+      'Up to 1000 sf · $150.00',
+      '1000 – 1500 sf · $280.00',
+    ]);
+    // Read as one sentence it is the same ranges in the same order, never a per-foot figure.
+    expect(serviceAmountLabel(pressureWashing)).toBe(
+      'Up to 1000 sf · $150.00 · 1000 – 1500 sf · $280.00'
+    );
+  });
+
+  it('gives an Each service one line, its Price per the measure it is charged in', () => {
+    expect(serviceAmountLines(service({ price_cents: 6000 }))).toEqual(['$60.00/ea']);
+    expect(serviceAmountLines(service({ price_cents: 0 }))).toEqual(['$0.00/ea']);
+  });
+
+  it('says there is no price yet where a measure-charged service holds no Charge', () => {
+    expect(serviceAmountLines(service({ price_cents: null }))).toEqual(['No price yet']);
+    expect(serviceAmountLines(service({ unit: 'wh', price_cents: null, charges: [] }))).toEqual([
+      'No price yet',
+    ]);
   });
 
   it('says there is no price yet where nothing bills', () => {

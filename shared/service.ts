@@ -3,6 +3,7 @@
 // own kind leaves to be derived — the Status a row shows, and the words its rows and its panel
 // print — the way shared/preview.ts answers them for a Product.
 
+import { chargeScheduleLines, type ChargeInput } from './charge.ts';
 import { formatCAD } from './format.ts';
 import { productStatusLabel } from './preview.ts';
 import { UNIT_WORDS, type ServiceUnit } from './unit.ts';
@@ -87,19 +88,13 @@ export function parseServiceUnit(
   return known ? { ok: true, unit: known } : { ok: false, error: serviceUnitRefusal(type) };
 }
 
-/** One Charge as this module reads it: a ceiling in the Service's measure and an amount. */
-export interface ServiceChargeAmount {
-  ceiling_qty: number;
-  price_cents: number;
-}
-
 /** The amount a Service holds, if it holds one: a Price, or the Charges that stand in for one. */
 export interface ServiceAmounts {
   unit: ServiceUnit;
   /** The one Price an Each Service charges by; null when it has none, and never for a measure. */
   price_cents: number | null;
   /** The Charges a measure-charged Service bills by, in schedule order; none for Each. */
-  charges: readonly ServiceChargeAmount[];
+  charges: readonly ChargeInput[];
 }
 
 /** What a Service reads where it has nothing to bill with, on the card and on the sheet. */
@@ -130,13 +125,24 @@ export function serviceStatusLabel(status: ServiceStatus): string {
 }
 
 /**
- * A Service's amount in words for the card's Rates and the sheet's: `$250.00/ea` where a Price
- * exists, and the honest absence where there is nothing to bill with. `$0.00/ea` is an amount
- * like any other, so a service given away never reads as one that was never priced.
+ * A Service's amount in words, one line per figure the card's Rates and the sheet print: the one
+ * Price of an Each service (`$250.00/ea`), or one line per Charge read as the range it covers
+ * (`1000 – 1500 sf · $280.00`). Where there is nothing to bill with it is the honest absence.
+ * `$0.00/ea` is an amount like any other, so a service given away never reads as one that was
+ * never priced.
  */
+export function serviceAmountLines(service: ServiceAmounts): string[] {
+  if (service.price_cents !== null) {
+    return [`${formatCAD(service.price_cents)}/${UNIT_WORDS[service.unit].symbol}`];
+  }
+  return service.charges.length > 0
+    ? chargeScheduleLines(service.charges, service.unit)
+    : [SERVICE_NO_AMOUNT];
+}
+
+/** The same amount read as one sentence, where one line has to carry the whole of it. */
 export function serviceAmountLabel(service: ServiceAmounts): string {
-  if (service.price_cents === null) return SERVICE_NO_AMOUNT;
-  return `${formatCAD(service.price_cents)}/${UNIT_WORDS[service.unit].symbol}`;
+  return serviceAmountLines(service).join(' · ');
 }
 
 /** How a Service's one Price is labelled in the panel: the amount an Each Service charges by. */

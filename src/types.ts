@@ -1,6 +1,10 @@
 export type AppTab = 'quote' | 'issued' | 'products' | 'services' | 'colors' | 'admin';
 
 // Role & permission types come from the shared module (single source of truth with the backend).
+import type {
+  CopiedChargeIssue,
+  CopiedServiceIssue,
+} from '../shared/copiedServiceLine.ts';
 import type { UserPermissions, UserRole } from '../shared/permissions.ts';
 import type { QuoteKind } from '../shared/quoteKind.ts';
 import type { ServiceType } from '../shared/service.ts';
@@ -188,6 +192,29 @@ export interface QuoteDraftServiceLine {
    * Include in Price of its own; they are no Lines of the quote, so they never join `items`.
    */
   products: QuoteDraftServiceGood[];
+
+  /**
+   * What a Copied Quote found: `deleted` for a Service the catalog has lost, `unavailable` for
+   * one withdrawn from sale or left with nothing to bill with. Null or absent when the Service
+   * came across as it stood.
+   */
+  serviceIssue?: CopiedServiceIssue;
+  /**
+   * Why a Copied Quote could not re-read the Charge this row picked: `dropped` for a ceiling the
+   * catalog no longer holds, `unit-changed` for one stated in a measure its Service no longer
+   * charges by. Null or absent otherwise.
+   */
+  chargeIssue?: CopiedChargeIssue;
+  /**
+   * The amount the quote a copy came from carries, kept while the catalog no longer holds the
+   * ceiling it named — the one figure a copy takes from the archive instead of the catalog
+   * (ADR-0022). Null or absent whenever today's catalog prices the row.
+   */
+  carriedAmountCents?: number | null;
+  /** The range that amount covered, as the quote wrote it — `3 – 4 wh`; null in Each. */
+  carriedRange?: string | null;
+  /** The name a Copied Quote was sold under, kept when the catalog has lost the Service. */
+  fallbackServiceName?: string;
 }
 
 /**

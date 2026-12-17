@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  COPIED_QUOTE_KINDS,
-  copiedKindRefusal,
   isQuoteKind,
   lineKindRefusal,
   parseQuoteKind,
@@ -10,12 +8,11 @@ import {
 } from './quoteKind.ts';
 
 describe('the kind of a Customer Quote', () => {
-  it('is one of two, both of which this build makes and prints while it copies one', () => {
-    // The two kinds are the two buttons in the empty state, both tables exist, and each has a
-    // document of its own. A copy re-resolves a Charge, so that door is still closed to one.
+  it('is one of two, both of which this build makes, prints and copies', () => {
+    // The two kinds are the two buttons in the empty state, both tables exist, each has a
+    // document of its own, and a quote of either can be copied into a new draft.
     expect(QUOTE_KINDS).toEqual(['product', 'service']);
     expect(SUPPORTED_QUOTE_KINDS).toEqual(['product', 'service']);
-    expect(COPIED_QUOTE_KINDS).toEqual(['product']);
     expect(isQuoteKind('product')).toBe(true);
     expect(isQuoteKind('service')).toBe(true);
     expect(isQuoteKind('both')).toBe(false);
@@ -35,13 +32,6 @@ describe('the kind of a Customer Quote', () => {
   it('reads the service kind, which the Service table now makes and issues', () => {
     expect(parseQuoteKind('service')).toEqual({ ok: true, kind: 'service' });
     expect(parseQuoteKind(' service ')).toEqual({ ok: true, kind: 'service' });
-  });
-
-  it('refuses to copy a Service Quote, saying which kind the build copies', () => {
-    // Copying re-resolves a Service's Charge, which is the ticket after this one.
-    expect(copiedKindRefusal('service')).toBe(
-      'This build copies Product Quotes only, so a Service Quote cannot be copied yet.'
-    );
   });
 
   it('refuses a kind that is neither, naming both that exist', () => {

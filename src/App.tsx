@@ -44,19 +44,18 @@ const VIEW_FALLBACK = (
 );
 import { roleHasPermission, type PermissionKey } from '../shared/permissions.ts';
 import { DEFAULT_QUOTE_KIND, QUOTE_KIND_WORDS, type QuoteKind } from '../shared/quoteKind.ts';
-import type { CopiedSizeResolution } from '../shared/size.ts';
 import type {
   AppTab,
   AuthUser,
   IssuedQuoteDetail,
   MetalColor,
   MetalProduct,
-  QuoteDraftLine,
   QuoteDraftState,
   Service,
   ToastMessage,
 } from './types';
 import { apiFetch, setUnauthorizedHandler } from './utils/api';
+import { draftFromCopy, type CopiedQuote } from './utils/copiedDraft';
 import { describeCopiedQuote } from './utils/copyNotice';
 import { todayIsoDate } from './utils/format';
 import { reorderByIds } from './utils/reorder';
@@ -82,44 +81,6 @@ function createEmptyDraft(): QuoteDraftState {
 function hasPermission(user: AuthUser | null, key: PermissionKey): boolean {
   if (!user || !user.is_active) return false;
   return roleHasPermission(user.role, user.permissions, key);
-}
-
-interface CopyQuoteApiResponse {
-  customer_name: string;
-  customer_address: string;
-  seller_name: string;
-  down_payment_pct: number | null;
-  senior_discount_pct: number | null;
-  quote_date: string;
-  source_quote_number: string;
-  /** The Components the copy left out, by the name they were sold under (ADR-0005). */
-  dropped_components?: string[];
-  items: Array<{
-    product_id: number | null;
-    material_type: string;
-    sizeResolution: CopiedSizeResolution;
-    color_id: number | null;
-    /** Null when the Product is Fixed Price: such a Line has no quantity to carry. */
-    quantity: number | null;
-    note: string;
-    productIssue: 'unavailable' | 'deleted' | 'no-colors' | null;
-    colorIssue: 'unavailable' | 'deleted' | null;
-    fallbackProductName: string;
-    fallbackColorName: string;
-    fallbackColorHex: string;
-    /** The Components sold beneath this Product, carried across rather than flattened. */
-    components: Array<{
-      product_id: number | null;
-      material_type: string;
-      size_id: number | null;
-      color_id: number | null;
-      quantity: number | null;
-      in_total: boolean;
-      productIssue: 'unavailable' | 'deleted' | 'no-colors' | null;
-      fallbackProductName: string;
-      fallbackColorName: string;
-    }>;
-  }>;
 }
 
 export default function App() {
@@ -491,59 +452,14 @@ export default function App() {
   const handleCopyToNewQuote = async (quoteId: number) => {
     try {
       const res = await apiFetch(`/api/quotes/${quoteId}/copy`, { method: 'POST' });
-      const data = (await res.json()) as CopyQuoteApiResponse & { error?: string };
+      const data = (await res.json()) as CopiedQuote & { error?: string };
       if (!res.ok) {
         throw new Error(data.error || 'Failed to copy quote.');
       }
 
-      const mappedItems: QuoteDraftLine[] = data.items.map((item, idx) => ({
-        kind: 'product',
-        rowKey: `copied-${Date.now()}-${idx}`,
-        product_id: item.product_id,
-        material_type: item.material_type ?? '',
-        sizeResolution: item.sizeResolution,
-        color_id: item.color_id,
-        // The quantity comes across; the Unit is read from today's Product instead, so a
-        // Product that changed how it sells reprices honestly (ADR-0011). A Product that has
-        // become Fixed Price carries no quantity, so the row opens with an empty one.
-        quantity_input: item.quantity === null ? '' : String(item.quantity),
-        note_input: item.note ?? '',
-        // The Components come across under the Product that carried them, re-read from
-        // today's catalog and flagged like any Line — never flattened into Lines of their own.
-        components: item.components.map((component) => ({
-          product_id: component.product_id,
-          material_type: component.material_type ?? '',
-          size_id: component.size_id,
-          color_id: component.color_id,
-          quantity_input: component.quantity === null ? '' : String(component.quantity),
-          in_total: component.in_total,
-          // Why the catalog could not re-link the Component, so the row says Unavailable
-          // rather than claiming a withheld Product was deleted.
-          productIssue: component.productIssue,
-          fallbackProductName: component.fallbackProductName,
-          fallbackColorName: component.fallbackColorName,
-        })),
-        productIssue: item.productIssue,
-        colorIssue: item.colorIssue,
-        fallbackProductName: item.fallbackProductName,
-        fallbackColorName: item.fallbackColorName,
-        fallbackColorHex: item.fallbackColorHex,
-      }));
-
-      setDraft({
-        // An archived Line is a Product's, so the draft it builds is a Product Quote.
-        kind: 'product',
-        customer_name: data.customer_name,
-        customer_address: data.customer_address ?? '',
-        seller_name: data.seller_name,
-        quote_date: data.quote_date,
-        down_payment_pct: data.down_payment_pct ?? null,
-        senior_discount_pct: data.senior_discount_pct ?? null,
-        // The copy carries the Lines' quantities across, so it starts out recording them.
-        without_quantity_and_notes: false,
-        items: mappedItems,
-        copiedFromQuoteNumber: data.source_quote_number,
-      });
+      // The copy hands back the draft it makes of the quote: the same kind, its terms, and every
+      // row with whatever the catalog could not re-read flagged on it (ADR-0003, ADR-0022).
+      setDraft(draftFromCopy(data));
       setActiveQuoteDetail(null);
       setActiveTab('quote');
       notify(

@@ -1,11 +1,16 @@
 import { type Request, type Response, Router } from 'express';
+import type { ChargeInput } from '../../shared/charge.ts';
+import {
+  resolveCopiedServiceLine,
+  type CopiedServiceCatalog,
+} from '../../shared/copiedServiceLine.ts';
 import { DOWN_PAYMENT_PCTS } from '../../shared/downPayment.ts';
 import { todayIsoDate } from '../../shared/format.ts';
-import { SENIOR_DISCOUNT_PCTS } from '../../shared/seniorDiscount.ts';
 import { archivedLineLevel, issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
-import { copiedKindRefusal } from '../../shared/quoteKind.ts';
+import type { QuoteKind } from '../../shared/quoteKind.ts';
 import { offeredColors, quotableColors } from '../../shared/productColor.ts';
 import { productStatus } from '../../shared/preview.ts';
+import { SENIOR_DISCOUNT_PCTS } from '../../shared/seniorDiscount.ts';
 import { resolveCopiedSize } from '../../shared/size.ts';
 import { productUnit } from '../../shared/unit.ts';
 import { type AuthenticatedRequest, requireAuth, requirePermission } from '../auth.ts';
@@ -21,6 +26,7 @@ import {
   type MetalColorRow,
   type MetalProductRow,
   removeImageFileIfUnused,
+  type ServiceRow,
 } from '../db.ts';
 import {
   buildServiceQuotePdf,
@@ -553,13 +559,12 @@ export function createQuoteRouter(): Router {
         .prepare('SELECT * FROM issued_quote_items WHERE quote_id = ? ORDER BY id ASC')
         .all(id) as IssuedQuoteItemRow[];
 
-      // A copy of a Service Quote has to re-resolve a Service, and in time the Charge it was
-      // sold at, which arrives with its own ticket: the door says so rather than handing back a
-      // draft of the other kind.
-      if (oldItems.some((row) => row.kind === 'service')) {
-        res.status(400).json({ error: copiedKindRefusal('service') });
-        return;
-      }
+      // A quote holds one kind of row, so the archive itself says which kind of draft this copy
+      // hands back (ADR-0021): a Service Quote stays one, and is never handed to the Product
+      // table. An archive written before kinds existed reads as a Product Quote.
+      const kind: QuoteKind = oldItems.some((row) => row.kind === 'service')
+        ? 'service'
+        : 'product';
 
       const getProd = db.prepare('SELECT * FROM metal_products WHERE id = ?');
       const getColor = db.prepare('SELECT * FROM metal_colors WHERE id = ?');
@@ -686,28 +691,109 @@ export function createQuoteRouter(): Router {
 
       type DraftComponent = NonNullable<ReturnType<typeof draftComponent>>;
 
-      // The draft is rebuilt in the archive's own shape: a kit never comes back as loose Lines.
-      // A Component its Product still declares travels, and so does one whose Product is gone,
-      // withdrawn or emptied into a Preview — the draft flags those for replacement rather than
-      // quietly shrinking what the customer has. One the catalog has stopped declaring for a
-      // Product it still sells is left out instead, and named in `dropped_components`.
-      const draftItems = issuedQuoteLines(oldItems).map(({ item, components }) => {
-        const declared = new Set(
+      /** What a Product declares today, read for the Product a row stands beneath. */
+      const declaredComponents = (productId: number | null): ReadonlySet<number> =>
+        new Set(
           (
-            getDeclaredComponents.all(item.source_product_id) as Array<{
+            getDeclaredComponents.all(productId) as Array<{
               component_product_id: number;
             }>
           ).map((declaration) => declaration.component_product_id)
         );
+
+      /**
+       * The draft is rebuilt in the archive's own shape: a kit never comes back as loose Lines.
+       * A Component its Product still declares travels, and so does one whose Product is gone,
+       * withdrawn or emptied into a Preview — the draft flags those for replacement rather than
+       * quietly shrinking what the customer has. One the catalog has stopped declaring for a
+       * Product it still sells is left out instead, and named in `dropped_components`.
+       */
+      const draftProductItem = (item: IssuedQuoteItemRow, components: IssuedQuoteItemRow[]) => {
+        const declared = declaredComponents(item.source_product_id);
         return {
+          kind: 'product' as const,
           ...resolveArchived(item),
           components: components
             .map((component) => draftComponent(component, declared))
             .filter((component): component is DraftComponent => component !== null),
         };
+      };
+
+      /** The rows written beneath one row of the archive: a Service's goods, or a good's parts. */
+      const childrenByParent = new Map<number, IssuedQuoteItemRow[]>();
+      for (const row of oldItems) {
+        if (row.parent_item_id === null) continue;
+        const siblings = childrenByParent.get(row.parent_item_id);
+        if (siblings) siblings.push(row);
+        else childrenByParent.set(row.parent_item_id, [row]);
+      }
+      const childrenOf = (id: number): IssuedQuoteItemRow[] => childrenByParent.get(id) ?? [];
+
+      // The Services as the catalog holds them now, and the Charges each bills by: what a
+      // Service Line is re-read against, exactly as a Product Line is (ADR-0003).
+      const getService = db.prepare('SELECT * FROM services WHERE id = ?');
+      const getServiceCharges = db.prepare(
+        'SELECT ceiling_qty, price_cents FROM service_charges WHERE service_id = ? ORDER BY sort_order ASC, id ASC'
+      );
+      const catalogService = (serviceId: number | null): CopiedServiceCatalog | null => {
+        if (serviceId === null) return null;
+        const service = getService.get(serviceId) as ServiceRow | undefined;
+        if (!service) return null;
+        return {
+          unit: service.unit,
+          price_cents: service.price_cents,
+          charges: getServiceCharges.all(service.id) as ChargeInput[],
+          is_available: service.is_available === 1,
+        };
+      };
+
+      /**
+       * One good beneath a Service: a Product Line's own choices, re-read from the catalog as a
+       * Product Quote's row is, and the one thing a Line of its own never states — whether its
+       * cost sits inside the Service's amount (GLOSSARY: Include in Price). A Service declares
+       * no goods, so any good the archive holds travels; only its parts can be left out.
+       */
+      const draftGood = (old: IssuedQuoteItemRow) => {
+        const declared = declaredComponents(old.source_product_id);
+        // A good carries no note of its own, so none travels into the row the window edits.
+        const { note: _note, ...resolved } = resolveArchived(old);
+        return {
+          ...resolved,
+          // Whether the good was charged travels: one carried inside the amount comes back so.
+          in_total: old.in_total === 1,
+          components: childrenOf(old.id)
+            .map((component) => draftComponent(component, declared))
+            .filter((component): component is DraftComponent => component !== null),
+        };
+      };
+
+      /**
+       * One archived Service Line read against the catalog as it stands: the Service by its own
+       * identity and the Charge by its ceiling, so a repeat job costs what the catalog says
+       * today rather than what the invoice said (ADR-0003, ADR-0022). What could not be re-read
+       * is kept and flagged, never quietly dropped, so the seller fixes the row before the
+       * customer reads it.
+       */
+      const draftServiceItem = (old: IssuedQuoteItemRow) => ({
+        kind: 'service' as const,
+        ...resolveCopiedServiceLine(old, catalogService(old.source_service_id)),
+        note: old.note ?? '',
+        // The name the row was sold under, for a Service the catalog has since lost.
+        fallbackServiceName: old.product_name,
+        // The goods the work uses, each with the parts its own Product declares beneath it, so
+        // the three tiers the archive kept come back as the tree they were built as.
+        products: childrenOf(old.id).map(draftGood),
       });
 
+      // The archive rebuilt as the draft it came from: every top row read by its own kind, with
+      // whatever hung beneath it — the Services a job was quoted as, or the Products it sold.
+      const draftItems = issuedQuoteLines(oldItems).map(({ item, components }) =>
+        item.kind === 'service' ? draftServiceItem(item) : draftProductItem(item, components)
+      );
+
       res.json({
+        // The copy is the same kind as the quote it came from: a Service Quote stays one.
+        kind,
         customer_name: quote.customer_name ?? '',
         customer_address: quote.customer_address ?? '',
         seller_name: quote.seller_name ?? '',

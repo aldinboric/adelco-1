@@ -22,23 +22,6 @@ export const DEFAULT_QUOTE_KIND: QuoteKind = 'product';
  */
 export const SUPPORTED_QUOTE_KINDS: readonly QuoteKind[] = ['product', 'service'];
 
-/**
- * The kinds this build copies. A Product Quote re-resolves its Products from the catalog; a
- * Service Quote has to re-resolve a Service and the Charge it was sold at, which arrives with
- * its own ticket — so the door that copies refuses it until then.
- */
-export const COPIED_QUOTE_KINDS: readonly QuoteKind[] = ['product'];
-
-/** The kinds of these, named in a sentence: `Product Quotes only`, and so on. */
-function kindsOnly(kinds: readonly QuoteKind[]): string {
-  return `${kinds.map((kind) => `${QUOTE_KIND_WORDS[kind]}s`).join(', ')} only`;
-}
-
-/** Why a kind cannot be copied yet, in the words that name the kind this build does copy. */
-export function copiedKindRefusal(kind: QuoteKind): string {
-  return `This build copies ${kindsOnly(COPIED_QUOTE_KINDS)}, so a ${QUOTE_KIND_WORDS[kind]} cannot be copied yet.`;
-}
-
 /** What a kind is called: on the badge that names it, and in any sentence about it. */
 export const QUOTE_KIND_WORDS: Record<QuoteKind, string> = {
   product: 'Product Quote',

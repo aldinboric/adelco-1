@@ -13,6 +13,7 @@ import { isQuotableProduct } from '../../shared/preview.ts';
 import { DEFAULT_QUOTE_KIND, QUOTE_KIND_WORDS } from '../../shared/quoteKind.ts';
 import {
   isQuotableService,
+  isServicePreview,
   servicePickerAmountLabel,
   servicePricePoint,
   servicePricePoints,
@@ -70,6 +71,14 @@ import { ServiceGoodsRows, type ServiceGoodRow } from './ServiceGoodsRows';
 
 /** How a Service table column states its figures: left for words, right for money and counts. */
 const COLUMN_ALIGN = { left: 'text-left', right: 'text-right', center: 'text-center' } as const;
+
+/**
+ * Whether the catalog sells this Service as it stands: in stock, and with something to bill with
+ * — a Price in Each, or the Charges a measure-charged Service states (ADR-0018, ADR-0022).
+ */
+function quotableNow(service: Service): boolean {
+  return isQuotableService(service, service.is_available === 1);
+}
 
 /**
  * A Service's line in its picker: its name and the amount the catalog holds for it, so a seller
@@ -217,13 +226,13 @@ export function CustomerQuoteView({
 
   // The Services the Service table can price: in stock, and with something to bill with — a
   // Price in Each, or the Charges a measure-charged Service states (ADR-0018, ADR-0022).
-  const availableServices = useMemo(
-    () => services.filter((service) => isQuotableService(service, service.is_available === 1)),
-    [services]
-  );
+  const availableServices = useMemo(() => services.filter(quotableNow), [services]);
+  // Every Service the catalog holds, whatever state it is in: a row a copy handed back has to
+  // name the work the customer bought — and state what is wrong with it — rather than reading as
+  // a Service that never existed. Whether a row may be quoted is asked of the row itself.
   const serviceById = useMemo(
-    () => new Map(availableServices.map((service) => [service.id, service])),
-    [availableServices]
+    () => new Map(services.map((service) => [service.id, service])),
+    [services]
   );
 
   // What issuing and exporting both send: the kind, the header as the card holds it, and the
@@ -297,6 +306,17 @@ export function CustomerQuoteView({
         item.rowKey === rowKey && item.kind === 'product' ? { ...item, ...patch } : item
       ),
     });
+  };
+
+  /**
+   * What a row stops saying once the seller has answered what a copy raised: re-picking the
+   * Service, or the Charge that prices it, settles the row on today's catalog.
+   */
+  const answeredCopyIssues: Partial<QuoteDraftServiceLine> = {
+    serviceIssue: null,
+    chargeIssue: null,
+    carriedAmountCents: null,
+    carriedRange: null,
   };
 
   /** One Service row's own columns: the Service it names, its count of work and its note. */
@@ -404,19 +424,40 @@ export function CustomerQuoteView({
         // foot or the square foot, where the picked Charge is the whole of what it bills.
         const countKind = service ? serviceLineCountKind(service.unit) : 'none';
         const pricePoints = service ? servicePricePoints(service) : [];
-        // The point that prices the row: the one the seller picked, or the only one on offer —
-        // a Service holding a single Charge has nothing to choose between.
+        // A Charge the catalog has dropped cannot be picked from a picker that no longer offers
+        // it, so the row states the amount the quote carries instead — the one figure a copy
+        // takes from the archive (ADR-0022), kept until the seller re-picks.
+        const carriedAmountCents = item.carriedAmountCents ?? null;
+        const carried =
+          item.chargeIssue === 'dropped' && carriedAmountCents !== null && item.ceiling_qty !== null
+            ? {
+                ceilingQty: item.ceiling_qty,
+                priceCents: carriedAmountCents,
+                rangeLabel: item.carriedRange ?? null,
+              }
+            : null;
+        // The point that prices the row: the one the seller picked, or the only one on offer — a
+        // Service holding a single Charge has nothing to choose between. A row whose Charge the
+        // catalog has dropped prices from the amount it carries and from nothing else: settling
+        // it on the one Charge that survives would bill a price nobody chose.
         const pickedPoint =
-          (service ? servicePricePoint(service, item.ceiling_qty) : null) ??
-          (pricePoints.length === 1 ? pricePoints[0] : null);
+          carried !== null
+            ? null
+            : ((service ? servicePricePoint(service, item.ceiling_qty) : null) ??
+              (pricePoints.length === 1 ? pricePoints[0] : null));
         const pickedCeiling = pickedPoint?.ceilingQty ?? null;
         const lineTotal =
-          service && pickedPoint
+          service && (pickedPoint !== null || carried !== null)
             ? serviceLineTotalCents({
                 unit: service.unit,
-                pricePerUnitCents: service.price_cents,
-                charges: service.charges,
-                ceilingQty: pickedCeiling,
+                pricePerUnitCents: carried === null ? service.price_cents : null,
+                // The Charge the catalog holds, or the one the quote carries standing in for it:
+                // both are read by the one expression the server stores.
+                charges:
+                  carried === null
+                    ? service.charges
+                    : [{ ceiling_qty: carried.ceilingQty, price_cents: carried.priceCents }],
+                ceilingQty: carried === null ? pickedCeiling : carried.ceilingQty,
                 quantity: countKind === 'none' ? null : quantity > 0 ? quantity : null,
               })
             : null;
@@ -428,16 +469,25 @@ export function CustomerQuoteView({
           wholeNumber,
           pricePoints,
           pickedCeiling,
+          carried,
+          // Whether the catalog sells this Service as it stands: a copy may name one that is
+          // withdrawn, or emptied of every amount until it is a Preview (ADR-0018).
+          serviceUnquotable: service !== null && !quotableNow(service),
           // A row with a schedule to choose from bills nothing until the seller picks the Charge
           // that prices this job. A single Charge, or Each's one Price, is already the pick.
-          missingCharge: service !== null && countKind !== 'count' && pickedPoint === null,
+          missingCharge:
+            service !== null && countKind !== 'count' && pickedPoint === null && carried === null,
           lineTotalCents: lineTotal ?? 0,
           // What the Price column states: the point the seller picked, `$250.00/ea` or
-          // `3 – 4 wh · $340.00`, and the range alone where the quote records no figure.
-          priceLabel: pickedPoint?.label ?? '',
+          // `3 – 4 wh · $340.00`; the amount the quote carries where the catalog holds none; and
+          // the range alone where the quote records no figure.
+          priceLabel:
+            carried === null
+              ? pickedPoint?.label ?? ''
+              : `${carried.rangeLabel === null ? '' : `${carried.rangeLabel} · `}${formatCAD(carried.priceCents)}`,
           // The range that Charge covers, as the catalog writes it: what an issued quote keeps
           // and what this column states where the quote records no figure.
-          rangeLabel: pickedPoint?.rangeLabel ?? null,
+          rangeLabel: carried === null ? pickedPoint?.rangeLabel ?? null : carried.rangeLabel,
         };
       }),
     [serviceLines, serviceById]
@@ -487,14 +537,22 @@ export function CustomerQuoteView({
   // has simply not picked the Charge that prices it is left to the sentence the button gives,
   // since the row already states, in red, which cell is waiting.
   const hasAnySelectionError = isServiceQuote
-    ? serviceComputedRows.some(
-        (row) =>
-          (row.item.service_id !== null && row.service === null) ||
-          // A good the catalog cannot sell closes the door the same way a Product's own row does.
-          (serviceGoodsRows.get(row.item.rowKey) ?? []).some(
-            (good) => good.hasProductIssue || good.hasSizeIssue || good.hasColorIssue
-          )
-      )
+    ? serviceComputedRows.some((row) => {
+        // A Service a copy could not re-link is not one the server can price.
+        if (row.item.serviceIssue) return true;
+        // Nor is one the catalog no longer sells as it stands: withdrawn, or emptied of every
+        // amount until it is a Preview (ADR-0018).
+        if (row.item.service_id !== null && (row.service === null || row.serviceUnquotable)) {
+          return true;
+        }
+        // A Charge the catalog has dropped is not one the server can price either: the row keeps
+        // the amount the quote carries until the seller picks a Charge the catalog does hold.
+        if (row.carried !== null) return true;
+        // A good the catalog cannot sell closes the door the same way a Product's own row does.
+        return (serviceGoodsRows.get(row.item.rowKey) ?? []).some(
+          (good) => good.hasProductIssue || good.hasSizeIssue || good.hasColorIssue
+        );
+      })
     : computedRows.some((r) => r.hasProductIssue || r.hasSizeIssue || r.hasColorIssue);
 
   // The Quantity and Total Price columns belong to rows that have reached pricing — which a
@@ -540,6 +598,14 @@ export function CustomerQuoteView({
       const row = serviceComputedRows[i];
       if (row.item.service_id === null || row.service === null) {
         setValidationError(`Line #${i + 1}: Please select an available service.`);
+        return null;
+      }
+      // A row a copy kept an amount for is priced by a Charge the catalog no longer states: the
+      // figure is the quote's, and the server will not store it, so the row is answered first.
+      if (row.carried !== null) {
+        setValidationError(
+          `Line #${i + 1}: The catalog no longer holds this charge - please pick another.`
+        );
         return null;
       }
       // A measure-charged row is priced by the Charge the seller picks, so a row that picked none
@@ -1073,7 +1139,7 @@ export function CustomerQuoteView({
             <span className="rounded-full bg-[#eef4fc] px-2.5 py-0.5 font-semibold text-[#084091]">
               Copied from Quote {draft.copiedFromQuoteNumber}
             </span>
-            <span>Prices refreshed from current Products and Colors tables.</span>
+            <span>Prices refreshed from the catalog as it stands today.</span>
           </div>
         )}
       </div>
@@ -1186,7 +1252,14 @@ export function CustomerQuoteView({
               <tbody>
                 {serviceComputedRows.map((row, idx) => {
                   const { item, service } = row;
-                  const missingService = item.service_id !== null && service === null;
+                  // A Service the row can no longer name: one a copy was sold from that the
+                  // catalog has since lost, or one withheld, or one left with nothing to bill
+                  // with — each says which in the cell, so the seller knows what to replace.
+                  const missingService =
+                    service === null && (item.service_id !== null || item.serviceIssue === 'deleted');
+                  const unquotableService = service !== null && row.serviceUnquotable;
+                  const serviceName =
+                    service?.name ?? item.fallbackServiceName ?? `#${item.service_id}`;
                   return (
                     <Fragment key={item.rowKey}>
                     <tr
@@ -1198,7 +1271,11 @@ export function CustomerQuoteView({
 
                       {/* The Service this Line quotes: a native picker over the Services that
                           are sold and complete, whether they charge in Each or by a measure. */}
-                      <td className={`px-4 py-3 align-top text-left ${missingService ? 'bg-red-50' : ''}`}>
+                      <td
+                        className={`px-4 py-3 align-top text-left ${
+                          missingService || unquotableService ? 'bg-red-50' : ''
+                        }`}
+                      >
                         <div className="space-y-2">
                           <select
                             value={item.service_id ?? ''}
@@ -1206,8 +1283,10 @@ export function CustomerQuoteView({
                               updateServiceRow(item.rowKey, {
                                 service_id: e.target.value ? Number(e.target.value) : null,
                                 // Another Service states another schedule, so the Charge the row
-                                // picked is let go rather than carried onto a price it never held.
+                                // picked is let go rather than carried onto a price it never held
+                                // — and so is anything a copy said about the Service it replaced.
                                 ceiling_qty: null,
+                                ...answeredCopyIssues,
                               })
                             }
                             aria-label="Service"
@@ -1227,8 +1306,24 @@ export function CustomerQuoteView({
 
                           {missingService && (
                             <div className="text-[11px] font-semibold text-red-700">
-                              Service &ldquo;#{item.service_id}&rdquo; is no longer available -
-                              please select a replacement.
+                              Service &ldquo;{serviceName}&rdquo; is no longer available - please
+                              select a replacement.
+                            </div>
+                          )}
+
+                          {unquotableService && (
+                            <div className="text-[11px] font-semibold text-red-700">
+                              {isServicePreview(service) ? (
+                                <>
+                                  Service &ldquo;{serviceName}&rdquo; has no price yet - a Preview
+                                  cannot be quoted. Please select a replacement.
+                                </>
+                              ) : (
+                                <>
+                                  Service &ldquo;{serviceName}&rdquo; is no longer available - please
+                                  select a replacement.
+                                </>
+                              )}
                             </div>
                           )}
 
@@ -1258,15 +1353,19 @@ export function CustomerQuoteView({
                           column as on the page. */}
                       <td
                         className={`px-4 py-3 align-top text-right font-mono text-xs text-slate-700 ${
-                          row.missingCharge ? 'bg-red-50' : ''
+                          row.missingCharge || row.carried !== null ? 'bg-red-50' : ''
                         }`}
                       >
-                        {row.pricePoints.length > 1 ? (
+                        {row.pricePoints.length > 1 ||
+                        (row.carried !== null && row.pricePoints.length > 0) ? (
                           <select
                             value={item.ceiling_qty ?? ''}
                             onChange={(e) =>
                               updateServiceRow(item.rowKey, {
                                 ceiling_qty: e.target.value ? Number(e.target.value) : null,
+                                // Picking a Charge the catalog holds is what answers a copy's
+                                // kept amount: from here the row bills today's schedule.
+                                ...answeredCopyIssues,
                               })
                             }
                             aria-label="Price"
@@ -1284,11 +1383,37 @@ export function CustomerQuoteView({
                                   : point.label}
                               </option>
                             ))}
+                            {/* The Charge the catalog has dropped is offered where it was, so the
+                                row states the amount the quote carries and picking another one
+                                is what answers it (ADR-0022). */}
+                            {row.carried !== null && (
+                              <option value={row.carried.ceilingQty}>
+                                {withoutQuantityAndNotes
+                                  ? row.carried.rangeLabel ?? ''
+                                  : row.priceLabel}
+                              </option>
+                            )}
                           </select>
                         ) : (
                           <span>
                             {withoutQuantityAndNotes ? row.rangeLabel ?? '' : row.priceLabel}
                           </span>
+                        )}
+                        {row.carried !== null && (
+                          <div className="mt-1 text-[11px] font-semibold text-red-700">
+                            {row.pricePoints.length > 0
+                              ? 'The catalog no longer holds this charge - please pick another.'
+                              : 'The catalog no longer holds this charge, and this service states none to pick.'}
+                          </div>
+                        )}
+                        {item.chargeIssue === 'unit-changed' && row.carried === null && service && (
+                          // A notice rather than a refusal: the row bills in the measure the
+                          // catalog states today, and a measure-charged row says for itself which
+                          // Charge it still needs (ADR-0022).
+                          <div className="mt-1 text-[11px] font-semibold text-amber-700">
+                            This service bills by {UNIT_WORDS[service.unit].choice} now, so the
+                            range it was sold at was dropped.
+                          </div>
                         )}
                         {row.missingCharge && (
                           <div className="mt-1 text-[11px] font-semibold text-red-700">

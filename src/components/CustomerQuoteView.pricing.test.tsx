@@ -999,8 +999,10 @@ describe('the Customer Quote screen, priced', () => {
     );
 
     expect(screen.getByText(/Copied from Quote 2026-0003/)).toBeInTheDocument();
+    // The note names the catalog rather than one of its tables: a copy re-reads a Service's
+    // amount as well as a Product's Price (ADR-0022).
     expect(
-      screen.getByText('Prices refreshed from current Products and Colors tables.')
+      screen.getByText('Prices refreshed from the catalog as it stands today.')
     ).toBeInTheDocument();
     expect(screen.getByText(/no longer available, please select a new one/)).toBeInTheDocument();
     // An unresolved Size is not priced by guesswork, so the quote cannot be issued.
@@ -1590,6 +1592,150 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     expect(cells[3].textContent).toContain('1000 – 1500 sf');
     expect(cells[3].textContent).not.toContain('$280.00');
     // An issued Line is one that bills, so the door stays closed while the switch is on.
+    expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
+  });
+});
+
+describe('a Copied Service Quote', () => {
+  /** The Service rows, in order: only a Service's row has a note box named for it. */
+  function serviceRows(): HTMLElement[] {
+    return screen.getAllByLabelText('Service note').map((note) => note.closest('tr')!);
+  }
+
+  /** A Service Line's Total Price cell, the only green figure inside its row. */
+  function serviceLineTotal(row: HTMLElement): string {
+    return row.querySelector('td.font-mono.text-sm')?.textContent ?? '';
+  }
+
+  it('keeps the amount of a Charge the catalog has dropped, and refuses to issue until it is re-picked', () => {
+    const { container } = renderQuote(
+      draft({
+        kind: 'service',
+        copiedFromQuoteNumber: '2026-0007',
+        items: [
+          serviceLine({
+            rowKey: 'a',
+            // Sold at a 3 – 4 wh Charge of $400.00. The catalog states 3 – 4 wh at $340.00 today
+            // and holds no ceiling of 4 that the quote's own ceiling names, so the row keeps the
+            // figure the quote carries and says why.
+            service_id: 36,
+            ceiling_qty: 7,
+            quantity_input: '2',
+            chargeIssue: 'dropped',
+            carriedAmountCents: 40_000,
+            carriedRange: '3 – 4 wh',
+          }),
+        ],
+      })
+    );
+
+    const [row] = serviceRows();
+    // Two workers on the amount the quote carries: $800.00 by hand, and the words it was sold at.
+    expect(row.textContent).toContain('3 – 4 wh · $400.00');
+    expect(serviceLineTotal(row)).toContain('$800.00');
+    expect(footerText(container)).toContain('$800.00');
+    expect(
+      screen.getByText('The catalog no longer holds this charge - please pick another.')
+    ).toBeInTheDocument();
+    // The row cannot go out as it stands: the server prices a Charge it holds, and this one it
+    // does not.
+    expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
+
+    // Picking the Charge the catalog does hold settles the row on today's figure — $340.00 a
+    // worker, not the $400.00 the quote carries — and clears the flag with it.
+    fireEvent.change(within(row).getByLabelText('Price'), { target: { value: '4' } });
+    const [settled] = serviceRows();
+    expect(settled.textContent).toContain('3 – 4 wh · $340.00');
+    expect(settled.textContent).not.toContain('$400.00');
+    expect(serviceLineTotal(settled)).toContain('$680.00');
+    expect(
+      screen.queryByText('The catalog no longer holds this charge - please pick another.')
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /issue quote/i })).toBeEnabled();
+  });
+
+  it('names a Service the catalog has lost, and asks for a replacement', () => {
+    renderQuote(
+      draft({
+        kind: 'service',
+        copiedFromQuoteNumber: '2026-0008',
+        items: [
+          serviceLine({
+            rowKey: 'a',
+            service_id: null,
+            quantity_input: '1',
+            serviceIssue: 'deleted',
+            fallbackServiceName: 'Temporary Work',
+          }),
+        ],
+      })
+    );
+
+    const [row] = serviceRows();
+    // The work the customer bought is still named, and the cell says what to do about it.
+    expect(row.textContent).toContain(
+      'Service “Temporary Work” is no longer available - please select a replacement.'
+    );
+    expect(serviceLineTotal(row)).toContain('$0.00');
+    expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
+  });
+
+  it('flags a Service that changed how it charges, and prices it in today’s measure', () => {
+    const { container } = renderQuote(
+      draft({
+        kind: 'service',
+        copiedFromQuoteNumber: '2026-0009',
+        items: [
+          serviceLine({
+            rowKey: 'a',
+            // Sold by the worker-hour; the catalog sells the work by the each now, at $250.00.
+            service_id: 31,
+            ceiling_qty: null,
+            quantity_input: '2',
+            chargeIssue: 'unit-changed',
+            fallbackServiceName: 'Wall Washing',
+          }),
+        ],
+      })
+    );
+
+    const [row] = serviceRows();
+    // The range is gone rather than carried, since a ceiling of hours prices no count of work;
+    // the row bills the measure the catalog states today, and says the measure changed.
+    expect(
+      screen.getByText(/This service bills by Each now, so the range it was sold at was dropped/)
+    ).toBeInTheDocument();
+    expect(row.textContent).not.toContain('wh ·');
+    expect(serviceLineTotal(row)).toContain('$500.00');
+    expect(footerText(container)).toContain('$500.00');
+    // The row bills in the measure the catalog states today, so nothing on it is missing: the
+    // notice is there to be read, and a measure-charged row refuses the issue itself until it is
+    // given the Charge it now bills by.
+    expect(screen.getByRole('button', { name: /issue quote/i })).toBeEnabled();
+  });
+
+  it('flags a Service withdrawn from sale, and keeps the Charge it was sold at', () => {
+    renderQuote(
+      draft({
+        kind: 'service',
+        copiedFromQuoteNumber: '2026-0010',
+        items: [
+          serviceLine({
+            rowKey: 'a',
+            // Holiday Lights is withheld from sale and still states its one Price.
+            service_id: 33,
+            quantity_input: '1',
+            serviceIssue: 'unavailable',
+            fallbackServiceName: 'Holiday Lights',
+          }),
+        ],
+      })
+    );
+
+    const [row] = serviceRows();
+    expect(row.textContent).toContain(
+      'Service “Holiday Lights” is no longer available - please select a replacement.'
+    );
     expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
   });
 });

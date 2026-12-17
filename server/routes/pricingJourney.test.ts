@@ -2090,20 +2090,332 @@ describe('a Service Quote, priced end to end', () => {
     expect(refused.body.error).toContain('200');
   });
 
-  it('refuses to copy a Service Quote until the ticket that re-resolves a Service', async () => {
-    const wallWashing = await eachService('Wall Washing Copy', 25_000);
+  /** Saves an edit to a Service through the endpoint the Services panel puts. */
+  async function editService(fields: Record<string, string>, id: number): Promise<ServiceRow> {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) form.append(key, value);
+    const res = await api(`/services/${id}`, { method: 'PUT', form, cookie: adminCookie });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body as ServiceRow;
+  }
+
+  /**
+   * A copied Service draft as the quote form submits it: each good beneath a Service is a Product
+   * Line's own row — read by the same flattening a Product Quote's rows are — with the one thing
+   * a Line of its own never states, where its cost sits (GLOSSARY: Include in Price).
+   */
+  function serviceDraftItemsFromCopy(items: any[]): Record<string, unknown>[] {
+    return items.map((item) => ({
+      service_id: item.service_id,
+      ceiling_qty: item.ceiling_qty,
+      quantity: item.quantity,
+      note: item.note,
+      products: draftItemsFromCopy(item.products).map((good, index) => ({
+        ...good,
+        in_total: item.products[index].in_total,
+      })),
+    }));
+  }
+
+  it('copies a Service Quote as a Service Quote, re-priced from the catalog as it stands', async () => {
+    const charcoal = await createColor('Copy Charcoal', '#36414C');
+    const brackets = await saveProduct({
+      name: 'Copy Brackets',
+      unit: 'qty',
+      isComponent: true,
+      materials: [{ name: 'Steel', price_per_lf_cents: 1_200 }],
+    });
+    const fascia = await saveProduct({
+      name: 'Copy Fascia',
+      unit: 'lf',
+      components: [brackets.id],
+      materials: [{ name: 'Aluminum', price_per_lf_cents: 500 }],
+    });
+    const washing = await eachService('Copy Wall Washing', 25_000);
+    const crew = await saveService({
+      name: 'Copy Crew Time',
+      type: 'labor',
+      unit: 'wh',
+      charges: JSON.stringify([
+        { ceiling_qty: 3, price_cents: 20_000 },
+        { ceiling_qty: 4, price_cents: 34_000 },
+      ]),
+    });
+
     const issued = await issueServiceQuote({
-      items: [{ service_id: wallWashing.id, quantity: 1 }],
+      customer_name: 'Maple Ridge Contracting',
+      items: [
+        { service_id: washing.id, quantity: 2, note: 'Front wall, two storeys' },
+        {
+          service_id: crew.id,
+          ceiling_qty: 4,
+          quantity: 2,
+          products: [
+            {
+              product_id: fascia.id,
+              material_type: 'Aluminum',
+              size_id: null,
+              color_id: charcoal.id,
+              quantity: 12,
+              in_total: true,
+              components: [
+                {
+                  product_id: brackets.id,
+                  material_type: 'Steel',
+                  size_id: null,
+                  color_id: charcoal.id,
+                  quantity: 6,
+                  in_total: true,
+                },
+              ],
+            },
+          ],
+        },
+      ],
     });
     expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+    // 2 × $250.00 of washing, 2 workers × $340.00, 12 lf of fascia at $5.00 and 6 brackets at
+    // $12.00: $1,312.00 by hand.
+    expect(issued.body.quote.total_cents).toBe(131_200);
 
-    const copied = await api(`/quotes/${issued.body.quote.id}/copy`, {
+    // The catalog moves after the invoice went out: the work is dearer, and the fascia has
+    // stopped declaring the brackets it used to come with.
+    await editService({ name: 'Copy Wall Washing', type: 'inclusive', unit: 'ea', price_cents: '26500' }, washing.id);
+    await editService(
+      {
+        name: 'Copy Crew Time',
+        type: 'labor',
+        unit: 'wh',
+        charges: JSON.stringify([
+          { ceiling_qty: 3, price_cents: 20_000 },
+          { ceiling_qty: 4, price_cents: 45_000 },
+        ]),
+      },
+      crew.id
+    );
+    await saveProduct(
+      {
+        name: 'Copy Fascia',
+        unit: 'lf',
+        components: [],
+        materials: [{ name: 'Aluminum', price_per_lf_cents: 500 }],
+      },
+      fascia.id
+    );
+
+    const copy = await api(`/quotes/${issued.body.quote.id}/copy`, {
       method: 'POST',
       cookie: adminCookie,
     });
-    expect(copied.status).toBe(400);
-    expect(copied.body).toEqual({
-      error: 'This build copies Product Quotes only, so a Service Quote cannot be copied yet.',
+    expect(copy.status, JSON.stringify(copy.body)).toBe(200);
+    // The copy is the same kind as the quote it came from, and names the quote it came from.
+    expect(copy.body.kind).toBe('service');
+    expect(copy.body.source_quote_number).toBe(issued.body.quote.quote_number);
+    expect(copy.body.customer_name).toBe('Maple Ridge Contracting');
+    expect(copy.body.items).toHaveLength(2);
+
+    const [washingCopy, crewCopy] = copy.body.items;
+    expect(washingCopy).toMatchObject({
+      kind: 'service',
+      service_id: washing.id,
+      ceiling_qty: null,
+      quantity: 2,
+      note: 'Front wall, two storeys',
+      serviceIssue: null,
+      chargeIssue: null,
+    });
+    // Nothing of the invoice's money travels: the ceiling the catalog still holds lends today's
+    // amount, which the row reads when it is priced again (ADR-0003, ADR-0022).
+    expect(crewCopy).toMatchObject({
+      kind: 'service',
+      service_id: crew.id,
+      ceiling_qty: 4,
+      quantity: 2,
+      serviceIssue: null,
+      chargeIssue: null,
+    });
+    expect(crewCopy.carriedAmountCents).toBeNull();
+
+    // The goods travel beneath the Line at the choices they were sold at, and the part the
+    // fascia has stopped declaring is left out and named.
+    const [goodCopy] = crewCopy.products;
+    expect(goodCopy).toMatchObject({
+      product_id: fascia.id,
+      material_type: 'Aluminum',
+      quantity: 12,
+      in_total: true,
+      productIssue: null,
+    });
+    expect(goodCopy.components).toEqual([]);
+    expect(copy.body.dropped_components).toEqual(['Copy Brackets']);
+
+    // Re-issued as the copy handed it back, the draft bills today's catalog: 2 × $265.00 of
+    // washing, 2 workers × $450.00, and 12 lf of fascia at $5.00 — $1,490.00 by hand.
+    const reissued = await issueServiceQuote({
+      customer_name: copy.body.customer_name,
+      items: serviceDraftItemsFromCopy(copy.body.items),
+    });
+    expect(reissued.status, JSON.stringify(reissued.body)).toBe(201);
+    expect(reissued.body.quote.total_cents).toBe(149_000);
+    const [rewashed, recrewed] = reissued.body.items as IssuedItemRow[];
+    expect(rewashed).toMatchObject({ service_price_cents: 26_500, quantity: 2, line_total_cents: 53_000 });
+    expect(recrewed).toMatchObject({
+      service_ceiling_qty: 4,
+      service_range: '3 – 4 wh',
+      // The amount re-read from today's schedule, not the $340.00 the invoice was issued at.
+      service_price_cents: 45_000,
+      quantity: 2,
+      line_total_cents: 90_000,
+    });
+  });
+
+  it('keeps the Charge the catalog has dropped, the amount and all, and flags it', async () => {
+    const crew = await saveService({
+      name: 'Dropped Crew Time',
+      type: 'labor',
+      unit: 'wh',
+      charges: JSON.stringify([{ ceiling_qty: 3, price_cents: 20_000 }]),
+    });
+    const issued = await issueServiceQuote({
+      items: [{ service_id: crew.id, ceiling_qty: 3, quantity: 1 }],
+    });
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+
+    // The schedule is rewritten: the range the customer bought is no longer offered.
+    await editService(
+      {
+        name: 'Dropped Crew Time',
+        type: 'labor',
+        unit: 'wh',
+        charges: JSON.stringify([{ ceiling_qty: 6, price_cents: 50_000 }]),
+      },
+      crew.id
+    );
+
+    const copy = await api(`/quotes/${issued.body.quote.id}/copy`, {
+      method: 'POST',
+      cookie: adminCookie,
+    });
+    expect(copy.status, JSON.stringify(copy.body)).toBe(200);
+    const [line] = copy.body.items;
+    // The row does not vanish and does not slide to another range's amount: it keeps the $200.00
+    // the quote carries, the words it was sold at, and says the catalog has dropped the Charge.
+    expect(line).toMatchObject({
+      kind: 'service',
+      service_id: crew.id,
+      ceiling_qty: 3,
+      quantity: 1,
+      serviceIssue: null,
+      chargeIssue: 'dropped',
+      carriedAmountCents: 20_000,
+      carriedRange: 'Up to 3 wh',
+    });
+
+    // As it stands the draft cannot be issued: the catalog backs no Charge ending at 3 wh.
+    const refused = await issueServiceQuote({ items: serviceDraftItemsFromCopy(copy.body.items) });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe('Service "Dropped Crew Time" has no charge ending at 3 wh.');
+
+    // Re-picked at the ceiling the catalog now states, the copy issues: $500.00 for the job.
+    const corrected = await issueServiceQuote({
+      items: serviceDraftItemsFromCopy(copy.body.items).map((item) => ({ ...item, ceiling_qty: 6 })),
+    });
+    expect(corrected.status, JSON.stringify(corrected.body)).toBe(201);
+    expect(corrected.body.quote.total_cents).toBe(50_000);
+    expect(corrected.body.items[0]).toMatchObject({
+      service_range: 'Up to 6 wh',
+      service_price_cents: 50_000,
+    });
+  });
+
+  it('drops the range of a Service that changed how it charges, keeping its name', async () => {
+    const sealing = await saveService({
+      name: 'Copy Weather Sealing',
+      type: 'labor',
+      unit: 'wh',
+      charges: JSON.stringify([{ ceiling_qty: 2, price_cents: 15_000 }]),
+    });
+    const issued = await issueServiceQuote({
+      items: [{ service_id: sealing.id, ceiling_qty: 2, quantity: 1 }],
+    });
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+
+    // The work is sold by the each now, at a Price of its own: 2 hours is not 2 of anything.
+    await editService(
+      { name: 'Copy Weather Sealing', type: 'inclusive', unit: 'ea', price_cents: '19000' },
+      sealing.id
+    );
+
+    const copy = await api(`/quotes/${issued.body.quote.id}/copy`, {
+      method: 'POST',
+      cookie: adminCookie,
+    });
+    expect(copy.status, JSON.stringify(copy.body)).toBe(200);
+    const [line] = copy.body.items;
+    expect(line).toMatchObject({
+      kind: 'service',
+      // The Service is still named: the work is the same, only what it charges by has changed.
+      service_id: sealing.id,
+      // The range is dropped rather than carried, since a ceiling of 2 hours prices no measure.
+      ceiling_qty: null,
+      chargeIssue: 'unit-changed',
+      carriedAmountCents: null,
+      carriedRange: null,
+      quantity: 1,
+      fallbackServiceName: 'Copy Weather Sealing',
+    });
+
+    // Issued as it stands, the copy bills the work in the measure it is sold in today.
+    const corrected = await issueServiceQuote({ items: serviceDraftItemsFromCopy(copy.body.items) });
+    expect(corrected.status, JSON.stringify(corrected.body)).toBe(201);
+    expect(corrected.body.quote.total_cents).toBe(19_000);
+    expect(corrected.body.items[0]).toMatchObject({ unit: 'ea', quantity: 1, service_range: null });
+  });
+
+  it('flags a Service the catalog has lost or withdrawn, and carries the name it was sold under', async () => {
+    const gone = await eachService('Copy Vanished Work', 5_000);
+    const withheld = await eachService('Copy Withheld Work', 8_000);
+    const issued = await issueServiceQuote({
+      items: [
+        { service_id: gone.id, quantity: 1 },
+        { service_id: withheld.id, quantity: 3, note: 'Three visits' },
+      ],
+    });
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+
+    const deleted = await api(`/services/${gone.id}`, { method: 'DELETE', cookie: adminCookie });
+    expect(deleted.status).toBe(200);
+    const hidden = await api(`/services/${withheld.id}/availability`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { is_available: 0 },
+    });
+    expect(hidden.status).toBe(200);
+
+    const copy = await api(`/quotes/${issued.body.quote.id}/copy`, {
+      method: 'POST',
+      cookie: adminCookie,
+    });
+    expect(copy.status, JSON.stringify(copy.body)).toBe(200);
+    const [vanished, withdrawn] = copy.body.items;
+    // Gone from the catalog entirely: the row is unlinked and names what it was sold as, so the
+    // seller knows which work to replace it with.
+    expect(vanished).toMatchObject({
+      kind: 'service',
+      service_id: null,
+      serviceIssue: 'deleted',
+      fallbackServiceName: 'Copy Vanished Work',
+      quantity: 1,
+    });
+    // Withdrawn but still there: the row keeps its link and its count, and says why it cannot
+    // be quoted as it stands.
+    expect(withdrawn).toMatchObject({
+      kind: 'service',
+      service_id: withheld.id,
+      serviceIssue: 'unavailable',
+      fallbackServiceName: 'Copy Withheld Work',
+      quantity: 3,
+      note: 'Three visits',
     });
   });
 });

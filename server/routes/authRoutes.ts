@@ -6,11 +6,13 @@ import {
   clearLoginFailures,
   clearSessionCookie,
   createUserSession,
+  DEFAULT_USER_PERMISSIONS,
   extractSessionTokenFromRequest,
   getClientIp,
   hashPassword,
   hashPasswordAsync,
   normalizeUsername,
+  parseUserPermissions,
   recordFailedLogin,
   requireAdmin,
   requireAuth,
@@ -19,6 +21,7 @@ import {
   sanitizePermissions,
   setSessionCookie,
   toPublicAuthUser,
+  type UserRole,
   validatePasswordStrength,
   verifyPasswordAsync,
 } from '../auth.ts';
@@ -253,6 +256,15 @@ export function createAuthRouter(): Router {
       return;
     }
 
+    // A `role` the body states is taken as sent or refused as sent — never coerced into a
+    // demotion or a promotion nobody asked for. `null` is a field that was sent, not an absent
+    // one, so it is refused too. Authority is settled before anything is read.
+    const roleGiven: unknown = req.body?.role;
+    if (roleGiven !== undefined && roleGiven !== 'admin' && roleGiven !== 'user') {
+      res.status(400).json({ error: 'Role must be "admin" or "user".' });
+      return;
+    }
+
     const db = getDb();
     const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined;
     if (!existing) {
@@ -285,7 +297,10 @@ export function createAuthRouter(): Router {
       return;
     }
 
-    const role = req.body?.role === 'admin' ? 'admin' : 'user';
+    // `role` is a patch like `username`, `display_name` and `is_active`: a body that says nothing
+    // about authority leaves the account as it was, rather than demoting it to a plain user.
+    const existingRole: UserRole = existing.role === 'admin' ? 'admin' : 'user';
+    const role: UserRole = roleGiven ?? existingRole;
     const isActive =
       typeof req.body?.is_active === 'boolean' ? (req.body.is_active ? 1 : 0) : existing.is_active;
 
@@ -316,8 +331,20 @@ export function createAuthRouter(): Router {
       passwordReset = true;
     }
 
+    // An absent `permissions` is inherited only within the same role: an administrator carries
+    // ALL_PERMISSIONS, so a demotion must not carry that set along with it. A plain user keeps the
+    // set they were given, read back through the parser that owns what a stored row means.
+    const keptPermissions =
+      existingRole === 'admin'
+        ? { ...DEFAULT_USER_PERMISSIONS }
+        : parseUserPermissions(existing.permissions_json, 'user');
+
     const permissions =
-      role === 'admin' ? ALL_PERMISSIONS : sanitizePermissions(req.body?.permissions);
+      role === 'admin'
+        ? ALL_PERMISSIONS
+        : req.body?.permissions === undefined
+          ? keptPermissions
+          : sanitizePermissions(req.body.permissions);
 
     const now = new Date().toISOString();
     db.prepare(

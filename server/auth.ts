@@ -154,7 +154,12 @@ export async function verifyPasswordAsync(password: string, storedHash: string):
   }
 }
 
-function parseUserPermissions(json: string, role: UserRole): UserPermissions {
+/**
+ * What a stored `permissions_json` means for an account of that role: the whole catalogue for an
+ * administrator, and otherwise the stored set read through `sanitizePermissions` — an unreadable
+ * or partial row falls back to what a regular user is given.
+ */
+export function parseUserPermissions(json: string, role: UserRole): UserPermissions {
   if (role === 'admin') {
     return { ...ALL_PERMISSIONS };
   }

@@ -6,7 +6,13 @@ import multer from 'multer';
 import os from 'os';
 import path from 'path';
 import { todayIsoDate } from '../../shared/format.ts';
-import { ensureInitialAdminUser, requireAdmin, requireAuth, requirePermission } from '../auth.ts';
+import {
+  ensureInitialAdminUser,
+  isVerifiablePasswordHash,
+  requireAdmin,
+  requireAuth,
+  requirePermission,
+} from '../auth.ts';
 import { isComponentNestingAllowed, parseComponentFlag, setComponentNestingAllowed } from '../components.ts';
 import {
   cleanQuotePrefix,
@@ -188,15 +194,16 @@ function validateRestoredArchive(zipBuffer: Buffer, stagingDir: string): string 
   const tables = testDb
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
     .all() as Array<{ name: string }>;
-  // Who could still sign in after the swap. A users table without the columns an administrator
-  // row needs cannot name one, so it counts as none.
+  // Who could still sign in after the swap. An administrator row counts only when its stored hash
+  // is one a password could be checked against at all: `'lost-hash'` is not, and neither is a
+  // digest that decodes to no bytes, so the account holding either could never sign in. A users
+  // table without the columns such a row needs cannot name one, so it counts as none.
   let activeAdmins = 0;
   try {
-    activeAdmins = (
-      testDb
-        .prepare("SELECT COUNT(*) as cnt FROM users WHERE role = 'admin' AND is_active = 1")
-        .get() as { cnt: number }
-    ).cnt;
+    const admins = testDb
+      .prepare("SELECT password_hash FROM users WHERE role = 'admin' AND is_active = 1")
+      .all() as Array<{ password_hash: string | null }>;
+    activeAdmins = admins.filter((admin) => isVerifiablePasswordHash(admin.password_hash)).length;
   } catch {
     activeAdmins = 0;
   }
@@ -226,9 +233,13 @@ function validateRestoredArchive(zipBuffer: Buffer, stagingDir: string): string 
     }
   }
   // A restore that leaves nobody able to sign in locks the workstation out, and the seed that runs
-  // afterwards would plant an administrator whose password nobody was shown.
+  // afterwards would plant an administrator whose password nobody was shown. So the archive has to
+  // hand back at least one account a password could be checked against at all — which is not the
+  // same as one that merely has the role and the flag.
   if (activeAdmins === 0) {
-    throw new RestoreRefusal('Invalid backup database: no active administrator account.');
+    throw new RestoreRefusal(
+      'Invalid backup database: no active administrator account can sign in.'
+    );
   }
 
   return restoredDbPath;

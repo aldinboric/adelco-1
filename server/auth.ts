@@ -69,6 +69,8 @@ const SCRYPT_N = 32768;
 const SCRYPT_R = 8;
 const SCRYPT_P = 1;
 const SCRYPT_MAXMEM = 64 * 1024 * 1024;
+/** What scrypt derives for a password: the digest a stored hash has to carry to be checkable. */
+const SCRYPT_DIGEST_BYTES = 64;
 
 function scryptAsync(
   password: string,
@@ -78,17 +80,23 @@ function scryptAsync(
   p: number
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    crypto.scrypt(password, salt, 64, { N, r, p, maxmem: SCRYPT_MAXMEM }, (err, derived) => {
-      if (err) reject(err);
-      else resolve(derived);
-    });
+    crypto.scrypt(
+      password,
+      salt,
+      SCRYPT_DIGEST_BYTES,
+      { N, r, p, maxmem: SCRYPT_MAXMEM },
+      (err, derived) => {
+        if (err) reject(err);
+        else resolve(derived);
+      }
+    );
   });
 }
 
 /** Synchronous variant — only for one-off startup seeding (never on request paths). */
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64, {
+  const derived = crypto.scryptSync(password, salt, SCRYPT_DIGEST_BYTES, {
     N: SCRYPT_N,
     r: SCRYPT_R,
     p: SCRYPT_P,
@@ -139,6 +147,23 @@ function parseStoredHash(storedHash: string): {
     return null;
   }
   return { N, r, p, salt, hexDigest };
+}
+
+/**
+ * Whether a stored hash is one `verifyPasswordAsync` could ever confirm: a current `s2:` hash or a
+ * legacy `salt:hex` one, carrying a digest of the 64 bytes scrypt derives. A hash that is neither
+ * — `'lost-hash'`, or `'abcd:zz'`, which parses and whose digest decodes to no bytes at all —
+ * is one no password can be checked against, so the account holding it could never sign in.
+ *
+ * As far as a hash can be judged with no password to try. A digest of the right length that no
+ * password derives reads as one scrypt may have written; telling the two apart is the sign-in's
+ * to do, and happens on the day somebody offers the password.
+ */
+export function isVerifiablePasswordHash(storedHash: unknown): boolean {
+  if (typeof storedHash !== 'string') return false;
+  const parsed = parseStoredHash(storedHash);
+  if (!parsed) return false;
+  return Buffer.from(parsed.hexDigest, 'hex').length === SCRYPT_DIGEST_BYTES;
 }
 
 /** Async variant for request handlers — does not block the event loop. */

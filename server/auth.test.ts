@@ -2,6 +2,7 @@
 // no users the app plants one, and the password is either the one the deployment named or one
 // generated for this run — never a word someone could look up and sign in with.
 
+import crypto from 'crypto';
 import { describe, expect, it } from 'vitest';
 import { startTestApp } from './routes/testServer.ts';
 
@@ -10,11 +11,19 @@ const { api, login, getDb } = await startTestApp({
   routers: async () => [],
 });
 
-const { ensureInitialAdminUser } = await import('./auth.ts');
+const { ensureInitialAdminUser, hashPasswordAsync, isVerifiablePasswordHash } = await import(
+  './auth.ts'
+);
 
 /** Clears the users table so the next call is a bootstrap again. */
 function emptyUsers(): void {
   getDb().prepare('DELETE FROM users').run();
+}
+
+/** A hash in the older format the archives taken before `s2:` carry: `salt:hex`, scrypt N=16384. */
+function legacyHash(password: string): string {
+  const salt = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+  return `${salt}:${crypto.scryptSync(password, salt, 64).toString('hex')}`;
 }
 
 describe('the initial administrator', () => {
@@ -53,5 +62,40 @@ describe('the initial administrator', () => {
     expect(existing).toBeTruthy();
 
     expect(ensureInitialAdminUser()).toEqual({ created: false });
+  });
+});
+
+// Which stored hashes a password could be checked against at all. A restore asks this of the
+// accounts an archive carries before it trades one catalog for another, so a hash that reads as a
+// hash and checks nothing is the case that matters.
+describe('a stored password hash', () => {
+  it('is verifiable in the format this app writes today', async () => {
+    expect(isVerifiablePasswordHash(await hashPasswordAsync('a password'))).toBe(true);
+  });
+
+  it('is verifiable in the older salt:hex format an early archive carries', () => {
+    expect(isVerifiablePasswordHash(legacyHash('a password'))).toBe(true);
+  });
+
+  it('is not verifiable when it carries no digest at all', () => {
+    expect(isVerifiablePasswordHash('lost-hash')).toBe(false);
+    expect(isVerifiablePasswordHash('')).toBe(false);
+  });
+
+  it('is not verifiable when its digest decodes to no bytes', () => {
+    // It parses — a salt and a digest — and the digest is not one scrypt ever derived.
+    expect(isVerifiablePasswordHash('abcd:zz')).toBe(false);
+    expect(isVerifiablePasswordHash(`abcd:${'ab'.repeat(63)}`)).toBe(false);
+  });
+
+  it('is not verifiable when there is no hash to read', () => {
+    expect(isVerifiablePasswordHash(null)).toBe(false);
+    expect(isVerifiablePasswordHash(undefined)).toBe(false);
+  });
+
+  it('reads a digest of the right length as one a password may have written', () => {
+    // As far as a hash is judged with no password to try: no 64 bytes are distinguishable from a
+    // real digest, so this is the limit of what the archive can be asked, not a gap in the rule.
+    expect(isVerifiablePasswordHash(`abcd:${'ab'.repeat(64)}`)).toBe(true);
   });
 });

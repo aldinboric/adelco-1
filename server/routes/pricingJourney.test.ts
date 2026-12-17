@@ -1376,6 +1376,30 @@ describe('a Service Quote, priced end to end', () => {
     expect(fs.existsSync(path.join(dataDir, 'images', line.product_image_path!))).toBe(true);
   });
 
+  it('prints the Service’s Photo where it prints a Product’s, from the quote’s own copy', async () => {
+    const pressureWashing = await saveService(
+      { name: 'Pressure Washing Photo', type: 'inclusive', unit: 'ea', price_cents: '18000' },
+      await pngBytes()
+    );
+    const dryWashing = await eachService('Dry Washing No Photo', 18_000);
+
+    /** How many pictures the produced document carries. */
+    const imagesIn = async (serviceId: number): Promise<number> => {
+      const issued = await issueServiceQuote({ items: [{ service_id: serviceId, quantity: 1 }] });
+      expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+      const pdf = await apiBuffer(`/quotes/${issued.body.quote.id}/export/pdf`, adminCookie);
+      expect(pdf.status).toBe(200);
+      // The header's lockup is one picture on the page; a Service's Photo is the one beyond it.
+      return (pdf.buf.toString('latin1').match(/\/Subtype \/Image/g) ?? []).length;
+    };
+
+    // The same quote, priced the same way, twice: the only difference is whether the Service
+    // was saved with a Photo — and the paper says so.
+    const withPhoto = await imagesIn(pressureWashing.id);
+    const without = await imagesIn(dryWashing.id);
+    expect(withPhoto).toBe(without + 1);
+  });
+
   it('refuses a Service charged by a measure, until a Charge can be picked', async () => {
     // A Labor Service charges by the Worker-hour, and this build's Price column prices Each: a
     // row for one is refused in the words that say so, rather than billed at a rate it never
@@ -1449,30 +1473,67 @@ describe('a Service Quote, priced end to end', () => {
     );
   });
 
-  it('keeps the Service document closed until the ticket that prints one', async () => {
+  it('prints the Service Quote: the same Service, Type and money the screen states', async () => {
     const wallWashing = await eachService('Wall Washing Print', 25_000);
+    const rackInstall = await eachService('Rack Install Print', 125_000);
     const issued = await issueServiceQuote({
-      items: [{ service_id: wallWashing.id, quantity: 1 }],
+      customer_name: 'Maple Ridge Contracting',
+      seller_name: 'Aldin Basic',
+      items: [
+        { service_id: wallWashing.id, quantity: 2, note: 'Front wall, two storeys' },
+        { service_id: rackInstall.id, quantity: 1 },
+      ],
     });
     expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+    // Two washings at $250.00 and one rack at $1,250.00: $1,750.00, worked out by hand.
+    expect(issued.body.quote.total_cents).toBe(175_000);
 
-    // Neither the issued quote's document nor a draft's is laid out for a Service Quote yet.
-    const printed = await apiBuffer(`/quotes/${issued.body.quote.id}/export/pdf`, adminCookie);
-    expect(printed.status).toBe(400);
+    // The invoice the customer receives prints what the archive states, column for column.
+    const printed = await quotePdfText(issued.body.quote.id);
+    expect(printed).toContain('#ServiceTypePriceQuantityNotesTotal');
+    expect(printed).toContain('Wall Washing Print');
+    expect(printed).toContain('Rack Install Print');
+    // Every Service this catalog can quote charges in Each, so every Type states All-inclusive.
+    expect(printed).toContain('All-inclusive');
+    expect(printed).toContain('$250.00/ea');
+    expect(printed).toContain('$1,250.00/ea');
+    expect(printed).toContain('2 ea');
+    expect(printed).toContain('Front wall, two storeys');
+    expect(printed).toContain('2 item(s)');
+    expect(printed).toContain('3 ea');
+    expect(totalsPrinted(printed)).toEqual(['GRAND TOTAL:$1,750.00']);
 
-    const draft = await api('/quotes/draft/export/pdf', {
-      method: 'POST',
-      cookie: adminCookie,
-      body: {
-        kind: 'service',
-        quote_date: QUOTE_DATE,
-        items: [{ service_id: wallWashing.id, quantity: 1 }],
-      },
+    // The draft prints the same way, from the same payload the form sends.
+    const draft = await draftPdfText({
+      kind: 'service',
+      quote_date: QUOTE_DATE,
+      customer_name: 'Maple Ridge Contracting',
+      items: [
+        { service_id: wallWashing.id, quantity: 2, note: 'Front wall, two storeys' },
+        { service_id: rackInstall.id, quantity: 1 },
+      ],
     });
-    expect(draft.status).toBe(400);
-    expect(draft.body).toEqual({
-      error: 'This build prints Product Quotes only, so a Service Quote has no document yet.',
+    expect(draft).toContain('DRAFT');
+    expect(draft).toContain('Wall Washing Print');
+    expect(draft).toContain('$250.00/ea');
+    expect(totalsPrinted(draft)).toEqual(['GRAND TOTAL:$1,750.00']);
+  });
+
+  it('prints a Service Quote that records no quantity and no figure', async () => {
+    const wallWashing = await eachService('Wall Washing Scope', 25_000);
+    // A scope sent before the money is settled: the document keeps the columns and the table,
+    // and prints no quantity, no note and no figure.
+    const draft = await draftPdfText({
+      kind: 'service',
+      quote_date: QUOTE_DATE,
+      without_quantity_and_notes: true,
+      items: [{ service_id: wallWashing.id, quantity: 1 }],
     });
+
+    expect(draft).toContain('Wall Washing Scope');
+    expect(draft).not.toContain('$250.00');
+    expect(draft).toContain('GRAND TOTAL:');
+    expect(draft).not.toMatch(/GRAND TOTAL:\$/);
   });
 
   it('refuses to copy a Service Quote until the ticket that re-resolves a Service', async () => {

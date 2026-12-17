@@ -2,10 +2,10 @@ import { Copy, FileText, X } from 'lucide-react';
 import { Fragment } from 'react';
 import { formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
-import { serviceTypeLabel } from '../../shared/service.ts';
+import { serviceLinePriceText, serviceTypeLabel } from '../../shared/service.ts';
 import { seniorDiscountLines } from '../../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../../shared/size.ts';
-import { formatLineQuantity, type QuoteLineUnit, UNIT_WORDS } from '../../shared/unit.ts';
+import { formatLineQuantity, type QuoteLineUnit } from '../../shared/unit.ts';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import type { IssuedQuoteDetail, IssuedQuoteItem } from '../types';
 import { downloadProtectedFile } from '../utils/api';
@@ -42,14 +42,6 @@ export function QuoteViewModal({
   // What kind of quote this is: every row of one quote is one kind (ADR-0021), so one reading of
   // any row says which columns the window draws.
   const isServiceQuote = items.some((item) => item.kind === 'service');
-
-  /** A Service Line's amount as it was sold: per Each, the measure the Service charges by. */
-  const servicePriceText = (item: IssuedQuoteItem, unit: QuoteLineUnit): string => {
-    const cents = item.service_price_cents ?? 0;
-    return unit === null
-      ? formatCAD(cents)
-      : `${formatCAD(cents)}/${UNIT_WORDS[unit].symbol}`;
-  };
 
   const lines = issuedQuoteLines(items).map(({ item, components }) => ({
     item,
@@ -108,7 +100,7 @@ export function QuoteViewModal({
             </h3>
 
             <div className="flex flex-wrap items-center gap-2">
-              {canExport && !isServiceQuote && (
+              {canExport && (
                 <button
                   type="button"
                   onClick={() =>
@@ -229,7 +221,9 @@ export function QuoteViewModal({
                         {item.service_type ? serviceTypeLabel(item.service_type) : '—'}
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
-                        {servicePriceText(item, item.unit)}
+                        {/* One reading with the document: the figure a customer is handed on
+                            paper is the figure this window states. */}
+                        {serviceLinePriceText(item.service_price_cents ?? 0, item.unit)}
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
                         {formatLineQuantity(item.quantity, item.unit)}

@@ -92,19 +92,34 @@ describe('the document layer', () => {
 
   it('draws every table, row rule and footer with the shared primitives', () => {
     // Every document is drawn from `pdfDocument.ts`: the head, the row rule and the footer
-    // are primitives, not something a builder assembles. A fourth builder lands in this list
-    // by itself and has to call them too.
+    // are primitives, not something a builder assembles. A builder lands in this list by
+    // itself and has to call them too.
     expect(builders.map((file) => file.path).sort()).toEqual([
       'server/pdfColorsCatalog.ts',
       'server/pdfProductsCatalog.ts',
       'server/pdfQuote.ts',
+      'server/pdfServiceQuote.ts',
       'server/pdfServicesCatalog.ts',
     ]);
     for (const builder of builders) {
-      for (const primitive of ['drawTableHead', 'drawRowBand', 'finishDocument']) {
+      for (const primitive of ['drawTableHead', 'drawRowBand']) {
         expect(builder.text, `${builder.path} should call ${primitive}`).toMatch(
           new RegExp(`\\b${primitive}\\(`)
         );
+      }
+    }
+    // The chrome stamped once a document is composed: a catalog finishes its own document, and
+    // the two quote documents open and close the one sheet `pdfQuote.ts` declares for both.
+    for (const catalog of ['server/pdfColorsCatalog.ts', 'server/pdfProductsCatalog.ts', 'server/pdfServicesCatalog.ts']) {
+      const builder = builders.find((file) => file.path === catalog)!;
+      expect(builder.text, `${catalog} should close through finishDocument`).toMatch(
+        /\bfinishDocument\(/
+      );
+    }
+    for (const quote of ['server/pdfQuote.ts', 'server/pdfServiceQuote.ts']) {
+      const builder = builders.find((file) => file.path === quote)!;
+      for (const sheet of ['openQuoteSheet', 'closeQuoteSheet']) {
+        expect(builder.text, `${quote} should call ${sheet}`).toMatch(new RegExp(`\\b${sheet}\\(`));
       }
     }
   });

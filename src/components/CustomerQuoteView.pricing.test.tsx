@@ -1051,8 +1051,35 @@ describe('a quote that records no quantity and no note', () => {
     });
   });
 
-  it('closes the Issue Quote button, because an issued Line is one that bills', () => {
+  it('exports a Service Quote’s own document, kind and all', async () => {
+    // The card offers the door, and the payload it posts names the kind whose table the server
+    // lays out: a Service Quote is never printed through a Product's columns.
+    URL.createObjectURL = vi.fn(() => 'blob:quote');
+    URL.revokeObjectURL = vi.fn();
+    apiFetchMock.mockResolvedValue({ ok: true, blob: async () => new Blob(['%PDF-1.7']) });
+
     renderQuote(
+      draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', quantity_input: '2' })] })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
+
+    const [url, init] = apiFetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/quotes/draft/export/pdf');
+    expect(JSON.parse(String(init.body))).toEqual({
+      kind: 'service',
+      quote_date: '2026-03-15',
+      customer_name: null,
+      customer_address: null,
+      seller_name: null,
+      down_payment_pct: null,
+      senior_discount_pct: null,
+      items: [{ kind: 'service', service_id: 31, quantity: 2, note: null }],
+    });
+  });
+
+  it('closes the Issue Quote button, because an issued Line is one that bills', () => {    renderQuote(
       draft({ without_quantity_and_notes: true, items: [line({ rowKey: 'a', quantity_input: '10' })] })
     );
 

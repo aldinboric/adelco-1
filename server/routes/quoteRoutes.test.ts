@@ -1838,9 +1838,9 @@ describe('the kind of quote a payload names', () => {
     expect(refused.body).toEqual({ error: 'Every quote line must have a service selected.' });
   });
 
-  it('refuses to print a payload naming the service kind, saying which kind the build prints', async () => {
-    // The Service document arrives with its own ticket, so the door that prints one names the
-    // kind this build lays out rather than printing a Service Quote's rows as a Product's.
+  it('reads a payload the draft export prints as a table of Services', async () => {
+    // The Service document exists now, so the kind is read here too: a Product's row carries no
+    // Service to price, and the door says so instead of laying it out as a Service Line.
     const cookie = await login('admin', 'admin');
     const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Unprinted Kind');
     const body = {
@@ -1853,9 +1853,7 @@ describe('the kind of quote a payload names', () => {
 
     const exported = await api('/quotes/draft/export/pdf', { method: 'POST', cookie, body });
     expect(exported.status).toBe(400);
-    expect(exported.body).toEqual({
-      error: 'This build prints Product Quotes only, so a Service Quote has no document yet.',
-    });
+    expect(exported.body).toEqual({ error: 'Every quote line must have a service selected.' });
   });
 
   it('refuses a kind that is neither, naming both the app has', async () => {

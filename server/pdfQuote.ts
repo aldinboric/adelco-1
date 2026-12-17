@@ -7,7 +7,13 @@
  * table treatment at the quote's own tighter inset, and the one totals bar that
  * `pdfDocument.ts` draws for every document with a total.
  *
- * Everything the document says is what it has always said: the same columns, the same Line
+ * The sheet is here, and so is the Product Quote's table: `openQuoteSheet` draws the band, the
+ * card and the page budget both kinds of quote stand on, and `closeQuoteSheet` the bar and the
+ * closing block both end with. A Service Quote draws its own table on the same sheet — see
+ * `pdfServiceQuote.ts` — so the fonts, the band, the margins, the totals bar, the warranty note
+ * and the signatures cannot drift between the two documents (ADR-0021).
+ *
+ * Everything the Product Quote says is what it has always said: the same columns, the same Line
  * detail sizes, the same notes, the same Down Payment geometry, and the same closing block —
  * the payment note under the bar, then the signatures at the foot of the page with the rule
  * they sign under. What it wears comes from the tokens.
@@ -25,6 +31,7 @@ import {
   type ProductUnit,
 } from '../shared/unit.ts';
 import {
+  cellPadX,
   componentBlockHeight,
   contentWidth,
   documentColours,
@@ -47,7 +54,10 @@ import {
   type DocumentColumnSpec,
   type DocumentNote,
   type DocumentTotalsBar,
+  type FooterNoteLayout,
   type TotalsBarLine,
+  IN_TOTAL_ABSENT,
+  NO_COLOR,
   createDocument,
   centredTileColumn,
   drawCellText,
@@ -63,21 +73,17 @@ import {
   finishDocument,
   footerNoteLayout,
   fitColumns,
+  moneyColumnRightEdge,
   loadImageBuffer,
   measureCellHeight,
   noteLayout,
   rowFitsOnPage,
   totalsBarHeight,
+  widestFigureWidth,
   wrapTextToWidth,
 } from './pdfDocument.ts';
 
 const HEADER_TITLE = 'Customer Quote / Invoice';
-
-/**
- * What the Color column prints for a Line whose Product offers no Colors (ADR-0009): a dash,
- * because there is no colour to square and an empty cell would read as a missing swatch.
- */
-const NO_COLOR = '—';
 
 /**
  * The one thing the quote adds to the shared footer: the warranty note above the rule, its
@@ -216,7 +222,12 @@ export function fitColumnsSharingRoom(
   });
 }
 
-export interface ExportQuotePayload {
+/**
+ * The values every quote document states above its table, whichever kind it prints: the Quote
+ * Number the document is known by, the date, the Customer and their address, the Seller, the
+ * two shares of the Grand Total, and the state a quote that records no figure stands in.
+ */
+export interface QuoteDocumentHeader {
   quote_number: string;
   quote_date: string;
   customer_name: string | null;
@@ -234,6 +245,9 @@ export interface ExportQuotePayload {
    */
   without_quantity_and_notes?: boolean;
   total_cents: number;
+}
+
+export interface ExportQuotePayload extends QuoteDocumentHeader {
   items: Array<{
     product_name: string;
     product_image_path: string | null;
@@ -351,20 +365,44 @@ export function metadataColumns(
   });
 }
 
-export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Buffer> {
+/**
+ * A quote document once it is opened: the page it draws on, the header every page carries, and
+ * the block the footer note reserves at the foot of each page.
+ *
+ * Both kinds of quote open this way and close the same way, so the two documents differ in the
+ * table they print and in nothing else — the fonts, the band, the margins, the totals bar, the
+ * warranty note and the signatures are the ones the customer already knows (ADR-0021).
+ */
+export interface QuoteSheet {
+  doc: PDFKit.PDFDocument;
+  /** Stamped on the first page and on each continuation page alike. */
+  header: { title: string; identifier: string };
+  footerNote: FooterNoteLayout;
+  /** Where every page's content has to stop: the block the footer note keeps free. */
+  contentBottom: number;
+}
+
+/**
+ * Opens a quote document: the page, the header every page carries — its identifier slot holding
+ * the Quote Number, the one value the quote is known by, or `DRAFT` where it has none — and the
+ * metadata card under the band.
+ *
+ * Returns the sheet, and where the table it is about to print starts: directly under the card.
+ */
+export function openQuoteSheet(quote: QuoteDocumentHeader): { sheet: QuoteSheet; y: number } {
   const doc = createDocument();
   // The footer note closes the document, so it is drawn on the last page only — and which
   // page that is is known only once every Line is placed. Every page therefore keeps the
   // note's block free: no row, totalling bar or payment note is fitted past `contentBottom`,
   // and the signature block is anchored above the note from `footerNote.top`.
   const footerNote = footerNoteLayout(doc, FOOTER_NOTE);
-  const contentBottom = footerNote.contentBottom;
-  // The header every page carries: its identifier slot takes the Quote Number, the one value
-  // the quote is known by — a draft has none and prints `DRAFT` there. `finishDocument` stamps
-  // it on the first page and on each continuation page alike, so the builder only declares it.
-  const header = {
-    title: HEADER_TITLE,
-    identifier: quote.quote_number,
+  const sheet: QuoteSheet = {
+    doc,
+    // The header every page carries: its identifier slot takes the Quote Number, the one value
+    // the quote is known by — a draft has none and prints `DRAFT` there.
+    header: { title: HEADER_TITLE, identifier: quote.quote_number },
+    footerNote,
+    contentBottom: footerNote.contentBottom,
   };
   let y = documentContentTop;
 
@@ -431,6 +469,14 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
 
   y += cardH + METADATA_GAP;
 
+  return { sheet, y };
+}
+
+export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Buffer> {
+  const { sheet, y: tableTop } = openQuoteSheet(quote);
+  const { doc, contentBottom } = sheet;
+  let y = tableTop;
+
   // ------------------------------------------------------------------
   // The table: the shared head and hairlines at the quote's own tighter inset. The columns
   // are the ones the quote has always printed.
@@ -452,9 +498,6 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
    */
   const chargedCents = (it: ExportQuotePayload['items'][number]): number =>
     isComponent(it) && it.in_total === 0 ? 0 : it.line_total_cents;
-
-  /** What a Component's Total Price cell reads when its cost came inside its Product's price. */
-  const IN_TOTAL_ABSENT = 'incl.';
 
   /** A Component's amount as its line prints it: its figure, or the word that stands in it. */
   const componentAmountText = (it: ExportQuotePayload['items'][number]): string =>
@@ -648,13 +691,14 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
    * a reader compares them from the last digit back. Left edges alone would let a short amount
    * run out short of the rest.
    */
-  doc.font(documentFonts.mono).fontSize(documentSizes.money);
-  const widestFigure = totalPriceFigures.reduce((widest, cents) => {
-    const { symbol, digits } = splitCAD(formatCAD(cents));
-    return Math.max(widest, doc.widthOfString(symbol) + MONEY_SYMBOL_GAP + doc.widthOfString(digits));
-  }, 0);
-  const totalFigureRight =
-    cols[5].x + documentInsets.cellDense + (cols[5].w - PAD_X + widestFigure) / 2;
+  const totalFigureRight = moneyColumnRightEdge(
+    cols[5],
+    widestFigureWidth(
+      doc,
+      totalPriceFigures.map((cents) => ({ cents }))
+    ),
+    PAD_X
+  );
 
   /**
    * Where the bar's block ends: on the edge the Total Price column's figures end on, so the
@@ -1047,7 +1091,27 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     summary: [itemCount, unitTotalsText].filter(Boolean).join('  ·  '),
     lines: barLines,
   };
-  const totals = drawTotalsBar(doc, bar, y, contentBottom, { amountRight: totalsRight });
+  return closeQuoteSheet(sheet, bar, { top: y, amountRight: totalsRight });
+}
+
+/**
+ * Closes a quote document, from the totals bar that sums its table to the warranty note it ends
+ * on: the Senior Discount's percentage and reduced amount beneath the Grand Total when one was
+ * agreed, the payment note that belongs directly under the bar, the two signature rules at the
+ * foot of their page, and the note the document ends on.
+ *
+ * The bar arrives whole: the table reserved its room above with its last row, so no page break
+ * can separate a total from the lines it sums.
+ */
+export async function closeQuoteSheet(
+  sheet: QuoteSheet,
+  bar: DocumentTotalsBar,
+  layout: { top: number; amountRight: number }
+): Promise<Buffer> {
+  const { doc, footerNote, contentBottom } = sheet;
+  const totals = drawTotalsBar(doc, bar, layout.top, contentBottom, {
+    amountRight: layout.amountRight,
+  });
 
   // ------------------------------------------------------------------
   // The closing block, in the two parts it has: the payment note, which belongs directly under
@@ -1116,5 +1180,5 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       oblique: true,
     });
 
-  return finishDocument(doc, { header, footerNote: FOOTER_NOTE });
+  return finishDocument(doc, { header: sheet.header, footerNote: FOOTER_NOTE });
 }

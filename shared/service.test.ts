@@ -7,6 +7,7 @@ import {
   parseServiceUnit,
   serviceAmountLabel,
   serviceAmountLines,
+  serviceLinePriceText,
   serviceStatus,
   serviceStatusLabel,
   serviceTypeLabel,
@@ -208,5 +209,19 @@ describe("a Service's amount in words", () => {
     expect(serviceAmountLabel(service({ unit: 'sf', price_cents: null, charges: [] }))).toBe(
       'No price yet'
     );
+  });
+});
+
+describe("a Service Line's Price, as the screen and the document write it", () => {
+  it('follows the amount with the measure the Service charges by', () => {
+    expect(serviceLinePriceText(25_000, 'ea')).toBe('$250.00/ea');
+    expect(serviceLinePriceText(34_000, 'wh')).toBe('$340.00/wh');
+    expect(serviceLinePriceText(0, 'ea')).toBe('$0.00/ea');
+  });
+
+  it('prints the amount alone where a record names no measure', () => {
+    // A Service is never Fixed Price, so the measure is always there; a row read from an older
+    // record without one still states its money rather than trailing a slash into nothing.
+    expect(serviceLinePriceText(25_000, null)).toBe('$250.00');
   });
 });

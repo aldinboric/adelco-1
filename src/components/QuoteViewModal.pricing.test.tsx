@@ -339,12 +339,12 @@ describe('the Issued Quote window, priced in Each', () => {
     expect(dialog.textContent).not.toContain('(-');
   });
 
-  it('closes the doors a Service Quote cannot walk through yet', () => {
+  it('offers a Service Quote its document, and keeps the copy shut until it can re-price one', () => {
     renderQuote(issuedServiceQuote());
 
-    // The Service document and the copy arrive with their own tickets, so the window does not
-    // offer a button that would be refused.
-    expect(screen.queryByRole('button', { name: /export pdf/i })).toBeNull();
+    // The Service document now prints its own table, so the window offers it. A copy has to
+    // re-resolve a Service's Charge, so that door still says nothing it cannot do.
+    expect(screen.getByRole('button', { name: /export pdf/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /copy to new quote/i })).toBeNull();
   });
 });

@@ -156,7 +156,12 @@ export interface PriceWords {
   suffix: string;
 }
 
-export function priceWords(unit: ProductUnit): PriceWords {
+/**
+ * How a Price is written for a Line sold in that measure: as a label, and after a figure. A
+ * Service's Each and Worker-hour are read here too, since a Service Line's amount is written
+ * the same way a Product's is.
+ */
+export function priceWords(unit: QuoteLineUnit): PriceWords {
   if (unit === null) return { label: 'Price', suffix: '' };
   const { symbol } = UNIT_WORDS[unit];
   return { label: `Price per ${symbol}`, suffix: `/${symbol}` };

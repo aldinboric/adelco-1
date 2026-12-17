@@ -715,6 +715,23 @@ export function drawInlineRuns(
 }
 
 // ---------------------------------------------------------------------------
+// The words a document prints where a figure or a colour would be
+// ---------------------------------------------------------------------------
+
+/**
+ * What a row prints where it has no Color to square (ADR-0009): a dash, because an empty cell
+ * would read as a missing swatch.
+ */
+export const NO_COLOR = '—';
+
+/**
+ * What a row's Total Price reads when its cost came inside the amount above it — a Product's
+ * Component, or a good a Service's amount already covers (GLOSSARY: Include in Price). The word
+ * takes the figure's place, so the column still sums to the total beneath it.
+ */
+export const IN_TOTAL_ABSENT = 'incl.';
+
+// ---------------------------------------------------------------------------
 // Cell images
 // ---------------------------------------------------------------------------
 
@@ -767,6 +784,39 @@ export function centredTileColumn(
   const textW = Math.min(available, widest + 0.5);
   const tileX = column.x + Math.max(inset, (column.w - (tile.width + tile.gap + textW)) / 2);
   return { tileX, textX: tileX + tile.width + tile.gap, textW };
+}
+
+/**
+ * Where a money column's figures end: the right edge of the widest figure the column prints,
+ * the column centring its block of figures in its own width. A Line's own figure and the totals
+ * bar's beneath the table both end on that one edge, so a reader compares them from the last
+ * digit back rather than from the first one forward.
+ */
+export function moneyColumnRightEdge(
+  column: DocumentColumn,
+  widestFigure: number,
+  padX: number
+): number {
+  return column.x + documentInsets.cellDense + (column.w - padX + widestFigure) / 2;
+}
+
+/**
+ * The room the widest of a column's figures takes: its currency symbol, the hair it keeps off
+ * its digits, and the digits themselves. Each figure is measured at the size it prints at, so a
+ * document whose rows step down in size still fits the column to a row that is not the first.
+ */
+export function widestFigureWidth(
+  doc: PDFKit.PDFDocument,
+  figures: ReadonlyArray<{ cents: number; size?: number }>
+): number {
+  return figures.reduce((widest, figure) => {
+    doc.font(documentFonts.mono).fontSize(figure.size ?? documentSizes.money);
+    const { symbol, digits } = splitCAD(formatCAD(figure.cents));
+    return Math.max(
+      widest,
+      doc.widthOfString(symbol) + documentMoney.symbolGap + doc.widthOfString(digits)
+    );
+  }, 0);
 }
 
 /**
@@ -1212,7 +1262,25 @@ export function drawComponentBlock(
   topY: number,
   lines: number
 ): number {
-  const height = componentBlockHeight(lines);
+  return drawNestedBlock(doc, topY, componentBlockHeight(lines));
+}
+
+/**
+ * The block any row's own rows share, at the height its caller measured for them: the tint
+ * across the table's width, the brand rule down its left edge, the frame's two sides and one
+ * hairline closing it underneath.
+ *
+ * A Product's Components use it, and so do the goods beneath a Service, whose rows stand at
+ * three levels and so take three heights. Whatever the rows are, the block is one piece: the
+ * rows inside it belong to the row above, not to the table's columns.
+ *
+ * Returns the height it took, so the caller advances past it.
+ */
+export function drawNestedBlock(
+  doc: PDFKit.PDFDocument,
+  topY: number,
+  height: number
+): number {
   if (height === 0) return 0;
 
   const left = documentPage.margin;

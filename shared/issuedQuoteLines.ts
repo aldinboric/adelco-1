@@ -36,3 +36,14 @@ export function issuedQuoteLines<T extends ArchivedLine>(
     .filter((item) => item.parent_item_id === null || !known.has(item.parent_item_id))
     .map((item) => ({ item, components: componentsByParent.get(item.id) ?? [] }));
 }
+
+/**
+ * How deep an archived row stands on the document it prints on: a Service Line at the first
+ * level, a good the work uses beneath it, and that good's own part a level below that. A row's
+ * kind says whether it opens a Service, and its parent link whether it sits beneath anything —
+ * so a good whose parent is gone is still drawn as a good rather than promoted to a Service.
+ */
+export function archivedLineLevel(line: ArchivedLine & { kind: 'product' | 'service' }): number {
+  if (line.kind === 'service') return 0;
+  return line.parent_item_id === null ? 1 : 2;
+}

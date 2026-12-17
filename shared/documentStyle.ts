@@ -165,6 +165,14 @@ export const documentInsets = {
   cellText: 4,
 } as const;
 
+/**
+ * The room a cell's own text keeps inside its column, both sides: the inset, reserved twice.
+ * A column is fitted with it and its text drawn inside it, so the two always agree.
+ */
+export function cellPadX(): number {
+  return documentInsets.cellDense * 2;
+}
+
 /** Extra letter spacing for the uppercase roles, in points. */
 export const documentTracking = {
   eyebrow: 0.6,
@@ -306,6 +314,67 @@ export const documentComponentBlock = {
  */
 export function componentBlockHeight(lines: number): number {
   return lines === 0 ? 0 : documentComponentBlock.padY * 2 + lines * documentComponentBlock.rowHeight;
+}
+
+/**
+ * The goods beneath a Service stand three levels deep, and their size is what says so: the
+ * Service Line at 100%, a Product beneath it at 85%, a Component of that Product at 70%. No
+ * level below the first has a column of its own, so a level's words, its figures and the air
+ * around them all take that level's step — nothing else carries the hierarchy.
+ *
+ * Nothing here is called a tier: a tier is what the glossary calls a Charge's band of work,
+ * and these are levels of nesting.
+ */
+export const documentNestedLevels = {
+  /** The scale each level prints at, the Service Line's own first. */
+  scales: [1, 0.85, 0.7],
+  /** The height one line of a level takes, before its scale. */
+  lineHeight: 15,
+  /** Air above a level's first line and under its last, before its scale. */
+  padY: 4.5,
+  /** How far a level indents its name past the one above it. */
+  indent: 9,
+  /** Between a name and the spec beside it, and between a colour square and its name. */
+  gap: 4,
+  /** The square a nested row prints its Color as, before its scale. */
+  swatchSize: 6,
+  /**
+   * The least room a spec is given beside a name before the name takes the line on its own: a
+   * spec cut to less than this says nothing a reader could use.
+   */
+  specMinWidth: 30,
+} as const;
+
+/** The deepest level a quote prints: the Service Line, a Product, and a Component of it. */
+const DEEPEST_LEVEL = documentNestedLevels.scales.length - 1;
+
+/**
+ * The scale a level prints at. A level deeper than the block carries is drawn at its deepest
+ * one rather than at a size nobody declared, so a document never invents a fourth level.
+ */
+export function nestedLevelScale(level: number): number {
+  const clamped = Math.min(Math.max(Math.round(level), 0), DEEPEST_LEVEL);
+  return documentNestedLevels.scales[clamped];
+}
+
+/** A size at a level: the Service Line's own size, stepped down by `nestedLevelScale`. */
+export function nestedLevelSize(size: number, level: number): number {
+  return Math.round(size * nestedLevelScale(level) * 100) / 100;
+}
+
+/** The height one row of a level takes for the lines it holds. */
+export function nestedRowHeight(level: number, lines: number): number {
+  return (
+    documentNestedLevels.padY * 2 +
+    Math.max(1, lines) * documentNestedLevels.lineHeight * nestedLevelScale(level)
+  );
+}
+
+/** The block's height for the rows beneath a Service, each row at its own level's height. */
+export function nestedBlockHeight(rowHeights: readonly number[]): number {
+  return rowHeights.length === 0
+    ? 0
+    : documentNestedLevels.padY * 2 + rowHeights.reduce((sum, height) => sum + height, 0);
 }
 
 /**

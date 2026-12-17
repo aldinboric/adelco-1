@@ -2,13 +2,8 @@ import { type Request, type Response, Router } from 'express';
 import { DOWN_PAYMENT_PCTS } from '../../shared/downPayment.ts';
 import { todayIsoDate } from '../../shared/format.ts';
 import { SENIOR_DISCOUNT_PCTS } from '../../shared/seniorDiscount.ts';
-import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
-import {
-  copiedKindRefusal,
-  parsePrintedQuoteKind,
-  printedKindRefusal,
-  type QuoteKind,
-} from '../../shared/quoteKind.ts';
+import { archivedLineLevel, issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
+import { copiedKindRefusal } from '../../shared/quoteKind.ts';
 import { offeredColors, quotableColors } from '../../shared/productColor.ts';
 import { productStatus } from '../../shared/preview.ts';
 import { resolveCopiedSize } from '../../shared/size.ts';
@@ -27,7 +22,14 @@ import {
   type MetalProductRow,
   removeImageFileIfUnused,
 } from '../db.ts';
-import { buildSingleQuotePdf, type ExportQuotePayload, sendExport } from '../exports.ts';
+import {
+  buildServiceQuotePdf,
+  buildSingleQuotePdf,
+  sendExport,
+  type ExportQuotePayload,
+  type ExportServiceQuotePayload,
+  type QuoteDocumentHeader,
+} from '../exports.ts';
 import {
   parseIsoDate,
   parseOptionalCustomerAddress,
@@ -108,36 +110,79 @@ function queryIssuedQuotes(query: Request['query']): IssuedQuoteRow[] {
 }
 
 /**
- * The printed kind a draft payload names. Both tables exist, but the Service document arrives
- * with its own ticket, so a draft export refuses the kind it cannot lay out rather than
- * printing a Service Quote's rows through a Product's columns.
+ * What a draft's document states above its table, whichever kind of table it prints: the header
+ * both quote documents wear, less the two values only the document itself supplies — a draft
+ * prints `DRAFT` where an issued quote prints its number, and its Grand Total is the sum of the
+ * rows it just priced. Read here once, so the two payloads cannot read the same form two ways.
  */
-function printedQuoteKindFromPayload(raw: unknown): QuoteKind {
-  const parsed = parsePrintedQuoteKind(raw);
-  if (!parsed.ok) throw new ValidationError(parsed.error);
-  return parsed.kind;
+type DraftQuoteHeader = Omit<QuoteDocumentHeader, 'quote_number' | 'total_cents'>;
+
+function draftQuoteHeader(body: Record<string, unknown>): DraftQuoteHeader {
+  return {
+    quote_date: parseIsoDate(body.quote_date),
+    customer_name: parseOptionalCustomerName(body.customer_name),
+    customer_address: parseOptionalCustomerAddress(body.customer_address),
+    seller_name: parseOptionalSellerName(body.seller_name),
+    down_payment_pct: parseOptionalPct(body.down_payment_pct, DOWN_PAYMENT_PCTS, 'Down Payment'),
+    senior_discount_pct: parseOptionalPct(
+      body.senior_discount_pct,
+      SENIOR_DISCOUNT_PCTS,
+      'Senior Discount'
+    ),
+    // A quote that records no quantity and no note is exported as one: nothing on its Lines is
+    // priced, and the document prints its Quantity, Notes and Total Price columns empty.
+    without_quantity_and_notes:
+      body.without_quantity_and_notes === true || body.without_quantity_and_notes === 'true',
+  };
 }
 
-function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuotePayload {
-  const kind = printedQuoteKindFromPayload(body.kind);
-  const quoteDate = parseIsoDate(body.quote_date);
-  const customerName = parseOptionalCustomerName(body.customer_name);
-  const customerAddress = parseOptionalCustomerAddress(body.customer_address);
-  const sellerName = parseOptionalSellerName(body.seller_name);
-  const downPaymentPct = parseOptionalPct(body.down_payment_pct, DOWN_PAYMENT_PCTS, 'Down Payment');
-  const seniorDiscountPct = parseOptionalPct(
-    body.senior_discount_pct,
-    SENIOR_DISCOUNT_PCTS,
-    'Senior Discount'
-  );
-  // A quote that records no quantity and no note is exported as one: nothing on its Lines is
-  // priced, and the document prints its Quantity, Notes and Total Price columns empty.
-  const withoutQuantityAndNotes =
-    body.without_quantity_and_notes === true || body.without_quantity_and_notes === 'true';
+/** A draft Service Quote's document, built from the rows the form is holding. */
+function buildDraftServicePayloadForExport(
+  body: Record<string, unknown>,
+  header: DraftQuoteHeader
+): ExportServiceQuotePayload {
+  const { items, totalCents } = validateAndBuildServiceQuoteLines(body.items, {
+    requireAvailable: false,
+    withoutQuantityAndNotes: header.without_quantity_and_notes,
+  });
+
+  return {
+    quote_number: 'DRAFT',
+    quote_date: header.quote_date,
+    customer_name: header.customer_name,
+    customer_address: header.customer_address,
+    seller_name: header.seller_name,
+    down_payment_pct: header.down_payment_pct,
+    senior_discount_pct: header.senior_discount_pct,
+    without_quantity_and_notes: header.without_quantity_and_notes,
+    total_cents: totalCents,
+    // A Service Line is one row, wherever it is read from: the goods a job uses hang beneath it
+    // and arrive with the ticket that nests them. An Each Service's amount is its Price, so
+    // there is no range to print under it.
+    items: items.map((line) => ({
+      product_name: line.service_name,
+      product_image_path: line.service_image_path,
+      service_type: line.service_type,
+      unit: line.unit,
+      service_price_cents: line.price_cents,
+      service_range: null,
+      quantity: line.quantity,
+      note: line.note,
+      line_total_cents: line.line_total_cents,
+      depth: 0,
+      in_total: 1,
+    })),
+  };
+}
+
+function buildDraftPayloadForExport(
+  body: Record<string, unknown>,
+  header: DraftQuoteHeader
+): ExportQuotePayload {
   const { items, totalCents } = validateAndBuildQuoteLines(body.items, {
     requireAvailable: false,
-    withoutQuantityAndNotes,
-    kind,
+    withoutQuantityAndNotes: header.without_quantity_and_notes,
+    kind: 'product',
   });
 
   // The draft document prints the same two-level table the issued one does: each Line's
@@ -155,13 +200,13 @@ function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuoteP
 
   return {
     quote_number: 'DRAFT',
-    quote_date: quoteDate,
-    customer_name: customerName,
-    customer_address: customerAddress,
-    seller_name: sellerName,
-    down_payment_pct: downPaymentPct,
-    senior_discount_pct: seniorDiscountPct,
-    without_quantity_and_notes: withoutQuantityAndNotes,
+    quote_date: header.quote_date,
+    customer_name: header.customer_name,
+    customer_address: header.customer_address,
+    seller_name: header.seller_name,
+    down_payment_pct: header.down_payment_pct,
+    senior_discount_pct: header.senior_discount_pct,
+    without_quantity_and_notes: header.without_quantity_and_notes,
     total_cents: totalCents,
     items: rows,
   };
@@ -177,8 +222,15 @@ export function createQuoteRouter(): Router {
     requirePermission('customer_quote', 'exports'),
     async (req: Request, res: Response) => {
       try {
-        const payload = buildDraftPayloadForExport(req.body ?? {});
-        const buf = await buildSingleQuotePdf(payload);
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        // The kind the payload names is the table its document prints: one shape of row per
+        // document, so a Service Quote is never laid out through a Product's columns (ADR-0021).
+        const kind = quoteKindFromPayload(body.kind);
+        const header = draftQuoteHeader(body);
+        const buf =
+          kind === 'service'
+            ? await buildServiceQuotePdf(buildDraftServicePayloadForExport(body, header))
+            : await buildSingleQuotePdf(buildDraftPayloadForExport(body, header));
         sendBufferDownload(res, 'application/pdf', 'AdelCo-Draft-Quote.pdf', buf);
       } catch (err) {
         res.status(400).json({ error: errorMessageOrLog(err, 'Export failed.', 'Draft quote PDF export failed:') });
@@ -646,16 +698,9 @@ export function createQuoteRouter(): Router {
         return;
       }
       const { quote, items } = found;
-      // A Service Quote's document arrives with its own ticket, so the door that prints one is
-      // closed here in the words that say which kind it prints (ADR-0023, ADR-0021).
-      if (items.some((row) => row.kind === 'service')) {
-        res.status(400).json({ error: printedKindRefusal('service') });
-        return;
-      }
-      const productItems = items.filter(
-        (row): row is IssuedQuoteProductItemRow => row.kind === 'product'
-      );
-      const payload: ExportQuotePayload = {
+      // One kind of row per quote, and each kind has a document of its own (ADR-0021): the
+      // archive names the kind, so the door that prints one knows which table to lay out.
+      const payloadHeader = {
         quote_number: quote.quote_number,
         quote_date: quote.quote_date,
         customer_name: quote.customer_name,
@@ -664,6 +709,44 @@ export function createQuoteRouter(): Router {
         down_payment_pct: quote.down_payment_pct ?? null,
         senior_discount_pct: quote.senior_discount_pct ?? null,
         total_cents: quote.total_cents,
+      };
+      if (items.some((row) => row.kind === 'service')) {
+        const payload: ExportServiceQuotePayload = {
+          ...payloadHeader,
+          // Every row the archive kept, at the level its own kind and parent link put it: the
+          // Services it opened, and the goods they carried. Nothing is dropped, so a good whose
+          // Service is gone still prints where it was sold. An Each Service's amount is its
+          // Price and holds no Charges, so no range prints under it.
+          items: items.map((row) => ({
+            product_name: row.product_name,
+            product_image_path: row.product_image_path,
+            service_type: row.service_type,
+            unit: row.unit,
+            service_price_cents: row.service_price_cents,
+            service_range: null,
+            quantity: row.quantity,
+            note: row.note,
+            line_total_cents: row.line_total_cents,
+            depth: archivedLineLevel(row),
+            in_total: row.in_total,
+            material_type: row.material_type,
+            width_in: row.width_in,
+            gauge: row.gauge,
+            length_ft: row.length_ft,
+            color_name: row.color_name,
+            color_hex: row.color_hex,
+          })),
+        };
+        void sendExport(res, 'application/pdf', `AdelCo-Quote-${quote.quote_number}.pdf`, () =>
+          buildServiceQuotePdf(payload)
+        );
+        return;
+      }
+      const productItems = items.filter(
+        (row): row is IssuedQuoteProductItemRow => row.kind === 'product'
+      );
+      const payload: ExportQuotePayload = {
+        ...payloadHeader,
         // The snapshot keeps every Component beneath the Line that carried it, charged or not;
         // the document prints the tree it stored (ADR-0006).
         items: productItems.map((row) => ({ ...row, component: row.parent_item_id !== null })),

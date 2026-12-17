@@ -23,27 +23,15 @@ export const DEFAULT_QUOTE_KIND: QuoteKind = 'product';
 export const SUPPORTED_QUOTE_KINDS: readonly QuoteKind[] = ['product', 'service'];
 
 /**
- * The kinds this build prints. Both tables exist, but only the Product Quote has a document so
- * far — the seven-column Service document arrives with the ticket that draws it — so the doors
- * that print read the kind through this list and refuse the one they cannot lay out.
- */
-export const PRINTED_QUOTE_KINDS: readonly QuoteKind[] = ['product'];
-
-/**
  * The kinds this build copies. A Product Quote re-resolves its Products from the catalog; a
- * Service Quote has to re-resolve a Service and, in time, the Charge it was sold at, which
- * arrives with its own ticket — so the door that copies refuses it until then.
+ * Service Quote has to re-resolve a Service and the Charge it was sold at, which arrives with
+ * its own ticket — so the door that copies refuses it until then.
  */
 export const COPIED_QUOTE_KINDS: readonly QuoteKind[] = ['product'];
 
 /** The kinds of these, named in a sentence: `Product Quotes only`, and so on. */
 function kindsOnly(kinds: readonly QuoteKind[]): string {
   return `${kinds.map((kind) => `${QUOTE_KIND_WORDS[kind]}s`).join(', ')} only`;
-}
-
-/** Why a kind cannot be printed yet, in the words that name the kind this build does print. */
-export function printedKindRefusal(kind: QuoteKind): string {
-  return `This build prints ${kindsOnly(PRINTED_QUOTE_KINDS)}, so a ${QUOTE_KIND_WORDS[kind]} has no document yet.`;
 }
 
 /** Why a kind cannot be copied yet, in the words that name the kind this build does copy. */
@@ -93,21 +81,6 @@ export function parseQuoteKind(
     };
   }
   return { ok: true, kind: named };
-}
-
-/**
- * The kind a door that prints was handed: a blank is the product kind, as everywhere else, and a
- * kind this build has no document for is refused in the words that say which it does print.
- */
-export function parsePrintedQuoteKind(
-  raw: unknown
-): { ok: true; kind: QuoteKind } | { ok: false; error: string } {
-  const parsed = parseQuoteKind(raw);
-  if (!parsed.ok) return parsed;
-  if (!PRINTED_QUOTE_KINDS.includes(parsed.kind)) {
-    return { ok: false, error: printedKindRefusal(parsed.kind) };
-  }
-  return parsed;
 }
 
 /**

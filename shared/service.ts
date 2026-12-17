@@ -6,7 +6,7 @@
 import { chargeScheduleLines, type ChargeInput } from './charge.ts';
 import { formatCAD } from './format.ts';
 import { productStatusLabel } from './preview.ts';
-import { UNIT_WORDS, type ServiceUnit } from './unit.ts';
+import { priceWords, UNIT_WORDS, type QuoteLineUnit, type ServiceUnit } from './unit.ts';
 
 /** What a Service's amount already contains: the workers and the products, or a worker's time. */
 export type ServiceType = 'inclusive' | 'labor';
@@ -170,4 +170,15 @@ export const SERVICE_PRICE_LABEL = 'Price';
 /** What follows the amount in that field, so the figure says what it is per: `/ea`. */
 export function servicePriceSuffix(unit: ServiceUnit): string {
   return `/${UNIT_WORDS[unit].symbol}`;
+}
+
+/**
+ * A Service Line's Price as the screen and the document both write it: the amount the Line
+ * bills per unit, followed by the measure its Service charges by — `$250.00/ea`. One reading,
+ * so the figure the seller watched and the figure the customer reads are the same words. A
+ * Service is never Fixed Price, so the measure is always there; a Line read from a record that
+ * names none still prints its amount alone rather than trailing a slash.
+ */
+export function serviceLinePriceText(priceCents: number, unit: QuoteLineUnit): string {
+  return `${formatCAD(priceCents)}${priceWords(unit).suffix}`;
 }

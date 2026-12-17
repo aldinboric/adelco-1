@@ -1234,9 +1234,7 @@ export function CustomerQuoteView({
                   <RotateCcw className="h-3.5 w-3.5" />
                   Clear Draft
                 </button>
-                {/* A Service Quote's document arrives with its own ticket, so the card does not
-                    offer one it cannot lay out. */}
-                {canExport && !isServiceQuote && (
+                {canExport && (
                   <button
                     type="button"
                     disabled={exporting}

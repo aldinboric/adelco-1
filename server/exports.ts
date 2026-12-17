@@ -30,10 +30,27 @@ export { buildServicesPdf } from './pdfServicesCatalog.ts';
 
 // ----------------------------------------------------------------------------
 // 4. SINGLE QUOTE (DRAFT OR ISSUED) — drawn by pdfQuote.ts on the shared document
-//    style. The same builder renders a draft export and an issued quote.
+//    style. The same builder renders a draft export and an issued quote, and the
+//    sheet both kinds of quote open on is the one pdfQuote.ts declares.
 // ----------------------------------------------------------------------------
 
-export { buildSingleQuotePdf, type ExportQuotePayload } from './pdfQuote.ts';
+export {
+  buildSingleQuotePdf,
+  type ExportQuotePayload,
+  type QuoteDocumentHeader,
+} from './pdfQuote.ts';
+
+// ----------------------------------------------------------------------------
+// 5. SINGLE SERVICE QUOTE (DRAFT OR ISSUED) — drawn by pdfServiceQuote.ts on the
+//    same sheet: the seven columns a Service Line answers to, with the goods the
+//    work uses under it.
+// ----------------------------------------------------------------------------
+
+export {
+  buildServiceQuotePdf,
+  type ExportServiceQuoteItem,
+  type ExportServiceQuotePayload,
+} from './pdfServiceQuote.ts';
 
 /**
  * Runs an async export builder and hands the document to the browser as a download.

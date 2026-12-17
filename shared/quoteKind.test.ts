@@ -1,21 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
+  COPIED_QUOTE_KINDS,
+  copiedKindRefusal,
   isQuoteKind,
   lineKindRefusal,
-  parsePrintedQuoteKind,
   parseQuoteKind,
-  PRINTED_QUOTE_KINDS,
   QUOTE_KINDS,
   SUPPORTED_QUOTE_KINDS,
 } from './quoteKind.ts';
 
 describe('the kind of a Customer Quote', () => {
-  it('is one of two, and this build makes both while it prints the product one alone', () => {
-    // The two kinds are the two buttons in the empty state, and both tables exist. The Service
-    // document is the ticket after this one, so the doors that print stay closed to it.
+  it('is one of two, both of which this build makes and prints while it copies one', () => {
+    // The two kinds are the two buttons in the empty state, both tables exist, and each has a
+    // document of its own. A copy re-resolves a Charge, so that door is still closed to one.
     expect(QUOTE_KINDS).toEqual(['product', 'service']);
     expect(SUPPORTED_QUOTE_KINDS).toEqual(['product', 'service']);
-    expect(PRINTED_QUOTE_KINDS).toEqual(['product']);
+    expect(COPIED_QUOTE_KINDS).toEqual(['product']);
     expect(isQuoteKind('product')).toBe(true);
     expect(isQuoteKind('service')).toBe(true);
     expect(isQuoteKind('both')).toBe(false);
@@ -37,17 +37,10 @@ describe('the kind of a Customer Quote', () => {
     expect(parseQuoteKind(' service ')).toEqual({ ok: true, kind: 'service' });
   });
 
-  it('refuses to print a Service Quote, saying which kind the build prints', () => {
-    // Nothing is inferred from a blank: a door that prints reads the kind it was given.
-    expect(parsePrintedQuoteKind('product')).toEqual({ ok: true, kind: 'product' });
-    expect(parsePrintedQuoteKind(undefined)).toEqual({ ok: true, kind: 'product' });
-
-    const refused = parsePrintedQuoteKind('service');
-    expect(refused.ok).toBe(false);
-    if (refused.ok) return;
-    // A seller is told what the build can do, not merely that it said no.
-    expect(refused.error).toBe(
-      'This build prints Product Quotes only, so a Service Quote has no document yet.'
+  it('refuses to copy a Service Quote, saying which kind the build copies', () => {
+    // Copying re-resolves a Service's Charge, which is the ticket after this one.
+    expect(copiedKindRefusal('service')).toBe(
+      'This build copies Product Quotes only, so a Service Quote cannot be copied yet.'
     );
   });
 

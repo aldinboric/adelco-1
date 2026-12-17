@@ -8,19 +8,8 @@ import {
 } from 'lucide-react';
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { DOWN_PAYMENT_PCTS, formatDownPaymentPct } from '../../shared/downPayment.ts';
-import { lineTotalCents } from '../../shared/lineTotal.ts';
-import {
-  noAvailableColorsReason,
-  offeredColors,
-  offersNoAvailableColors,
-  quotableColors,
-} from '../../shared/productColor.ts';
-import { isPreview, isQuotableProduct, productStatus } from '../../shared/preview.ts';
-import {
-  REPEATED_COMPONENT_REASON,
-  componentRowReason,
-  repeatedComponentRowIndex,
-} from '../../shared/quoteComponents.ts';
+import { offeredColors, quotableColors } from '../../shared/productColor.ts';
+import { isQuotableProduct } from '../../shared/preview.ts';
 import { DEFAULT_QUOTE_KIND, QUOTE_KIND_WORDS } from '../../shared/quoteKind.ts';
 import {
   isQuotableService,
@@ -34,99 +23,50 @@ import {
   serviceLineCountKind,
   serviceLineTotalCents,
 } from '../../shared/serviceLine.ts';
+import { goodBilledCents, withIncludeInPrice } from '../../shared/serviceGoods.ts';
 import {
   SENIOR_DISCOUNT_PCTS,
   formatSeniorDiscountPct,
   seniorDiscountLines,
 } from '../../shared/seniorDiscount.ts';
-import { noSizeResolution, resolvePricePerLfCents } from '../../shared/size.ts';
+import { noSizeResolution } from '../../shared/size.ts';
 import { footerQuantityLines } from '../../shared/quoteFooter.ts';
 import {
   formatQuantityTotals,
   NO_QUANTITY,
-  productUnit,
   UNIT_WORDS,
 } from '../../shared/unit.ts';
 import type {
   IssuedQuoteDetail,
   MetalColor,
   MetalProduct,
-  ProductMaterial,
-  ProductMaterialSize,
   QuoteDraftComponent,
   QuoteDraftProductLine,
+  QuoteDraftServiceGood,
   QuoteDraftServiceLine,
   QuoteDraftState,
   QuoteKind,
   QuotePayload,
   QuotePayloadLine,
+  QuotePayloadServiceGood,
   Service,
 } from '../types';
 import { apiFetch } from '../utils/api';
-import { componentNameLabel } from '../utils/components';
 import { downloadBlobResponse, formatCAD, splitCAD } from '../utils/format';
+import { computeProductRows, productRowRefusal, type ProductRowCatalog } from '../utils/productRows';
 import { pickerWidthFloors } from '../utils/quotePickerWidths';
 import { SECOND_LINE } from '../utils/secondLine';
 import {
   SERVICE_TABLE_COLUMNS,
+  mergedServiceRowGrid,
+  mergedServiceRowSpan,
   serviceColumnShown,
 } from '../utils/serviceTableColumns';
-import { ProductLineTable, type ComponentRowStatus } from './ProductLineTable';
+import { ProductLineTable } from './ProductLineTable';
 import { ProductThumbnail } from './ProductThumbnail';
 import { QuoteComponentsModal } from './QuoteComponentsModal';
-
-/**
- * The Material Type and Size a row's choices name — a Product's row or a Component's — or
- * nulls where the catalog no longer offers them. One walk, so both kinds of row read alike.
- */
-function resolveChosenSize(
-  product: MetalProduct | null,
-  materialTypeName: string,
-  sizeId: number | null
-): { material: ProductMaterial | null; size: ProductMaterialSize | null; sizes: ProductMaterialSize[] } {
-  const material = product?.materials.find((m) => m.name === materialTypeName.trim()) ?? null;
-  const sizes = material?.sizes ?? [];
-  const size = sizeId !== null ? sizes.find((s) => s.id === sizeId) ?? null : null;
-  return { material, size, sizes };
-}
-
-/**
- * Why a Component's own Product keeps it out of the quote, in the refusal's words — the same
- * reasons the Components window gives, so a row reads the same wherever it is met. A Preview
- * outranks Unavailable, exactly as the Products tab reads it.
- */
-const COMPONENT_STATUS_REFUSAL: Record<Exclude<ComponentRowStatus, 'available'>, string> = {
-  deleted: 'is no longer in the catalog - remove it in Components.',
-  undeclared:
-    'is no longer declared by this Product - declare it again in Products, or remove it in Components.',
-  preview:
-    'is a Preview, with no Material Types to price it from - complete it in Products, or remove it in Components.',
-  unavailable: 'is Unavailable - make it available again in Products, or remove it in Components.',
-  'no-colors':
-    'offers no available colors, so it cannot be quoted right now - make one of its Colors available again, or remove it in Components.',
-};
-
-/**
- * Where a Component row stands: gone from the catalog — or withheld, as a Copied Quote
- * recorded it — no longer declared by the Product carrying it, or its own Product's Status.
- * A declaration is read before the Product's own state, exactly as the Components window reads
- * it, so one row says the same thing in both places.
- */
-function componentRowStatus(
-  product: MetalProduct | null,
-  declaredByParent: boolean | null,
-  recordedIssue: QuoteDraftComponent['productIssue'],
-  colorsAllUnavailable: boolean
-): ComponentRowStatus {
-  if (product === null) return recordedIssue === 'unavailable' ? 'unavailable' : 'deleted';
-  if (declaredByParent === false) return 'undeclared';
-  const status = productStatus(product.materials, product.is_available === 1);
-  if (status !== 'available') return status;
-  // A part whose own Product offers Colors with none Available has nothing it could be sold in,
-  // so the row says so before the issue endpoint does (ADR-0013). A Copied Quote records that
-  // state as the flag it came back with, and it is read here rather than dropped.
-  return colorsAllUnavailable || recordedIssue === 'no-colors' ? 'no-colors' : 'available';
-}
+import { ServiceGoodsModal } from './ServiceGoodsModal';
+import { ServiceGoodsRows, type ServiceGoodRow } from './ServiceGoodsRows';
 
 /** How a Service table column states its figures: left for words, right for money and counts. */
 const COLUMN_ALIGN = { left: 'text-left', right: 'text-right', center: 'text-center' } as const;
@@ -188,6 +128,22 @@ function KindChoice({
   );
 }
 
+/**
+ * What one good beneath a Service adds to the Grand Total, read through the shared rule: its own
+ * amount when it is Include in Price, and each of its parts' own amounts beside it — a part
+ * counting only inside a good that does.
+ */
+function goodCents(row: ServiceGoodRow): number {
+  return goodBilledCents({
+    in_total: row.item.in_total,
+    cents: row.lineTotalCents,
+    components: row.components.map((component) => ({
+      in_total: component.inTotal,
+      cents: component.totalCents,
+    })),
+  });
+}
+
 interface CustomerQuoteViewProps {
   draft: QuoteDraftState;
   onChangeDraft: (next: QuoteDraftState) => void;
@@ -225,6 +181,10 @@ export function CustomerQuoteView({
 
   // The Product Line whose Components window is open, by rowKey; null while it is closed.
   const [componentsRowKey, setComponentsRowKey] = useState<string | null>(null);
+  // The Service Line whose goods window is open, by rowKey; null while it is closed. A Service
+  // Line's goods are added in a window of their own rather than on its row, because the row has
+  // no column for a Product's Material Type, Size or Color (ADR-0021).
+  const [goodsRowKey, setGoodsRowKey] = useState<string | null>(null);
 
   // A Product that cannot be quoted — a Preview, or one withheld from sale — never reaches the
   // picker; it becomes selectable the moment the catalog makes it available again. A Product
@@ -318,6 +278,9 @@ export function CustomerQuoteView({
       ceiling_qty: null,
       quantity_input: '',
       note_input: '',
+      // The goods a job uses join the Line through the `Products & Components` window, one
+      // chosen Product at a time (ADR-0021).
+      products: [],
     };
     onChangeDraft({
       ...draft,
@@ -343,6 +306,26 @@ export function CustomerQuoteView({
       ...draft,
       items: draft.items.map((item) =>
         item.rowKey === rowKey && item.kind === 'service' ? { ...item, ...patch } : item
+      ),
+    });
+  };
+
+  // A Service Line's goods are chosen in a window and written back as one list: the goods the
+  // window confirmed are the goods the Line carries, so a Product removed there is removed here.
+  const setServiceGoods = (rowKey: string, products: QuoteDraftServiceGood[]) => {
+    setValidationError(null);
+    updateServiceRow(rowKey, { products });
+  };
+
+  // Moving a good into or out of the price takes its parts with it: nothing inside a row that is
+  // out of the price may be in it (GLOSSARY: Include in Price).
+  const toggleGoodInTotal = (serviceRowKey: string, goodRowKey: string) => {
+    setValidationError(null);
+    const line = serviceLines.find((candidate) => candidate.rowKey === serviceRowKey);
+    if (!line) return;
+    updateServiceRow(serviceRowKey, {
+      products: line.products.map((good) =>
+        good.rowKey === goodRowKey ? withIncludeInPrice(good, !good.in_total) : good
       ),
     });
   };
@@ -390,200 +373,19 @@ export function CustomerQuoteView({
     [draft.items]
   );
 
-  // Compute live line metrics (memoized — only recompute when draft or catalogs change)
-  const computedRows = useMemo(() => productLines.map((item) => {
-    const product = item.product_id ? productById.get(item.product_id) ?? null : null;
-    const color = item.color_id ? colorById.get(item.color_id) ?? null : null;
+  // The catalog a Product row is read against: every row is priced from it, so a row whose
+  // picker changes answers for the Product just chosen.
+  const rowCatalog = useMemo<ProductRowCatalog>(
+    () => ({ productById, colorById, colors, availableColors }),
+    [productById, colorById, colors, availableColors]
+  );
 
-    const productMaterials = product?.materials ?? [];
-    const hasMaterialIssue = Boolean(
-      product && productMaterials.length > 0 && !item.material_type.trim()
-    );
-    // The Size list is exactly the selected Material Type's saved Sizes; a Size deleted
-    // from the catalog after selection is flagged, the way a deleted Color already is.
-    const {
-      material: selectedMaterial,
-      size: selectedSize,
-      sizes: materialSizes,
-    } = resolveChosenSize(product, item.material_type, item.sizeResolution.size_id);
-    const hasSizeIssue =
-      Boolean(item.sizeResolution.sizeIssue) ||
-      (item.sizeResolution.size_id !== null && selectedMaterial !== null && selectedSize === null);
-    const sizeRequired = selectedMaterial !== null && materialSizes.length > 0;
-
-    const productAvailable = Boolean(product && product.is_available === 1);
-    const productIsPreview = Boolean(product && isPreview(productMaterials));
-    const colorAvailable = Boolean(color && color.is_available === 1);
-
-    // The Colors the row may choose from are the Product's own (ADR-0009): a Product offering
-    // none asks for no Color, and one offering a few offers exactly those.
-    const colorOptions = product ? offeredColors(product, availableColors) : [];
-    const colorRequired = colorOptions.length > 0;
-    const colorOffered = Boolean(
-      color && product && colorOptions.some((option) => option.id === color.id)
-    );
-
-    // A Product that offers Colors but has none Available has nothing a Line could choose, so it
-    // cannot be quoted at all — the row reports that as the Product's issue, not as a Color to go
-    // and pick (ADR-0013).
-    const colorsAllUnavailable = product ? offersNoAvailableColors(product, colors) : false;
-
-    // A Preview has nothing to quote from, so it is never usable, however much stock it has.
-    const productUsable = productAvailable && !productIsPreview && !colorsAllUnavailable;
-    const hasProductIssue = Boolean(item.productIssue) || (item.product_id !== null && !productUsable);
-    const hasColorIssue =
-      Boolean(item.colorIssue) ||
-      (colorRequired && item.color_id !== null && !(colorAvailable && colorOffered));
-
-    // Base price comes from the shared resolver: selected Size, else Material Type,
-    // else the legacy product price (products that carry no material types).
-    const basePriceCents = resolvePricePerLfCents({
-      size: selectedSize,
-      materialType: selectedMaterial,
-      product,
-      materialTypes: productMaterials,
-    });
-    // The Product carries the money; a Color adds nothing to it (ADR-0007). A row whose
-    // Product offers no Colors is priced as soon as its Material Type and Size are chosen.
-    const colorSettled = colorRequired ? colorAvailable && colorOffered : true;
-    const pricePerUnitCents =
-      productUsable && colorSettled && basePriceCents !== null ? basePriceCents : null;
-
-    // The quantity is read in the Product's Unit: footage in feet, a count in pieces. A Product
-    // that declares no Unit is Fixed Price: its Line has no quantity at all (ADR-0011).
-    const unit = productUnit(product);
-    const parsedQuantity = Number(item.quantity_input);
-    const quantity =
-      unit === null
-        ? null
-        : Number.isFinite(parsedQuantity) && parsedQuantity > 0
-          ? parsedQuantity
-          : 0;
-
-    // The Line's money comes from the shared module the server bills from: a quantity at its
-    // Price, or the Price once when there is no quantity.
-    const lineTotal = lineTotalCents({ quantity, pricePerUnitCents });
-
-    // Each Component prices from its own Product's Material Type and Size, and is billed in
-    // its own Unit; it counts toward the Grand Total only when it is Include in Price (GLOSSARY).
-    const components = (item.components ?? []).map((component) => {
-      const componentProduct =
-        component.product_id === null ? null : productById.get(component.product_id) ?? null;
-      const componentColor = component.color_id ? colorById.get(component.color_id) ?? null : null;
-      const componentMaterials = componentProduct?.materials ?? [];
-      const {
-        material: componentMaterial,
-        size: componentSize,
-        sizes: componentSizes,
-      } = resolveChosenSize(componentProduct, component.material_type, component.size_id);
-      const componentBasePriceCents = resolvePricePerLfCents({
-        size: componentSize,
-        materialType: componentMaterial,
-        product: componentProduct,
-        materialTypes: componentMaterials,
-      });
-
-      // A Component would be Unavailable, a Preview, gone from the catalog or no longer
-      // declared cannot be priced however its own choices are set, so its row says why and
-      // stops offering edits that could not help.
-      const declaredByParent =
-        product === null || component.product_id === null
-          ? null
-          : product.component_ids.includes(component.product_id);
-      const componentStatus = componentRowStatus(
-        componentProduct,
-        declaredByParent,
-        component.productIssue,
-        componentProduct ? offersNoAvailableColors(componentProduct, colors) : false
-      );
-
-
-      // The Colors a Component may choose from are its own Product's (ADR-0009), offered
-      // exactly as the Product's own row offers them.
-      const componentColorOptions = componentProduct
-        ? offeredColors(componentProduct, availableColors)
-        : [];
-      const componentColorRequired = componentColorOptions.length > 0;
-      const componentColorSettled = componentColorRequired
-        ? Boolean(
-            componentColor &&
-              componentColor.is_available === 1 &&
-              componentColorOptions.some((option) => option.id === componentColor.id)
-          )
-        : true;
-
-      // A declared Component that has gone Unavailable, become a Preview, or lost the Size it
-      // was sold with can no longer be priced; the quote says so rather than billing a guess.
-      const componentPriceable =
-        componentStatus === 'available' &&
-        componentColorSettled &&
-        componentBasePriceCents !== null &&
-        (componentSizes.length === 0 || componentSize !== null);
-
-      const componentUnit = productUnit(componentProduct);
-      const parsedComponentQuantity = Number(component.quantity_input);
-      const componentQuantity =
-        componentUnit === null
-          ? null
-          : Number.isFinite(parsedComponentQuantity) && parsedComponentQuantity > 0
-            ? parsedComponentQuantity
-            : 0;
-      const componentTotalCents = componentPriceable
-        ? lineTotalCents({
-            quantity: componentQuantity,
-            pricePerUnitCents: componentBasePriceCents,
-          })
-        : 0;
-
-      return {
-        component,
-        product: componentProduct,
-        color: componentColor,
-        material: componentMaterial,
-        size: componentSize,
-        status: componentStatus,
-        colorOptions: componentColorOptions,
-        colorRequired: componentColorRequired,
-        unit: componentUnit,
-        quantity: componentQuantity,
-        inTotal: component.in_total,
-        priceable: componentPriceable,
-        totalCents: componentTotalCents,
-      };
-    });
-    const componentsTotalCents = components.reduce(
-      (acc, c) => acc + (c.inTotal ? c.totalCents : 0),
-      0
-    );
-
-    return {
-      item,
-      product,
-      color,
-      productMaterials,
-      selectedMaterial,
-      materialSizes,
-      selectedSize,
-      hasSizeIssue,
-      sizeRequired,
-      basePriceCents,
-      hasMaterialIssue,
-      productAvailable,
-      productIsPreview,
-      productUsable,
-      colorsAllUnavailable,
-      colorAvailable,
-      colorOptions,
-      colorRequired,
-      hasProductIssue,
-      hasColorIssue,
-      unit,
-      quantity,
-      lineTotalCents: lineTotal,
-      components,
-      componentsTotalCents,
-    };
-  }), [productLines, productById, colorById, colors, availableColors]);
+  // The Product table's rows, priced as the seller types — the same walk that prices the goods
+  // a Service Line carries, so a good bills with the arithmetic a product quote bills with.
+  const computedRows = useMemo(
+    () => computeProductRows(productLines, rowCatalog),
+    [productLines, rowCatalog]
+  );
 
   // A Service row priced from the catalog as it stands: the Service it names, the price point the
   // seller picked, the count the row states, and what it bills. The arithmetic is the shared
@@ -641,8 +443,26 @@ export function CustomerQuoteView({
     [serviceLines, serviceById]
   );
 
+  // The goods each Service Line carries, priced by the same walk: a Product beneath a Service
+  // bills as a Product Line bills, in its own Unit, and its Components bill beneath it.
+  const serviceGoodsRows = useMemo(
+    () =>
+      new Map<string, ServiceGoodRow[]>(
+        serviceLines.map((line) => [line.rowKey, computeProductRows(line.products ?? [], rowCatalog)])
+      ),
+    [serviceLines, rowCatalog]
+  );
+
   const grandTotalCents = isServiceQuote
-    ? serviceComputedRows.reduce((acc, row) => acc + row.lineTotalCents, 0)
+    ? serviceComputedRows.reduce(
+        (acc, row) =>
+          acc +
+          row.lineTotalCents +
+          // A good counts toward the Grand Total only when it is Include in Price, and a part of
+          // it only inside a good that is (GLOSSARY).
+          (serviceGoodsRows.get(row.item.rowKey) ?? []).reduce((sum, good) => sum + goodCents(good), 0),
+        0
+      )
     : computedRows.reduce((acc, r) => acc + r.lineTotalCents + r.componentsTotalCents, 0);
   // The green block's lines, from the module the PDF and the print sheet also read: the
   // Grand Total alone, or followed by the Senior Discount percentage and the reduced amount.
@@ -667,7 +487,14 @@ export function CustomerQuoteView({
   // has simply not picked the Charge that prices it is left to the sentence the button gives,
   // since the row already states, in red, which cell is waiting.
   const hasAnySelectionError = isServiceQuote
-    ? serviceComputedRows.some((row) => row.item.service_id !== null && row.service === null)
+    ? serviceComputedRows.some(
+        (row) =>
+          (row.item.service_id !== null && row.service === null) ||
+          // A good the catalog cannot sell closes the door the same way a Product's own row does.
+          (serviceGoodsRows.get(row.item.rowKey) ?? []).some(
+            (good) => good.hasProductIssue || good.hasSizeIssue || good.hasColorIssue
+          )
+      )
     : computedRows.some((r) => r.hasProductIssue || r.hasSizeIssue || r.hasColorIssue);
 
   // The Quantity and Total Price columns belong to rows that have reached pricing — which a
@@ -693,6 +520,9 @@ export function CustomerQuoteView({
     serviceColumnShown(column.key, withoutQuantityAndNotes)
   );
   const serviceControlsSpan = serviceShownColumns.length - 2;
+  // The goods beneath a Service are one row merged from the Service column to the right edge,
+  // which is the columns the table actually drew — the switch leaves some of them out.
+  const serviceMergedSpan = mergedServiceRowSpan(serviceShownColumns);
 
   /**
    * The Service rows, read the way the server reads them: each names a Service the catalog still
@@ -738,6 +568,53 @@ export function CustomerQuoteView({
           return null;
         }
       }
+      // The goods the work uses obey every rule a Product Line obeys, so they are read by the
+      // same walk and refused by name, under the Service that carries them (ADR-0021).
+      const goods = serviceGoodsRows.get(row.item.rowKey) ?? [];
+      const goodPayloads: QuotePayloadServiceGood[] = [];
+      for (const good of goods) {
+        const goodName =
+          good.product?.name ?? good.item.fallbackProductName ?? `Product #${good.item.product_id}`;
+        const refusal = productRowRefusal(good, { withoutQuantityAndNotes });
+        if (refusal !== null) {
+          setValidationError(`Line #${i + 1}: Product "${goodName}": ${refusal}`);
+          return null;
+        }
+        // The row is complete, so the Product it names is known: the guard is what the type
+        // system needs, and the refusal above is what the seller reads.
+        const goodProductId = good.item.product_id;
+        if (goodProductId === null) {
+          setValidationError(`Line #${i + 1}: Product "${goodName}": Please select an available product.`);
+          return null;
+        }
+        goodPayloads.push({
+          kind: 'product',
+          product_id: goodProductId,
+          material_type: good.item.material_type.trim() || null,
+          size_id: good.item.sizeResolution.size_id,
+          color_id: good.colorRequired ? good.item.color_id : null,
+          quantity: withoutQuantityAndNotes ? null : good.quantity,
+          note: null,
+          // A part stays listed whichever side of the price its good sits on — the document
+          // prints it either way — but it counts only inside a good that counts (GLOSSARY).
+          components: good.components.flatMap((c) =>
+            c.component.product_id === null || (c.colorRequired && c.component.color_id === null)
+              ? []
+              : [
+                  {
+                    product_id: c.component.product_id,
+                    material_type: c.component.material_type.trim(),
+                    size_id: c.component.size_id,
+                    color_id: c.colorRequired ? c.component.color_id : null,
+                    quantity: withoutQuantityAndNotes ? null : c.quantity,
+                    in_total: good.item.in_total && c.inTotal,
+                  },
+                ]
+          ),
+          in_total: good.item.in_total,
+        });
+      }
+
       payloadItems.push({
         kind: 'service',
         service_id: row.item.service_id,
@@ -750,6 +627,7 @@ export function CustomerQuoteView({
           withoutQuantityAndNotes || !row.item.note_input.trim()
             ? null
             : row.item.note_input.trim().slice(0, 500),
+        products: goodPayloads,
       });
     }
     return payloadItems;
@@ -767,126 +645,23 @@ export function CustomerQuoteView({
     const payloadItems: QuotePayloadLine[] = [];
     for (let i = 0; i < computedRows.length; i++) {
       const r = computedRows[i];
-      // A Product with offered Colors and none Available has one reason and one sentence, the
-      // server's own, rather than asking for a product the seller already chose (ADR-0013).
-      if (r.colorsAllUnavailable || r.item.productIssue === 'no-colors') {
-        const named = r.product?.name ?? r.item.fallbackProductName ?? '';
-        setValidationError(`Line #${i + 1}: ${noAvailableColorsReason(named)}`);
+      // One walk answers why a Product row cannot be quoted — for the rows of this table and for
+      // the goods beneath a Service alike, since the two obey the same rules (ADR-0021).
+      const refusal = productRowRefusal(r, { withoutQuantityAndNotes });
+      if (refusal !== null) {
+        setValidationError(`Line #${i + 1}: ${refusal}`);
         return null;
       }
-      if (r.hasProductIssue || !r.productAvailable || !r.item.product_id) {
+      // The row is complete, so the Product it names is known: the guard is what the type system
+      // needs, and the refusal above is what the seller reads.
+      const productId = r.item.product_id;
+      if (productId === null) {
         setValidationError(`Line #${i + 1}: Please select an available product.`);
         return null;
       }
-      if (r.hasMaterialIssue) {
-        setValidationError(`Line #${i + 1}: Please select a Material Type.`);
-        return null;
-      }
-      if (r.hasSizeIssue) {
-        setValidationError(
-          `Line #${i + 1}: Size "${r.item.sizeResolution.fallbackSizeLabel ?? `#${r.item.sizeResolution.size_id}`}}" is no longer available - please select a replacement.`
-        );
-        return null;
-      }
-      if (r.sizeRequired && r.item.sizeResolution.size_id === null) {
-        setValidationError(
-          `Line #${i + 1}: Please select a Size - material type "${r.item.material_type.trim()}" has sizes.`
-        );
-        return null;
-      }
-      // A Color is required only where the Product offers one (ADR-0009).
-      if (r.colorRequired && (r.hasColorIssue || !r.colorAvailable || !r.item.color_id)) {
-        setValidationError(`Line #${i + 1}: Please select an available color.`);
-        return null;
-      }
-      // A Fixed Price Line has no quantity to ask for, so nothing is demanded of it (ADR-0011);
-      // a quote that records no quantity demands none of any Line.
-      if (!withoutQuantityAndNotes && r.unit !== null && (r.quantity ?? 0) <= 0) {
-        setValidationError(
-          `Line #${i + 1}: Please enter ${UNIT_WORDS[r.unit].quantityLabel} greater than 0.`
-        );
-        return null;
-      }
-      // The server refuses half a piece too; asking here saves the round trip.
-      if (
-        !withoutQuantityAndNotes &&
-        r.unit !== null &&
-        UNIT_WORDS[r.unit].whole &&
-        !Number.isInteger(r.quantity)
-      ) {
-        setValidationError(`Line #${i + 1}: Please enter a whole number of pieces.`);
-        return null;
-      }
-      // Every Component is checked the way the window checks one before closing, because its
-      // row is editable on the quote itself: a Component of a Product that cannot be sold, one
-      // left half-chosen, and one that now matches another row would each bill wrong money or
-      // vanish silently. Each refusal names the Line and the Component, never a row number the
-      // table does not show.
-      for (const componentRow of r.components) {
-        const { component: chosen, product: componentProduct, material, color } = componentRow;
-        const componentName = componentNameLabel(
-          componentProduct,
-          chosen.fallbackProductName,
-          chosen.product_id
-        );
-
-        if (componentRow.status !== 'available') {
-          setValidationError(
-            `Line #${i + 1}: Component "${componentName}" ${COMPONENT_STATUS_REFUSAL[componentRow.status]}`
-          );
-          return null;
-        }
-        if (!componentRow.priceable) {
-          setValidationError(
-            `Line #${i + 1}: Component "${componentName}" cannot be priced from its Material Type, Size and Color - correct its row, or remove it in Components.`
-          );
-          return null;
-        }
-        const reason = componentRowReason({
-          // A Material Type the catalog no longer offers reads as unchosen, so the row asks
-          // for it rather than pretending the old one still prices it.
-          materialType: material ? chosen.material_type : '',
-          sizeCount: material?.sizes.length ?? 0,
-          sizeId: chosen.size_id,
-          colorId: color && color.is_available === 1 ? chosen.color_id : null,
-          // A part whose own Product offers no Colors needs none (ADR-0009).
-          colorRequired: componentRow.colorRequired,
-          // A quote that records no quantity asks none of its parts either; the Unit is left out
-          // so the row is read as one that has no quantity to be missing (ADR-0011).
-          quantity: withoutQuantityAndNotes ? null : componentRow.quantity,
-          unit: withoutQuantityAndNotes ? null : componentRow.unit,
-        });
-        if (reason !== null) {
-          setValidationError(`Line #${i + 1}: Component "${componentName}": ${reason}`);
-          return null;
-        }
-      }
-      // The same Component may appear twice only as another variant; with the rows editable,
-      // two of them can now be made identical without the window ever seeing it.
-      const repeated = repeatedComponentRowIndex(
-        r.components.map((componentRow) => ({
-          productId: componentRow.component.product_id,
-          materialType: componentRow.component.material_type,
-          sizeId: componentRow.component.size_id,
-          colorId: componentRow.component.color_id,
-        }))
-      );
-      if (repeated !== null) {
-        const repeatedRow = r.components[repeated];
-        const repeatedName = componentNameLabel(
-          repeatedRow.product,
-          repeatedRow.component.fallbackProductName,
-          repeatedRow.component.product_id
-        );
-        setValidationError(
-          `Line #${i + 1}: Component "${repeatedName}" repeats an earlier row - ${REPEATED_COMPONENT_REASON}`
-        );
-        return null;
-      }
-
       payloadItems.push({
         kind: r.item.kind,
-        product_id: r.item.product_id,
+        product_id: productId,
         material_type: r.item.material_type.trim() || null,
         size_id: r.item.sizeResolution.size_id,
         color_id: r.colorRequired ? r.item.color_id : null,
@@ -997,6 +772,20 @@ export function CustomerQuoteView({
       existing: row.item.components,
     };
   }, [componentsRowKey, computedRows, productById]);
+
+  // The goods window, resolved from the Service Line it was opened on: the Service's name and
+  // Type — which decides what a good's Include in Price starts as — and what the Line carries.
+  const goodsTarget = useMemo(() => {
+    if (goodsRowKey === null) return null;
+    const row = serviceComputedRows.find((candidate) => candidate.item.rowKey === goodsRowKey);
+    if (!row) return null;
+    return {
+      rowKey: goodsRowKey,
+      serviceName: row.service?.name ?? 'this Service',
+      serviceType: row.service?.type ?? null,
+      existing: row.item.products ?? [],
+    };
+  }, [goodsRowKey, serviceComputedRows]);
 
   /**
    * The footer both tables close with: the control that adds a Line, the switch that turns the
@@ -1399,8 +1188,8 @@ export function CustomerQuoteView({
                   const { item, service } = row;
                   const missingService = item.service_id !== null && service === null;
                   return (
+                    <Fragment key={item.rowKey}>
                     <tr
-                      key={item.rowKey}
                       className="bg-white transition-colors hover:bg-slate-50/60"
                     >
                       <td className="px-4 py-3 text-center align-middle font-mono text-xs text-slate-500">
@@ -1565,6 +1354,30 @@ export function CustomerQuoteView({
                         </td>
                       )}
 
+                      {/* The goods the work uses: one button, which adds them while the Line
+                          carries none and edits them once it does (ADR-0021). */}
+                      <td className="px-4 py-3 align-top text-left">
+                        <button
+                          type="button"
+                          onClick={() => setGoodsRowKey(item.rowKey)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                            (item.products ?? []).length > 0
+                              ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b] hover:border-[#2a6f3b]'
+                              : 'border-[#084091] bg-white text-[#084091] hover:bg-[#084091] hover:text-white'
+                          }`}
+                          title="Add or adjust the goods this job uses"
+                        >
+                          {(item.products ?? []).length > 0 ? (
+                            'Edit products & components'
+                          ) : (
+                            <>
+                              <Plus className="h-3 w-3" />
+                              Add products
+                            </>
+                          )}
+                        </button>
+                      </td>
+
                       {serviceColumnShown('total', withoutQuantityAndNotes) && (
                         <td className="px-4 py-3 align-top text-right font-mono text-sm font-semibold tabular-nums text-[#2a6f3b]">
                           {row.lineTotalCents > 0 ? (
@@ -1587,6 +1400,20 @@ export function CustomerQuoteView({
                         </button>
                       </td>
                     </tr>
+
+                    {/* The goods this Service carries, printed beneath it: one merged row per
+                        Product, its Components a level smaller again (ADR-0021). */}
+                    <ServiceGoodsRows
+                      rows={serviceGoodsRows.get(item.rowKey) ?? []}
+                      leadingColumns={serviceMergedSpan.leading}
+                      colSpan={serviceMergedSpan.span}
+                      gridTemplateColumns={mergedServiceRowGrid({
+                        showsFigures: !withoutQuantityAndNotes,
+                      })}
+                      showsFigures={!withoutQuantityAndNotes}
+                      onToggleInTotal={(goodRowKey) => toggleGoodInTotal(item.rowKey, goodRowKey)}
+                    />
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -1645,6 +1472,28 @@ export function CustomerQuoteView({
             setComponentsRowKey(null);
           }}
           onCancel={() => setComponentsRowKey(null)}
+        />
+      )}
+
+      {/* A Service Line's goods are picked in the Product table, in a window of their own. */}
+      {goodsTarget && (
+        <ServiceGoodsModal
+          serviceName={goodsTarget.serviceName}
+          serviceType={goodsTarget.serviceType}
+          existing={goodsTarget.existing}
+          productById={productById}
+          quotableProducts={availableProducts}
+          colors={colors}
+          widthFloors={widthFloors}
+          // The window prices as the seller picks, so the money columns stand from the first
+          // row; a good carries no note, since no Notes column stands beneath a Service.
+          showsMoneyColumns={!withoutQuantityAndNotes}
+          showsNotesColumn={false}
+          onConfirm={(products) => {
+            setServiceGoods(goodsTarget.rowKey, products);
+            setGoodsRowKey(null);
+          }}
+          onCancel={() => setGoodsRowKey(null)}
         />
       )}
     </div>

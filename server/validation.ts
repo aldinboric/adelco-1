@@ -17,6 +17,7 @@ import {
 } from '../shared/quoteKind.ts';
 import { formatCeiling, parseCeilingQuantity } from '../shared/charge.ts';
 import { serviceLineCountKind, serviceLineTotalCents } from '../shared/serviceLine.ts';
+import { goodBilledCents } from '../shared/serviceGoods.ts';
 import { servicePricePoint, serviceStatus, type ServiceType } from '../shared/service.ts';
 import { resolvePricePerLfCents } from '../shared/size.ts';
 import {
@@ -170,7 +171,7 @@ export interface ValidatedQuoteLine extends PricedQuoteLine {
  * contains, and the amount it bills per unit — an Each Service's own Price in this build, so a
  * line of `quantity` such Prices (ADR-0019, ADR-0021).
  */
-export interface ValidatedServiceLine {
+export interface PricedServiceLine {
   source_service_id: number;
   /** The name the Line reads by, which is the Service's own. */
   service_name: string;
@@ -189,6 +190,28 @@ export interface ValidatedServiceLine {
   quantity: number | null;
   note: string | null;
   line_total_cents: number;
+}
+
+/**
+ * A Service Line as the quote issues it: the Service priced from the catalog, and the goods the
+ * work uses listed beneath it (GLOSSARY: Products & Components). The goods are read after the
+ * Line is priced, which is why they are not part of what the pricer answers.
+ */
+export interface ValidatedServiceLine extends PricedServiceLine {
+  /**
+   * The goods the work uses, listed beneath the Service and no Lines of their own. Each is
+   * priced exactly as a Product Line is, and carries Include in Price of its own.
+   */
+  products: ValidatedServiceGood[];
+}
+
+/**
+ * One Product beneath a Service: a Product Line in every way — its own Material Type, Size,
+ * Color, quantity and Components — and the one thing a Line of its own never states, whether
+ * its cost sits inside the Service's amount or beside it (GLOSSARY: Include in Price).
+ */
+export interface ValidatedServiceGood extends ValidatedQuoteLine {
+  in_total: boolean;
 }
 
 
@@ -509,7 +532,7 @@ function missingChargeRefusal(
 function createServiceLinePricer(options: {
   requireAvailable: boolean;
   withoutQuantityAndNotes: boolean;
-}): (payload: unknown) => ValidatedServiceLine {
+}): (payload: unknown) => PricedServiceLine {
   const { requireAvailable, withoutQuantityAndNotes } = options;
   const db = getDb();
   const getService = db.prepare('SELECT * FROM services WHERE id = ?');
@@ -517,7 +540,7 @@ function createServiceLinePricer(options: {
     'SELECT ceiling_qty, price_cents FROM service_charges WHERE service_id = ? ORDER BY sort_order ASC, id ASC'
   );
 
-  return (payload: unknown): ValidatedServiceLine => {
+  return (payload: unknown): PricedServiceLine => {
     const item = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
     const serviceId = parsePositiveInt(item.service_id);
     if (!serviceId) {
@@ -620,9 +643,10 @@ function createServiceLinePricer(options: {
 }
 
 /**
- * The Lines of a Service Quote: one kind of row, priced per Each, and nothing nested yet. It is
- * the Service side of `validateAndBuildQuoteLines`, and the two are never asked for one payload:
- * a quote holds one kind of Line (ADR-0021).
+ * The Lines of a Service Quote: one kind of row at the top, each Service priced from what the
+ * catalog holds, with the goods the work uses listed beneath it. It is the Service side of
+ * `validateAndBuildQuoteLines`, and the two are never asked for one payload: a quote holds one
+ * kind of Line (ADR-0021).
  */
 export function validateAndBuildServiceQuoteLines(
   rawItemsInput: unknown,
@@ -634,11 +658,44 @@ export function validateAndBuildServiceQuoteLines(
     withoutQuantityAndNotes: options.withoutQuantityAndNotes === true,
   });
 
+  // The goods a Service carries are Product Lines, and every rule a Product Line obeys is
+  // already written once: they are read through the Product builder, one Line at a time. What
+  // this adds is the one rule a Line of its own never states — where its cost sits (ADR-0021).
+  const readGoods = (row: Record<string, unknown>, serviceName: string): ValidatedServiceGood[] => {
+    const rawProducts = row.products;
+    if (rawProducts === undefined || rawProducts === null) return [];
+    if (!Array.isArray(rawProducts)) {
+      throw new ValidationError(`The products beneath "${serviceName}" must be a list.`);
+    }
+
+    return rawProducts.map((rawGood) => {
+      const good = rawGood && typeof rawGood === 'object' ? (rawGood as Record<string, unknown>) : {};
+      // A good is listed beneath the Service that uses it, where no Notes column stands: a note
+      // on it would print nowhere, so it is refused rather than quietly dropped.
+      if (typeof good.note === 'string' && good.note.trim()) {
+        throw new ValidationError(
+          'A Product listed beneath a Service cannot carry a note: its row is the good and nothing else.'
+        );
+      }
+
+      const { items: priced } = validateAndBuildProductLines([good], {
+        ...options,
+        kind: 'product',
+      });
+      const [line] = priced;
+      return { ...line, in_total: parseInTotal(good.in_total) };
+    });
+  };
+
   const items: ValidatedServiceLine[] = [];
   let totalCents = 0;
+  // Every row the document prints, nested ones included: the limit bounds the document, and a
+  // good beneath a Service prints like any other row (ADR-0021).
+  let documentRows = 0;
+
   for (const [index, row] of rawItems.entries()) {
     // One kind of line per quote: a Service Quote holds no Product's Line of its own, the goods
-    // a job uses arriving beneath the Service with the ticket that nests them.
+    // a job uses arriving beneath the Service.
     const wrongKind = lineKindRefusal(
       row && typeof row === 'object' ? (row as Record<string, unknown>).kind : undefined,
       index + 1,
@@ -646,8 +703,36 @@ export function validateAndBuildServiceQuoteLines(
     );
     if (wrongKind !== null) throw new ValidationError(wrongKind);
     const line = priceLine(row);
+    const products = readGoods(
+      row && typeof row === 'object' ? (row as Record<string, unknown>) : {},
+      line.service_name
+    );
+
+    documentRows += 1 + products.reduce((rows, good) => rows + 1 + good.components.length, 0);
+    if (documentRows > MAX_QUOTE_ITEMS) {
+      throw new ValidationError(`A single quote cannot exceed ${MAX_QUOTE_ITEMS} line items.`);
+    }
+
+    // A good counts toward the Grand Total only when it is Include in Price, and its Components
+    // only inside a good that is: one cost cannot sit inside two amounts (GLOSSARY).
+    for (const good of products) {
+      if (!good.in_total && good.components.some((component) => component.in_total)) {
+        throw new ValidationError(
+          `Component of "${good.product_name}" cannot be Include in Price: a Product outside the price is outside it for its parts too.`
+        );
+      }
+      totalCents += goodBilledCents({
+        in_total: good.in_total,
+        cents: good.line_total_cents,
+        components: good.components.map((component) => ({
+          in_total: component.in_total,
+          cents: component.line_total_cents,
+        })),
+      });
+    }
+
     totalCents += line.line_total_cents;
-    items.push(line);
+    items.push({ ...line, products });
   }
   return { items, totalCents };
 }
@@ -673,6 +758,19 @@ function validateAndBuildProductLines(
 
   const items: ValidatedQuoteLine[] = [];
   let totalCents = 0;
+
+  // Every row the document prints, the Components beneath each Line included: the limit bounds
+  // the document, and a part prints as a row of its own (ADR-0021).
+  const documentRows = rawItems.reduce<number>(
+    (rows, raw) =>
+      rows + 1 + (Array.isArray((raw as { components?: unknown })?.components)
+        ? (raw as { components: unknown[] }).components.length
+        : 0),
+    0
+  );
+  if (documentRows > MAX_QUOTE_ITEMS) {
+    throw new ValidationError(`A single quote cannot exceed ${MAX_QUOTE_ITEMS} line items.`);
+  }
 
   for (const [index, row] of rawItems.entries()) {
     const item = row && typeof row === 'object' ? (row as Record<string, unknown>) : {};

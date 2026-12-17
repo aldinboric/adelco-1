@@ -23,13 +23,13 @@ import type {
 } from '../types';
 import {
   componentNameLabel,
-  inTotalPillLabel,
   quoteComponentsAddedLabel,
   quoteComponentsColumnState,
 } from '../utils/components';
 import { formatCAD } from '../utils/format';
 import { productPickerLabel, type PickerWidthFloors } from '../utils/quotePickerWidths';
 import { SECOND_LINE } from '../utils/secondLine';
+import { IncludeInPricePill } from './IncludeInPricePill';
 import { ProductThumbnail } from './ProductThumbnail';
 
 /**
@@ -155,6 +155,19 @@ export interface ProductLineTableProps {
    * belong to the card — so it is handed in and the table only holds it in place (ADR-0015).
    */
   footer: ReactNode;
+}
+
+/**
+ * How many columns the table draws for the switches it is handed: the row number, the Product,
+ * its Material Type, its Size, its Components, its Color and the remove control, plus the two
+ * the money columns take and the one a note does. A footer written by the caller spans them, so
+ * the count is read here rather than guessed there.
+ */
+export function productTableColumnCount(options: {
+  showsMoneyColumns: boolean;
+  showsNotesColumn: boolean;
+}): number {
+  return 7 + (options.showsMoneyColumns ? 2 : 0) + (options.showsNotesColumn ? 1 : 0);
 }
 
 /**
@@ -673,24 +686,16 @@ export function ProductLineTable({
                           <span className="text-xs font-medium text-slate-800">
                             {componentName}
                           </span>
-                          <button
-                            type="button"
+                          <IncludeInPricePill
+                            inTotal={component.inTotal}
                             disabled={!editable}
-                            onClick={() =>
+                            title="Whether this Component is charged on top of its Product"
+                            onToggle={() =>
                               onUpdateComponent(item.rowKey, index, {
                                 in_total: !component.inTotal,
                               })
                             }
-                            aria-pressed={component.inTotal}
-                            title="Whether this Component is charged on top of its Product"
-                            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                              component.inTotal
-                                ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b]'
-                                : 'border-slate-300 bg-white text-slate-500 hover:border-slate-400'
-                            }`}
-                          >
-                            {inTotalPillLabel(component.inTotal)}
-                          </button>
+                          />
                         </div>
                         {component.status !== 'available' && (
                           <span className="block text-[10px] font-semibold text-red-700">

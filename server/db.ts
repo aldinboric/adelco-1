@@ -188,9 +188,10 @@ export interface IssuedQuoteItemBase {
   note: string | null;
   line_total_cents: number;
   /**
-   * The Product Line this row hangs off, or null when it is the top row of its block: a
-   * quote's tree is two levels deep, so a Component never carries a parent of its own
-   * (ADR-0006).
+   * The row this one hangs off, or null when it is the top row of its block. A Product Quote's
+   * Components hang off the Product Line that carries them (ADR-0006); a Service Quote's goods
+   * hang off the Service Line they are supplied with, and their own Components off the good
+   * (ADR-0021).
    */
   parent_item_id: number | null;
   /** Whether the Line counted toward the Grand Total: always true for top rows. */

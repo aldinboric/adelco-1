@@ -52,6 +52,13 @@ interface QuoteComponentsModalProps {
   /** What the Line already carries, so reopening the window shows it to adjust or remove. */
   existing: readonly QuoteDraftComponent[];
   colors: readonly MetalColor[];
+  /**
+   * True when the Product these parts belong to is itself out of the price — the goods beneath a
+   * Service that is carried inside its amount. Nothing inside a row that is out of the price may
+   * be in it (GLOSSARY: Include in Price), so every row states that it is out of it and the
+   * control that would move one in is closed.
+   */
+  includeLocked?: boolean;
   onConfirm: (components: QuoteDraftComponent[]) => void;
   onCancel: () => void;
 }
@@ -127,6 +134,7 @@ export function QuoteComponentsModal({
   declared,
   existing,
   colors,
+  includeLocked = false,
   onConfirm,
   onCancel,
 }: QuoteComponentsModalProps) {
@@ -283,7 +291,9 @@ export function QuoteComponentsModal({
         size_id: row.sizeId,
         color_id: row.colorId,
         quantity_input: rowUnit(row) === null ? '' : String(Number(row.quantityInput)),
-        in_total: row.inTotal,
+        // A part of a Product that is out of the price is stored out of it too, whatever the
+        // window was opened on: one cost cannot sit inside two amounts.
+        in_total: includeLocked ? false : row.inTotal,
       });
     }
     onConfirm(components);
@@ -512,11 +522,15 @@ export function QuoteComponentsModal({
                         <td className="px-4 py-3 align-top text-center">
                           <input
                             type="checkbox"
-                            checked={row.inTotal}
-                            disabled={disabled}
+                            checked={includeLocked ? false : row.inTotal}
+                            disabled={disabled || includeLocked}
                             onChange={(e) => updateRow(row.key, { inTotal: e.target.checked })}
                             aria-label={`Include in price for ${name}`}
-                            title="Whether this part is charged on top of its Product"
+                            title={
+                              includeLocked
+                                ? 'The Product above is out of the price, so its parts are out of it too'
+                                : 'Whether this part is charged on top of its Product'
+                            }
                             className="h-4 w-4 accent-[#084091]"
                           />
                         </td>

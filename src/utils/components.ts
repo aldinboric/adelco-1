@@ -62,12 +62,14 @@ export function quoteComponentsAddedLabel(addedCount: number): string {
 export function componentNameLabel(
   product: { name: string } | null | undefined,
   fallbackProductName: string | null | undefined,
-  productId: number | null
+  productId: number | null,
+  /** What to call a row whose Product and sold name are both gone — a good reads differently. */
+  removedLabel = 'A removed Component'
 ): string {
   if (product) return product.name;
   const sold = fallbackProductName?.trim();
   if (sold) return sold;
-  return productId === null ? 'A removed Component' : `Product #${productId}`;
+  return productId === null ? removedLabel : `Product #${productId}`;
 }
 
 /**

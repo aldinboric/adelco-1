@@ -38,12 +38,19 @@ export function issuedQuoteLines<T extends ArchivedLine>(
 }
 
 /**
- * How deep an archived row stands on the document it prints on: a Service Line at the first
- * level, a good the work uses beneath it, and that good's own part a level below that. A row's
- * kind says whether it opens a Service, and its parent link whether it sits beneath anything —
- * so a good whose parent is gone is still drawn as a good rather than promoted to a Service.
+ * How deep an archived row stands: a Service Line at the first level, a good the work uses
+ * beneath it, and that good's own part a level below that.
+ *
+ * A row's kind says whether it opens a Service; for a Product its parent says which of the two
+ * levels below a Service it takes — a good hangs off a Service Line, a part off a good. A good
+ * whose Service is gone is still drawn as a good rather than promoted to a Service. The parent
+ * is read from the archive rather than guessed from a flag, since only the archive knows what a
+ * row was written beneath (ADR-0021).
  */
-export function archivedLineLevel(line: ArchivedLine & { kind: 'product' | 'service' }): number {
+export function archivedLineLevel(
+  line: ArchivedLine & { kind: 'product' | 'service' },
+  parent: (ArchivedLine & { kind: 'product' | 'service' }) | null = null
+): number {
   if (line.kind === 'service') return 0;
-  return line.parent_item_id === null ? 1 : 2;
+  return parent !== null && parent.kind === 'product' ? 2 : 1;
 }

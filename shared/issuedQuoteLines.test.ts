@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { issuedQuoteLines } from './issuedQuoteLines.ts';
+import { archivedLineLevel, issuedQuoteLines } from './issuedQuoteLines.ts';
 
 /** An archived row, as far as its place in the tree matters. */
 interface Row {
@@ -45,5 +45,29 @@ describe('an Issued Quote read back as a tree', () => {
 
   it('reads an archive with nothing in it as nothing', () => {
     expect(issuedQuoteLines([])).toEqual([]);
+  });
+});
+
+describe('the level an archived row is drawn at', () => {
+  /** An archived row, as far as its kind and parent link matter. */
+  const line = (kind: 'product' | 'service', parentItemId: number | null) => ({
+    id: 1,
+    parent_item_id: parentItemId,
+    kind,
+  });
+
+  it('puts the Service first, the good the work uses beneath it, and that good’s part below', () => {
+    const service = line('service', null);
+    const good = line('product', 1);
+    // Three tiers, and no fourth: a part of a part is stored one level deep only (ADR-0006).
+    expect(archivedLineLevel(service)).toBe(0);
+    expect(archivedLineLevel(good, service)).toBe(1);
+    expect(archivedLineLevel(line('product', 2), good)).toBe(2);
+  });
+
+  it('draws a good whose Service is gone as a good, not as a Service', () => {
+    // An archive never loses what it recorded: a row naming a parent that is not among the rows
+    // keeps the level its own kind gives it.
+    expect(archivedLineLevel(line('product', 99), null)).toBe(1);
   });
 });

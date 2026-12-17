@@ -20,6 +20,7 @@ import type {
   MetalProduct,
   QuoteDraftComponent,
   QuoteDraftProductLine,
+  QuoteDraftServiceGood,
   QuoteDraftServiceLine,
   QuoteDraftState,
   Service,
@@ -242,6 +243,7 @@ function serviceLine(
     ceiling_qty: null,
     quantity_input: '',
     note_input: '',
+    products: [],
     ...over,
   };
 }
@@ -1138,7 +1140,16 @@ describe('a quote that records no quantity and no note', () => {
       seller_name: null,
       down_payment_pct: null,
       senior_discount_pct: null,
-      items: [{ kind: 'service', service_id: 31, ceiling_qty: null, quantity: 2, note: null }],
+      items: [
+        {
+          kind: 'service',
+          service_id: 31,
+          ceiling_qty: null,
+          quantity: 2,
+          note: null,
+          products: [],
+        },
+      ],
     });
   });
 
@@ -1252,7 +1263,17 @@ describe('the Customer Quote screen, priced in Each', () => {
     const headers = Array.from(container.querySelectorAll('thead th')).map(
       (cell) => cell.textContent
     );
-    expect(headers).toEqual(['#', 'Service', 'Type', 'Price', 'Quantity', 'Notes', 'Total Price', '']);
+    expect(headers).toEqual([
+      '#',
+      'Service',
+      'Type',
+      'Price',
+      'Quantity',
+      'Notes',
+      'Products & Components',
+      'Total Price',
+      '',
+    ]);
     // No Material Type, Size or Color anywhere: a Service holds none of the three.
     expect(container.textContent).not.toContain('Material Type');
     expect(container.textContent).not.toContain('Select color');
@@ -1266,11 +1287,11 @@ describe('the Customer Quote screen, priced in Each', () => {
     // The widths live in one module, and the table states them on its own columns, so the
     // header and every cell beneath it take the declared width.
     const columns = Array.from(container.querySelectorAll('colgroup col'));
-    expect(columns).toHaveLength(8);
+    expect(columns).toHaveLength(9);
     expect(columns.every((column) => /(^|\s)w-\S+/.test(column.className))).toBe(true);
     // The footer covers exactly the columns the header declares: no implicit extra column for
     // the Grand Total to drift into.
-    expect(tableColumns(container)).toEqual({ head: 8, body: 8, foot: 8 });
+    expect(tableColumns(container)).toEqual({ head: 9, body: 9, foot: 9 });
   });
 
   it('sends a Service Quote payload: the kind, each Service, its count of work and its note', async () => {
@@ -1309,8 +1330,15 @@ describe('the Customer Quote screen, priced in Each', () => {
     expect(sent.senior_discount_pct).toBe(20);
     // An Each Line names no ceiling: its amount is a Price per unit, not a range of work.
     expect(sent.items).toEqual([
-      { kind: 'service', service_id: 31, ceiling_qty: null, quantity: 1, note: 'Front wall' },
-      { kind: 'service', service_id: 31, ceiling_qty: null, quantity: 2, note: null },
+      {
+        kind: 'service',
+        service_id: 31,
+        ceiling_qty: null,
+        quantity: 1,
+        note: 'Front wall',
+        products: [],
+      },
+      { kind: 'service', service_id: 31, ceiling_qty: null, quantity: 2, note: null, products: [] },
     ]);
   });
 
@@ -1365,13 +1393,13 @@ describe('the Customer Quote screen, priced in Each', () => {
       (cell) => cell.textContent
     );
     // The switch turns the quantity, the note and the total off together.
-    expect(headers).toEqual(['#', 'Service', 'Type', 'Price', '']);
-    expect(tableColumns(container)).toEqual({ head: 5, body: 5, foot: 5 });
+    expect(headers).toEqual(['#', 'Service', 'Type', 'Price', 'Products & Components', '']);
+    expect(tableColumns(container)).toEqual({ head: 6, body: 6, foot: 6 });
 
     // The Price column is where a Service's money stands, so a quote that states no figure
     // states none there: the amount is blank, and the Type still says what the work is.
     const cells = Array.from(container.querySelectorAll('tbody tr td'));
-    expect(cells).toHaveLength(5);
+    expect(cells).toHaveLength(6);
     expect(cells[2].textContent).toBe('All-inclusive');
     expect(cells[3].textContent?.trim()).toBe('');
     // The figure that would have stood there is the catalog's, and the row states none of it.
@@ -1486,8 +1514,8 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     const sent = JSON.parse((init as RequestInit).body as string);
     // A crew of two names the Charge by its ceiling; a job priced whole names one and no count.
     expect(sent.items).toEqual([
-      { kind: 'service', service_id: 36, ceiling_qty: 4, quantity: 2, note: null },
-      { kind: 'service', service_id: 35, ceiling_qty: 1000, quantity: null, note: null },
+      { kind: 'service', service_id: 36, ceiling_qty: 4, quantity: 2, note: null, products: [] },
+      { kind: 'service', service_id: 35, ceiling_qty: 1000, quantity: null, note: null, products: [] },
     ]);
   });
 
@@ -1517,7 +1545,7 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     const [, init] = apiFetchMock.mock.calls[0];
     const sent = JSON.parse((init as RequestInit).body as string);
     expect(sent.items).toEqual([
-      { kind: 'service', service_id: 37, ceiling_qty: 120, quantity: null, note: null },
+      { kind: 'service', service_id: 37, ceiling_qty: 120, quantity: null, note: null, products: [] },
     ]);
   });
 
@@ -1563,5 +1591,297 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     expect(cells[3].textContent).not.toContain('$280.00');
     // An issued Line is one that bills, so the door stays closed while the switch is on.
     expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
+  });
+});
+
+describe('the products a Service carries', () => {
+  /** One good beneath a Service, as the draft holds it: a Product Line, with Include in Price. */
+  function good(
+    over: Partial<QuoteDraftServiceGood> & Pick<QuoteDraftServiceGood, 'rowKey'>
+  ): QuoteDraftServiceGood {
+    return {
+      ...line({ rowKey: over.rowKey }),
+      in_total: false,
+      ...over,
+    };
+  }
+
+  /** The goods rows the card drew: the merged rows beneath a Service, at either level. */
+  function nestedRows(container: HTMLElement): HTMLElement[] {
+    return Array.from(container.querySelectorAll('tbody tr.ui-table-subrow'));
+  }
+
+  /** The Include in Price control on a good's merged row. */
+  function includeControl(container: HTMLElement): HTMLElement {
+    return within(nestedRows(container)[0]).getByRole('button', {
+      name: /include in price for/i,
+    });
+  }
+
+  it('lists a Product beneath the Service, merged from its name to the right edge, and sets it at 85%', () => {
+    const { container } = renderQuote(
+      draft({
+        kind: 'service',
+        items: [
+          serviceLine({
+            rowKey: 'a',
+            quantity_input: '1',
+            // 12 lf of Fascia at $5.00 the foot: $60.00, listed and not charged.
+            products: [good({ rowKey: 'g1', quantity_input: '12' })],
+          }),
+        ],
+      })
+    );
+
+    // Two cells: the row number's column stands empty, and the merged cell begins where the
+    // Service column begins, running to the right edge of the nine the table declares.
+    const [goodRow] = nestedRows(container);
+    const cell = goodRow.querySelectorAll('td');
+    expect(cell).toHaveLength(2);
+    expect(cell[0].textContent).toBe('');
+    expect(cell[1].getAttribute('colspan')).toBe('8');
+
+    // It is set at 85% of the Service's own row, and carries no caption of its own.
+    expect(goodRow.className).toContain('text-[0.85em]');
+
+    // The name, with its Material Type and Size on a muted line beneath, then the Color.
+    expect(cell[1].textContent).toContain('Fascia');
+    expect(cell[1].textContent).toContain('Aluminum (26 ga 5" x 5\')');
+    expect(cell[1].textContent).toContain('Charcoal Slate');
+    // Its quantity in its own measure, and its amount — grey, because it is out of the price.
+    expect(cell[1].textContent).toContain('12 lf');
+    const amount = within(cell[1]).getByText('$60.00');
+    expect(amount.className).toContain('text-slate-400');
+    expect(amount.className).not.toContain('text-[#2a6f3b]');
+
+    // The Service bills $250.00 and the goods are inside that amount, so the Grand Total is the
+    // Service's alone.
+    expect(footerText(container)).toContain('$250.00');
+    expect(footerText(container)).not.toContain('$310.00');
+  });
+
+  it('adds a good’s own total to the Grand Total when it moves into the price, and takes it out again', () => {
+    const { container } = renderQuote(
+      draft({
+        kind: 'service',
+        items: [
+          serviceLine({
+            rowKey: 'a',
+            quantity_input: '1',
+            products: [good({ rowKey: 'g1', quantity_input: '12' })],
+          }),
+        ],
+      })
+    );
+
+    // $250.00 of work, and nothing charged for the goods inside it.
+    expect(footerText(container)).toContain('$250.00');
+    expect(includeControl(container)).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(includeControl(container));
+
+    // $250.00 + $60.00 of fascia, and the amount turns green because it now counts.
+    expect(footerText(container)).toContain('$310.00');
+    expect(includeControl(container)).toHaveAttribute('aria-pressed', 'true');
+    const amount = within(nestedRows(container)[0]).getByText('$60.00');
+    expect(amount.className).toContain('text-[#2a6f3b]');
+
+    fireEvent.click(includeControl(container));
+    expect(footerText(container)).toContain('$250.00');
+  });
+
+  it('starts a good out of the price beneath an All-inclusive Service', () => {
+    renderQuote(
+      draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', quantity_input: '1' })] })
+    );
+
+    // The column holds one button, which adds the goods while the Line carries none.
+    expect(screen.getByRole('button', { name: /add products/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /add products/i }));
+
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('button', { name: /add product/i }));
+    fireEvent.change(dialog.getAllByRole('combobox')[0], { target: { value: '1' } });
+    fireEvent.change(dialog.getAllByRole('combobox')[1], { target: { value: 'Aluminum' } });
+    fireEvent.change(dialog.getAllByRole('combobox')[2], { target: { value: '111' } });
+    fireEvent.change(dialog.getAllByRole('combobox')[3], { target: { value: '21' } });
+    fireEvent.change(dialog.getByLabelText('Quantity (lf)'), { target: { value: '12' } });
+    fireEvent.click(dialog.getByRole('button', { name: /confirm/i }));
+
+    // Beneath an All-inclusive amount the goods are already paid for, so they start out of it.
+    const merged = screen.getByRole('button', { name: /include in price for Fascia/i });
+    expect(merged).toHaveAttribute('aria-pressed', 'false');
+    // And the column says it edits rather than starts.
+    expect(screen.getByRole('button', { name: /edit products & components/i })).toBeInTheDocument();
+  });
+
+  it('starts a good in the price beneath a Labor Service', () => {
+    renderQuote(
+      draft({
+        kind: 'service',
+        items: [
+          serviceLine({ rowKey: 'a', service_id: 36, ceiling_qty: 4, quantity_input: '2' }),
+        ],
+      })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /add products/i }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('button', { name: /add product/i }));
+    fireEvent.change(dialog.getAllByRole('combobox')[0], { target: { value: '1' } });
+    fireEvent.change(dialog.getAllByRole('combobox')[1], { target: { value: 'Aluminum' } });
+    fireEvent.change(dialog.getAllByRole('combobox')[2], { target: { value: '111' } });
+    fireEvent.change(dialog.getAllByRole('combobox')[3], { target: { value: '21' } });
+    fireEvent.change(dialog.getByLabelText('Quantity (lf)'), { target: { value: '12' } });
+    fireEvent.click(dialog.getByRole('button', { name: /confirm/i }));
+
+    // A Labor amount covers a worker's time alone, so the goods are outside it and billed.
+    const merged = screen.getByRole('button', { name: /include in price for Fascia/i });
+    expect(merged).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('draws a good’s own parts a level smaller again, and keeps them out of the price with it', () => {
+    const { container } = renderQuote(
+      draft({
+        kind: 'service',
+        items: [
+          serviceLine({
+            rowKey: 'a',
+            quantity_input: '1',
+            products: [
+              good({
+                rowKey: 'g1',
+                quantity_input: '12',
+                // The good is inside the amount, and its part says it counts — the row still
+                // reads it as carried, and the Grand Total still adds nothing for it.
+                in_total: false,
+                components: [
+                  component({ product_id: 2, material_type: 'Steel', quantity_input: '6', in_total: true }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      })
+    );
+
+    const [goodRow, partRow] = nestedRows(container);
+    // Three tiers on screen, as on paper: the Service, the good at 85%, its part at 70%.
+    expect(goodRow.className).toContain('text-[0.85em]');
+    expect(partRow.className).toContain('text-[0.7em]');
+    expect(partRow.textContent).toContain('Brackets');
+    // 6 brackets at $1.25 each is $7.50, drawn grey: a cost sits inside one amount at a time.
+    const partAmount = within(partRow).getByText('$7.50');
+    expect(partAmount.className).toContain('text-slate-400');
+    expect(footerText(container)).toContain('$250.00');
+  });
+
+  it('asks for the Service before a good can be added, since its Type decides the default', () => {
+    // A Line whose Service nobody has picked yet: its Type is what says whether its goods start
+    // in the price, so the window asks for it rather than taking a default nobody chose.
+    renderQuote(
+      draft({
+        kind: 'service',
+        items: [serviceLine({ rowKey: 'a', service_id: null, quantity_input: '1' })],
+      })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /add products/i }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('button', { name: /add product/i }));
+
+    expect(
+      dialog.getByText(/Choose the Service on the quote first/)
+    ).toBeInTheDocument();
+  });
+
+  it('sends the goods each Service carries, with their own Include in Price and parts', async () => {
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        quote: { id: 7, quote_number: '2026-0011', quote_date: '2026-03-15', total_cents: 60_000 },
+        items: [],
+      }),
+    });
+
+    renderQuote(
+      draft({
+        kind: 'service',
+        items: [
+          serviceLine({
+            rowKey: 'a',
+            quantity_input: '1',
+            products: [
+              good({
+                rowKey: 'g1',
+                quantity_input: '12',
+                in_total: true,
+                components: [component({ product_id: 2, material_type: 'Steel', quantity_input: '6', in_total: true })],
+              }),
+            ],
+          }),
+        ],
+      })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
+
+    const [, init] = apiFetchMock.mock.calls[0];
+    const sent = JSON.parse((init as RequestInit).body as string);
+    expect(sent.items).toEqual([
+      {
+        kind: 'service',
+        service_id: 31,
+        ceiling_qty: null,
+        quantity: 1,
+        note: null,
+        products: [
+          {
+            kind: 'product',
+            product_id: 1,
+            material_type: 'Aluminum',
+            size_id: 111,
+            color_id: 21,
+            quantity: 12,
+            note: null,
+            in_total: true,
+            components: [
+              {
+                product_id: 2,
+                material_type: 'Steel',
+                size_id: null,
+                color_id: 21,
+                quantity: 6,
+                in_total: true,
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('refuses a good that names a Preview, in the words a product line is refused in', async () => {
+    renderQuote(
+      draft({
+        kind: 'service',
+        items: [
+          serviceLine({
+            rowKey: 'a',
+            quantity_input: '1',
+            products: [good({ rowKey: 'g1', product_id: 6, material_type: '', quantity_input: '1' })],
+          }),
+        ],
+      })
+    );
+
+    // A good the catalog cannot sell closes the door that issues, exactly as a broken product
+    // row does — and the export states why, naming the good and the Service it hangs beneath.
+    expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
+
+    expect(await screen.findByText(/Line #1: Product "Ribbed Roof Panel":/)).toBeInTheDocument();
+    expect(apiFetchMock).not.toHaveBeenCalled();
   });
 });

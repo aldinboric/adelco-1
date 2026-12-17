@@ -1197,6 +1197,46 @@ describe('pricing, end to end', () => {
     expect(restored.status).toBe(200);
   });
 
+  it('refuses a Product Quote whose rows, the parts beneath them included, outrun the document', async () => {
+    const colour = await createColor('Limit Slate', '#36414C');
+    const washer = await saveProduct({
+      name: 'Limit Washer',
+      unit: 'qty',
+      isComponent: true,
+      materials: [{ name: 'Steel', price_per_lf_cents: 100 }],
+    });
+    const panel = await saveProduct({
+      name: 'Limit Panel',
+      unit: 'lf',
+      components: [washer.id],
+      materials: [{ name: 'Aluminum', price_per_lf_cents: 500 }],
+    });
+
+    // 101 lines, each with one Component of its own: 202 rows, past the 200 a document may
+    // hold, even though the payload's own list is only 101 long (ADR-0021).
+    const items = Array.from({ length: 101 }, () => ({
+      product_id: panel.id,
+      material_type: 'Aluminum',
+      size_id: null,
+      color_id: colour.id,
+      quantity: 1,
+      components: [
+        {
+          product_id: washer.id,
+          material_type: 'Steel',
+          size_id: null,
+          color_id: colour.id,
+          quantity: 1,
+          in_total: false,
+        },
+      ],
+    }));
+
+    const refused = await issueQuote({ items });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toContain('200');
+  });
+
   it('never states a total other than the sum of the rows that count', async () => {
     const list = await api('/quotes', { cookie: adminCookie });
     expect(list.status).toBe(200);
@@ -1721,6 +1761,297 @@ describe('a Service Quote, priced end to end', () => {
     expect(draft).not.toContain('$250.00');
     expect(draft).toContain('GRAND TOTAL:');
     expect(draft).not.toMatch(/GRAND TOTAL:\$/);
+  });
+
+  it('lists the goods a Service carries beneath it, bills the ones in the price, and prints them', async () => {
+    const charcoal = await createColor('Charcoal Slate', '#36414C');
+    const brackets = await saveProduct({
+      name: 'Bracket Kit',
+      unit: 'qty',
+      isComponent: true,
+      materials: [{ name: 'Steel', price_per_lf_cents: 1_200 }],
+    });
+    const fascia = await saveProduct({
+      name: 'Fascia Board',
+      unit: 'lf',
+      components: [brackets.id],
+      materials: [{ name: 'Aluminum', price_per_lf_cents: 500 }],
+    });
+    // The work: an All-inclusive job whose amount already covers the goods, and a crew paid for
+    // its time alone, whose goods are outside it.
+    const wallWashing = await eachService('Wall Washing Goods', 25_000);
+    const crew = await saveService({
+      name: 'Crew Time Goods',
+      type: 'labor',
+      unit: 'wh',
+      charges: JSON.stringify([{ ceiling_qty: 3, price_cents: 20_000 }]),
+    });
+
+    const good = (inTotal: boolean, quantity: number, components: unknown[] = []) => ({
+      product_id: fascia.id,
+      material_type: 'Aluminum',
+      size_id: null,
+      color_id: charcoal.id,
+      quantity,
+      in_total: inTotal,
+      components,
+    });
+
+    // 12 lf of fascia at $5.00 the foot is $60.00, and 6 brackets at $12.00 each is $72.00: both
+    // worked out by hand from the catalog this test built.
+    const bracketRun = (inTotal: boolean) => [
+      { product_id: brackets.id, material_type: 'Steel', size_id: null, color_id: charcoal.id, quantity: 6, in_total: inTotal },
+    ];
+    const issued = await issueServiceQuote({
+      customer_name: 'Maple Ridge Contracting',
+      items: [
+        {
+          service_id: wallWashing.id,
+          quantity: 1,
+          // Inside an All-inclusive amount: the goods and their parts are carried, not charged.
+          products: [good(false, 12, bracketRun(false))],
+        },
+        {
+          service_id: crew.id,
+          ceiling_qty: 3,
+          quantity: 2,
+          // Outside a Labor amount: the goods and their parts are charged beside it.
+          products: [good(true, 12, bracketRun(true))],
+        },
+      ],
+    });
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+
+    // $250.00 of washing, with the fascia inside that amount and so not charged again; then two
+    // workers on the 3 wh job at $200.00 each, with the $60.00 of fascia and the $72.00 of
+    // brackets outside it: $250.00 + $400.00 + $60.00 + $72.00 = $782.00.
+    expect(issued.body.quote.total_cents).toBe(78_200);
+
+    const items = issued.body.items as IssuedItemRow[];
+    const washing = items.find((row) => row.product_name === 'Wall Washing Goods')!;
+    const crewLine = items.find((row) => row.product_name === 'Crew Time Goods')!;
+    const washingFascia = items.find(
+      (row) => row.parent_item_id === washing.id && row.product_name === 'Fascia Board'
+    )!;
+    const crewFascia = items.find(
+      (row) => row.parent_item_id === crewLine.id && row.product_name === 'Fascia Board'
+    )!;
+    const partOfWashingFascia = items.find((row) => row.parent_item_id === washingFascia.id)!;
+
+    // A good is a Product's row written under the Service that uses it, at the figures the
+    // catalog held when it was quoted.
+    expect(washingFascia).toMatchObject({
+      kind: 'product',
+      source_product_id: fascia.id,
+      material_type: 'Aluminum',
+      color_name: 'Charcoal Slate',
+      unit: 'lf',
+      quantity: 12,
+      in_total: 0,
+      line_total_cents: 6_000,
+    });
+    expect(crewFascia).toMatchObject({ parent_item_id: crewLine.id, in_total: 1, line_total_cents: 6_000 });
+    // And its own Component beneath it, one level further down — carried inside the washing,
+    // charged beneath the crew, since a part follows the good it comes with.
+    expect(partOfWashingFascia).toMatchObject({
+      product_name: 'Bracket Kit',
+      unit: 'qty',
+      quantity: 6,
+      in_total: 0,
+      line_total_cents: 7_200,
+    });
+
+    // The invoice prints the goods as a block beneath the Service, a level smaller each step,
+    // and says `incl.` where a row came inside the amount above it.
+    const printed = await quotePdfText(issued.body.quote.id);
+    expect(printed).toContain('Fascia Board');
+    expect(printed).toContain('Bracket Kit');
+    expect(printed).toContain('incl.');
+    expect(printed).toContain('$60.00');
+    expect(totalsPrinted(printed)).toEqual(['GRAND TOTAL:$782.00']);
+
+    // The draft prints the same block, from the same payload the form sends.
+    const draft = await draftPdfText({
+      kind: 'service',
+      quote_date: QUOTE_DATE,
+      customer_name: 'Maple Ridge Contracting',
+      items: [
+        {
+          service_id: crew.id,
+          ceiling_qty: 3,
+          quantity: 2,
+          products: [good(true, 12, bracketRun(true))],
+        },
+      ],
+    });
+    expect(draft).toContain('Fascia Board');
+    expect(draft).toContain('Bracket Kit');
+    expect(draft).toContain('$60.00');
+    expect(totalsPrinted(draft)).toEqual(['GRAND TOTAL:$532.00']);
+  });
+
+  it('refuses a good the catalog cannot sell, and a part charged beneath a good that is not', async () => {
+    const charcoal = await createColor('Budget Bronze', '#8C6A4A');
+    const preview = await saveProduct({
+      name: 'Unfinished Panel',
+      unit: 'lf',
+      saveAsPreview: true,
+    });
+    const cap = await saveProduct({
+      name: 'End Cap',
+      unit: 'qty',
+      isComponent: true,
+      materials: [{ name: 'Steel', price_per_lf_cents: 300 }],
+    });
+    const gutter = await saveProduct({
+      name: 'Gutter Run',
+      unit: 'lf',
+      components: [cap.id],
+      materials: [{ name: 'Aluminum', price_per_lf_cents: 400 }],
+    });
+    const wallWashing = await eachService('Wall Washing Refusals', 25_000);
+
+    // A Preview has no Material Types to price it from, so it is refused in the words a product
+    // line is refused in (ADR-0013).
+    const previewed = await issueServiceQuote({
+      items: [
+        {
+          service_id: wallWashing.id,
+          quantity: 1,
+          products: [
+            {
+              product_id: preview.id,
+              material_type: 'Aluminum',
+              size_id: null,
+              color_id: charcoal.id,
+              quantity: 1,
+              in_total: false,
+            },
+          ],
+        },
+      ],
+    });
+    expect(previewed.status).toBe(400);
+    expect(previewed.body.error).toContain('Unfinished Panel');
+
+    // A part cannot be charged beneath a good that is not: one cost sits inside one amount.
+    const doubleBilled = await issueServiceQuote({
+      items: [
+        {
+          service_id: wallWashing.id,
+          quantity: 1,
+          products: [
+            {
+              product_id: gutter.id,
+              material_type: 'Aluminum',
+              size_id: null,
+              color_id: charcoal.id,
+              quantity: 10,
+              in_total: false,
+              components: [
+                {
+                  product_id: cap.id,
+                  material_type: 'Steel',
+                  size_id: null,
+                  color_id: charcoal.id,
+                  quantity: 4,
+                  in_total: true,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(doubleBilled.status).toBe(400);
+    expect(doubleBilled.body.error).toContain('Include in Price');
+
+    // A part the good's own Product does not declare is refused exactly as it is on a product
+    // line, since a good obeys every rule a product line obeys.
+    const undeclared = await issueServiceQuote({
+      items: [
+        {
+          service_id: wallWashing.id,
+          quantity: 1,
+          products: [
+            {
+              product_id: gutter.id,
+              material_type: 'Aluminum',
+              size_id: null,
+              color_id: charcoal.id,
+              quantity: 10,
+              in_total: true,
+              components: [
+                {
+                  product_id: preview.id,
+                  material_type: 'Aluminum',
+                  size_id: null,
+                  color_id: charcoal.id,
+                  quantity: 1,
+                  in_total: false,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(undeclared.status).toBe(400);
+    expect(undeclared.body.error).toContain('does not declare');
+  });
+
+  it('refuses a Service Quote whose rows, nested ones included, outrun the document', async () => {
+    const charcoal = await createColor('Counted Cap', '#B8C2CC');
+    const cap = await saveProduct({
+      name: 'Counted Cap',
+      unit: 'qty',
+      isComponent: true,
+      materials: [{ name: 'Steel', price_per_lf_cents: 300 }],
+    });
+    const runner = await saveProduct({
+      name: 'Counted Runner',
+      unit: 'lf',
+      components: [cap.id],
+      materials: [{ name: 'Aluminum', price_per_lf_cents: 400 }],
+    });
+    const longJob = await saveService({
+      name: 'Long Job',
+      type: 'labor',
+      unit: 'wh',
+      charges: JSON.stringify([{ ceiling_qty: 3, price_cents: 20_000 }]),
+    });
+
+    // 70 services, each with a good and a part of its own: 210 rows, past the 200 a document
+    // may hold, even though the payload's own list is only 70 long (ADR-0021).
+    const items = Array.from({ length: 70 }, () => ({
+      service_id: longJob.id,
+      ceiling_qty: 3,
+      quantity: 1,
+      products: [
+        {
+          product_id: runner.id,
+          material_type: 'Aluminum',
+          size_id: null,
+          color_id: charcoal.id,
+          quantity: 1,
+          in_total: false,
+          components: [
+            {
+              product_id: cap.id,
+              material_type: 'Steel',
+              size_id: null,
+              color_id: charcoal.id,
+              quantity: 1,
+              in_total: false,
+            },
+          ],
+        },
+      ],
+    }));
+
+    const refused = await issueServiceQuote({ items });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toContain('200');
   });
 
   it('refuses to copy a Service Quote until the ticket that re-resolves a Service', async () => {

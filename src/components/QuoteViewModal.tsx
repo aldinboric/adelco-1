@@ -14,6 +14,70 @@ import { inTotalPillLabel } from '../utils/components';
 import { formatCAD, splitCAD } from '../utils/format';
 import { ProductThumbnail } from './ProductThumbnail';
 
+/**
+ * One good beneath a Service, or one of its parts: a row merged from the Service column to the
+ * right edge, indented and set a level smaller than the row above it — 85% for a Product, 70%
+ * for its Component. Its amount prints grey where it came inside the Service's amount and in
+ * the document's green where it was charged (GLOSSARY: Include in Price).
+ */
+function ArchivedNestedRow({
+  row,
+  level,
+}: {
+  row: { item: IssuedQuoteItem; detailLine: string | null };
+  level: 1 | 2;
+}) {
+  const { item, detailLine } = row;
+  return (
+    <tr className="bg-slate-50/60">
+      <td
+        colSpan={7}
+        className={`px-4 py-2 ${
+          level === 1
+            ? 'border-l-[3px] border-l-[#084091]/35 text-[0.85em]'
+            : 'border-l-[3px] border-l-[#084091]/20 text-[0.7em]'
+        }`}
+      >
+        <div
+          className="grid items-center gap-3"
+          style={{ gridTemplateColumns: 'minmax(0, 1fr) 8rem 6rem 8rem' }}
+        >
+          <div className={`flex min-w-0 items-center gap-3 ${level === 1 ? 'pl-4' : 'pl-10'}`}>
+            <div className="min-w-0">
+              <div className="truncate font-medium text-slate-800">{item.product_name}</div>
+              {detailLine && <div className="mt-0.5 truncate text-slate-500">{detailLine}</div>}
+            </div>
+            {item.color_name && (
+              <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                <span
+                  className="inline-block h-3 w-4 shrink-0 rounded border border-slate-300/70"
+                  style={{ backgroundColor: item.color_hex }}
+                />
+                <span className="text-slate-600">{item.color_name}</span>
+              </div>
+            )}
+          </div>
+          <div className="text-right font-mono tabular-nums text-slate-700">
+            {formatLineQuantity(item.quantity, item.unit)}
+          </div>
+          <div />
+          <div className="text-right">
+            {item.in_total === 1 ? (
+              <span className="font-mono tabular-nums text-[#2a6f3b]">
+                {formatCAD(item.line_total_cents)}
+              </span>
+            ) : (
+              <span className="font-mono tabular-nums text-slate-400" title="Inside the amount above it">
+                {formatCAD(item.line_total_cents)}
+              </span>
+            )}
+          </div>
+        </div>
+      </td>
+    </tr>
+  );
+}
+
 interface QuoteViewModalProps {
   detail: IssuedQuoteDetail | null;
   onClose: () => void;
@@ -52,6 +116,23 @@ export function QuoteViewModal({
       detailLine: formatMaterialSizeLine(component.material_type, component),
     })),
   }));
+
+  // The goods a Service Line carried, read as its own tree: each Product beneath it, and each
+  // Product's parts beneath that (ADR-0021). The archive links them by parent, so the rows are
+  // grouped the way they were written, in the order they were built.
+  const goodsOf = (serviceId: number) =>
+    items
+      .filter((row) => row.parent_item_id === serviceId)
+      .map((good) => ({
+        item: good,
+        detailLine: formatMaterialSizeLine(good.material_type, good),
+        components: items
+          .filter((row) => row.parent_item_id === good.id)
+          .map((component) => ({
+            item: component,
+            detailLine: formatMaterialSizeLine(component.material_type, component),
+          })),
+      }));
 
   // The address, the Seller and the Down Payment join the metadata row only when the Issued
   // Quote carries them, so a quote without them keeps today's two cells.
@@ -205,7 +286,8 @@ export function QuoteViewModal({
               <tbody className="divide-y divide-slate-100">
                 {lines.map(({ item, detailLine, components }) =>
                   item.kind === 'service' ? (
-                    <tr key={item.id}>
+                    <Fragment key={item.id}>
+                    <tr>
                       <td className="px-4 py-3 text-left">
                         <div className="flex items-center">
                           <ProductThumbnail
@@ -242,6 +324,19 @@ export function QuoteViewModal({
                         {formatCAD(item.line_total_cents)}
                       </td>
                     </tr>
+
+                    {/* The goods this Service carried, and their own parts beneath them: the
+                        archive keeps the three tiers, and this window draws them as the
+                        document does — no columns of its own, a level smaller each step. */}
+                    {goodsOf(item.id).map((good) => (
+                      <Fragment key={good.item.id}>
+                        <ArchivedNestedRow row={good} level={1} />
+                        {good.components.map((component) => (
+                          <ArchivedNestedRow key={component.item.id} row={component} level={2} />
+                        ))}
+                      </Fragment>
+                    ))}
+                    </Fragment>
                   ) : (
                   <Fragment key={item.id}>
                     <tr>

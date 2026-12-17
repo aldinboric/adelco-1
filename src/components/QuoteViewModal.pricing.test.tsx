@@ -341,6 +341,75 @@ describe('the Issued Quote window, priced in Each', () => {
     expect(dialog.textContent).not.toContain('(-');
   });
 
+  it('reads back the goods a Service carried, beneath it, and says which came inside its amount', () => {
+    const washing = archived({
+      kind: 'service',
+      source_service_id: 31,
+      service_type: 'inclusive',
+      product_name: 'Wall Washing',
+      service_price_cents: 25_000,
+      unit: 'ea',
+      quantity: 1,
+      line_total_cents: 25_000,
+    });
+    const fascia = archived({
+      product_name: 'Fascia',
+      parent_item_id: washing.id,
+      material_type: 'Aluminum',
+      color_name: 'Charcoal Slate',
+      color_hex: '#36414C',
+      unit: 'lf',
+      quantity: 12,
+      in_total: 0,
+      line_total_cents: 6_000,
+    });
+    const brackets = archived({
+      product_name: 'Brackets',
+      parent_item_id: fascia.id,
+      material_type: 'Steel',
+      color_name: 'Charcoal Slate',
+      color_hex: '#36414C',
+      unit: 'qty',
+      quantity: 6,
+      in_total: 1,
+      line_total_cents: 1_200,
+    });
+    renderQuote({
+      quote: {
+        id: 11,
+        quote_number: '2026-0012',
+        quote_date: '2026-03-15',
+        customer_name: 'Maple Ridge Contracting',
+        customer_address: null,
+        seller_name: 'Adel',
+        down_payment_pct: null,
+        senior_discount_pct: null,
+        total_cents: 26_200,
+        created_by: 'admin',
+        created_at: '2026-03-15T00:00:00.000Z',
+      },
+      items: [washing, fascia, brackets],
+    });
+
+    // The goods hang beneath the Service they were sold under, and their parts beneath them.
+    const serviceRow = screen.getByText('Wall Washing').closest('tr')!;
+    const fasciaRow = screen.getByText('Fascia').closest('tr')!;
+    const bracketRow = screen.getByText('Brackets').closest('tr')!;
+    expect(serviceRow.compareDocumentPosition(fasciaRow)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(fasciaRow.compareDocumentPosition(bracketRow)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    // Each level is set smaller than the one above it, and no level carries a column of its own.
+    expect(fasciaRow.textContent).toContain('Aluminum');
+    expect(fasciaRow.textContent).toContain('12 lf');
+    // The fascia came inside the amount above it, so its figure is drawn grey; the brackets were
+    // charged, so theirs is drawn in the green the Grand Total is written in.
+    expect(within(fasciaRow).getByText('$60.00').className).toContain('text-slate-400');
+    expect(within(bracketRow).getByText('$12.00').className).toContain('text-[#2a6f3b]');
+  });
+
   it('offers a Service Quote its document, and keeps the copy shut until it can re-price one', () => {
     renderQuote(issuedServiceQuote());
 

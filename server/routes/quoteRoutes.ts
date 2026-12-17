@@ -156,22 +156,65 @@ function buildDraftServicePayloadForExport(
     senior_discount_pct: header.senior_discount_pct,
     without_quantity_and_notes: header.without_quantity_and_notes,
     total_cents: totalCents,
-    // A Service Line is one row, wherever it is read from: the goods a job uses hang beneath it
-    // and arrive with the ticket that nests them. A measure-charged Line carries the range the
-    // picked Charge covers, written out as issue writes it; an Each Line has none to carry.
-    items: items.map((line) => ({
-      product_name: line.service_name,
-      product_image_path: line.service_image_path,
-      service_type: line.service_type,
-      unit: line.unit,
-      service_price_cents: line.price_cents,
-      service_range: line.service_range,
-      quantity: line.quantity,
-      note: line.note,
-      line_total_cents: line.line_total_cents,
-      depth: 0,
-      in_total: 1,
-    })),
+    // A Service Line prints as one row, with the goods a job uses beneath it: a Product at the
+    // second level and its own parts a level below that, exactly as the archive reads them back
+    // (ADR-0021). A measure-charged Line carries the range the picked Charge covers, written out
+    // as issue writes it; an Each Line has none to carry.
+    items: items.flatMap((line) => [
+      {
+        product_name: line.service_name,
+        product_image_path: line.service_image_path,
+        service_type: line.service_type,
+        unit: line.unit,
+        service_price_cents: line.price_cents,
+        service_range: line.service_range,
+        quantity: line.quantity,
+        note: line.note,
+        line_total_cents: line.line_total_cents,
+        depth: 0,
+        in_total: 1,
+      },
+      ...line.products.flatMap((good) => [
+        {
+          product_name: good.product_name,
+          product_image_path: good.product_image_path,
+          service_type: null,
+          unit: good.unit,
+          service_price_cents: null,
+          service_range: null,
+          quantity: good.quantity,
+          note: null,
+          line_total_cents: good.line_total_cents,
+          depth: 1,
+          in_total: good.in_total ? 1 : 0,
+          material_type: good.material_type,
+          width_in: good.width_in,
+          gauge: good.gauge,
+          length_ft: good.length_ft,
+          color_name: good.color_name,
+          color_hex: good.color_hex,
+        },
+        ...good.components.map((component) => ({
+          product_name: component.product_name,
+          product_image_path: component.product_image_path,
+          service_type: null,
+          unit: component.unit,
+          service_price_cents: null,
+          service_range: null,
+          quantity: component.quantity,
+          note: null,
+          line_total_cents: component.line_total_cents,
+          depth: 2,
+          in_total: component.in_total ? 1 : 0,
+          material_type: component.material_type,
+          width_in: component.width_in,
+          gauge: component.gauge,
+          length_ft: component.length_ft,
+          color_name: component.color_name,
+          color_hex: component.color_hex,
+        })),
+      ]),
+    ]),
   };
 }
 
@@ -421,7 +464,28 @@ export function createQuoteRouter(): Router {
                   reading
                 );
                 return issue(totalCents, (quoteId) => {
-                  for (const line of items) insertServiceLine(quoteId, line);
+                  for (const line of items) {
+                    const serviceItemId = insertServiceLine(quoteId, line);
+                    // The goods the work uses are written beneath the Service that uses them,
+                    // and their own parts beneath them: the archive keeps the three tiers the
+                    // document prints (ADR-0021).
+                    for (const good of line.products) {
+                      const goodItemId = insertLine(
+                        quoteId,
+                        good,
+                        serviceItemId,
+                        good.in_total ? 1 : 0
+                      );
+                      for (const component of good.components) {
+                        insertLine(
+                          quoteId,
+                          component,
+                          goodItemId,
+                          component.in_total ? 1 : 0
+                        );
+                      }
+                    }
+                  }
                 });
               })()
             : (() => {
@@ -718,6 +782,11 @@ export function createQuoteRouter(): Router {
         total_cents: quote.total_cents,
       };
       if (items.some((row) => row.kind === 'service')) {
+        // The archive says which row hangs off which, and a good's level depends on what it
+        // hangs from: a Product beneath a Service, or a Component beneath that Product.
+        const itemById = new Map(items.map((row) => [row.id, row]));
+        const parentOf = (row: (typeof items)[number]) =>
+          row.parent_item_id === null ? null : itemById.get(row.parent_item_id) ?? null;
         const payload: ExportServiceQuotePayload = {
           ...payloadHeader,
           // Every row the archive kept, at the level its own kind and parent link put it: the
@@ -727,14 +796,13 @@ export function createQuoteRouter(): Router {
           items: items.map((row) => ({
             product_name: row.product_name,
             product_image_path: row.product_image_path,
-            service_type: row.service_type,
-            unit: row.unit,
+            service_type: row.service_type,            unit: row.unit,
             service_price_cents: row.service_price_cents,
             service_range: row.service_range,
             quantity: row.quantity,
             note: row.note,
             line_total_cents: row.line_total_cents,
-            depth: archivedLineLevel(row),
+            depth: archivedLineLevel(row, parentOf(row)),
             in_total: row.in_total,
             material_type: row.material_type,
             width_in: row.width_in,

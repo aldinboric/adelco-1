@@ -182,6 +182,21 @@ export interface QuoteDraftServiceLine {
    */
   quantity_input: string;
   note_input: string;
+  /**
+   * The goods the work uses, listed beneath the Service (GLOSSARY: Products & Components). Each
+   * is a Product Line the seller picks exactly as a product quote picks one, and carries
+   * Include in Price of its own; they are no Lines of the quote, so they never join `items`.
+   */
+  products: QuoteDraftServiceGood[];
+}
+
+/**
+ * One Product beneath a Service: a Product Line in every way, and the one thing a Line of its
+ * own never states — whether its cost sits inside the Service's amount or beside it (GLOSSARY:
+ * Include in Price).
+ */
+export interface QuoteDraftServiceGood extends QuoteDraftProductLine {
+  in_total: boolean;
 }
 
 /**
@@ -295,6 +310,20 @@ export interface QuotePayloadServiceLine {
    */
   quantity: number | null;
   note: string | null;
+  /**
+   * The goods the work uses, priced from the catalog as a Product Line is, each with the
+   * Components its own Product declares beneath it (ADR-0021). Absent or empty on a Service
+   * Line that carries none.
+   */
+  products: QuotePayloadServiceGood[];
+}
+
+/**
+ * One Product beneath a Service as the payload carries it: a Product Line's own choices, and
+ * whether its cost sits inside the Service's amount (GLOSSARY: Include in Price).
+ */
+export interface QuotePayloadServiceGood extends QuotePayloadProductLine {
+  in_total: boolean;
 }
 
 /**

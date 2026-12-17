@@ -44,13 +44,23 @@ const SESSION_DURATION_MS = 8 * 60 * 60 * 1000; // 8 hours
 
 const USERNAME_REGEX = /^[a-z0-9._-]{3,32}$/;
 
-// In-memory brute-force protection (sliding window)
+// In-memory brute-force protection (sliding window).
+//
+// An attempt is counted where it starts, not where it ends. The slot is reserved before the scrypt
+// work and taken back only when the password turns out to be the right one; a check taken before
+// that work and a count written after it gave every request arriving inside the same ~60 ms the
+// same pre-limit count, so thirty guesses that were sent together were thirty attempts.
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-const MAX_FAILS_PER_USER_IP = 5;
-const MAX_FAILS_PER_IP = 20;
+const MAX_ATTEMPTS_PER_USER_IP = 5;
+const MAX_ATTEMPTS_PER_IP = 20;
+
+/** One attempt that has been counted, and when the window will forget it. */
+interface Attempt {
+  at: number;
+}
 
 interface AttemptRecord {
-  failures: number[];
+  attempts: Attempt[];
 }
 
 const attemptsByUserIp = new Map<string, AttemptRecord>();
@@ -415,71 +425,113 @@ export function rateLimitApiMutations(req: Request, res: Response, next: NextFun
   next();
 }
 
-function pruneAttempts(record: AttemptRecord, nowMs: number): number[] {
-  record.failures = record.failures.filter((t) => nowMs - t < LOGIN_WINDOW_MS);
-  return record.failures;
+/** The attempts a key still holds, with whatever has run out of the window dropped. */
+function liveAttempts(map: Map<string, AttemptRecord>, key: string, nowMs: number): AttemptRecord {
+  const record = map.get(key) ?? { attempts: [] };
+  record.attempts = record.attempts.filter((attempt) => nowMs - attempt.at < LOGIN_WINDOW_MS);
+  return record;
 }
 
-export function checkLoginRateLimit(ip: string, username: string): { allowed: true } | { allowed: false; retryAfterSec: number } {
-  const nowMs = Date.now();
-  const userIpKey = `${ip}::${username}`;
-
-  const ipRec = attemptsByIp.get(ip);
-  if (ipRec) {
-    const recent = pruneAttempts(ipRec, nowMs);
-    if (recent.length >= MAX_FAILS_PER_IP) {
-      const retryAfterSec = Math.max(1, Math.ceil((recent[0] + LOGIN_WINDOW_MS - nowMs) / 1000));
-      return { allowed: false, retryAfterSec };
-    }
-  }
-
-  const userRec = attemptsByUserIp.get(userIpKey);
-  if (userRec) {
-    const recent = pruneAttempts(userRec, nowMs);
-    if (recent.length >= MAX_FAILS_PER_USER_IP) {
-      const retryAfterSec = Math.max(1, Math.ceil((recent[0] + LOGIN_WINDOW_MS - nowMs) / 1000));
-      return { allowed: false, retryAfterSec };
-    }
-  }
-
-  return { allowed: true };
+/** How many seconds a record that already holds its limit still owes, or null when it holds room. */
+function retryAfterOf(record: AttemptRecord, limit: number, nowMs: number): number | null {
+  if (record.attempts.length < limit) return null;
+  return Math.max(1, Math.ceil((record.attempts[0].at + LOGIN_WINDOW_MS - nowMs) / 1000));
 }
 
 const MAX_TRACKED_KEYS = 5000;
+/** How much of a full map is given back at once, so one sort pays for many thousands of keys. */
+const KEYS_GIVEN_BACK = MAX_TRACKED_KEYS / 10;
 
-function pruneMapIfLarge(map: Map<string, AttemptRecord>, nowMs: number): void {
+/**
+ * Make room for one more key, once a map is full.
+ *
+ * Records whose window has run out go first — they hold nothing. If the map is still full, the
+ * records that expire soonest are given back next, so a flood of keys costs the map its oldest
+ * counters. Records that already hold their limit are given back last, and only when nothing else
+ * is left: a live lockout is the one thing this map exists for, and emptying the map wholesale is
+ * what let 5,200 failures from fresh addresses release a lockout that was already in force.
+ */
+function makeRoomIn(map: Map<string, AttemptRecord>, limit: number, nowMs: number): void {
   if (map.size < MAX_TRACKED_KEYS) return;
-  for (const [k, rec] of map.entries()) {
-    pruneAttempts(rec, nowMs);
-    if (rec.failures.length === 0) {
-      map.delete(k);
-    }
+
+  for (const key of [...map.keys()]) {
+    if (liveAttempts(map, key, nowMs).attempts.length === 0) map.delete(key);
   }
-  if (map.size >= MAX_TRACKED_KEYS) {
-    map.clear();
+  if (map.size < MAX_TRACKED_KEYS) return;
+
+  const soonestFirst = [...map.entries()].sort(
+    ([, a], [, b]) => (a.attempts[0]?.at ?? nowMs) - (b.attempts[0]?.at ?? nowMs)
+  );
+  const held = soonestFirst.filter(([, record]) => record.attempts.length >= limit);
+  const spare = soonestFirst.filter(([, record]) => record.attempts.length < limit);
+  for (const [key] of [...spare, ...held]) {
+    if (map.size <= MAX_TRACKED_KEYS - KEYS_GIVEN_BACK) break;
+    map.delete(key);
   }
 }
 
-export function recordFailedLogin(ip: string, username: string): void {
+/**
+ * What a sign-in attempt holds once it has been counted: the slot it was given.
+ *
+ * `release` is how an attempt that turned out to be the right password takes that slot back out of
+ * the counts. An attempt that fails leaves the slot standing, which is why nothing is ever counted
+ * twice — the reservation is the count.
+ */
+export interface LoginAttemptReservation {
+  release(): void;
+}
+
+export type LoginAttempt =
+  | { allowed: true; reservation: LoginAttemptReservation }
+  | { allowed: false; retryAfterSec: number };
+
+/**
+ * Take back the slot one attempt reserved. A reservation touches two counts — the name's and the
+ * address's — so both are released: releasing one would make an office of one address block itself.
+ */
+function releaseAttempts(ip: string, userIpKey: string, attempt: Attempt): void {
+  const release = (map: Map<string, AttemptRecord>, key: string): void => {
+    const record = map.get(key);
+    if (!record) return;
+    record.attempts = record.attempts.filter((counted) => counted !== attempt);
+    if (record.attempts.length === 0) map.delete(key);
+  };
+  release(attemptsByIp, ip);
+  release(attemptsByUserIp, userIpKey);
+}
+
+/**
+ * Count one attempt against a name where it starts — before the password is checked, so that
+ * attempts arriving together each see what the one before them counted.
+ *
+ * `username` is the name the password is being guessed at. The profile door passes its own
+ * namespaced one (`profile:<name>`) so that a wrong current password does not spend the sign-in's
+ * count, and the other way round.
+ *
+ * A refusal counts nothing: the attempt never ran, so it is not a failure anyone has to wait out.
+ */
+export function reserveLoginAttempt(ip: string, username: string): LoginAttempt {
   const nowMs = Date.now();
   const userIpKey = `${ip}::${username}`;
 
-  pruneMapIfLarge(attemptsByIp, nowMs);
-  pruneMapIfLarge(attemptsByUserIp, nowMs);
+  makeRoomIn(attemptsByIp, MAX_ATTEMPTS_PER_IP, nowMs);
+  makeRoomIn(attemptsByUserIp, MAX_ATTEMPTS_PER_USER_IP, nowMs);
 
-  const ipRec = attemptsByIp.get(ip) ?? { failures: [] };
-  pruneAttempts(ipRec, nowMs);
-  ipRec.failures.push(nowMs);
-  attemptsByIp.set(ip, ipRec);
+  const byIp = liveAttempts(attemptsByIp, ip, nowMs);
+  const byUserIp = liveAttempts(attemptsByUserIp, userIpKey, nowMs);
 
-  const userRec = attemptsByUserIp.get(userIpKey) ?? { failures: [] };
-  pruneAttempts(userRec, nowMs);
-  userRec.failures.push(nowMs);
-  attemptsByUserIp.set(userIpKey, userRec);
-}
+  const wait =
+    retryAfterOf(byIp, MAX_ATTEMPTS_PER_IP, nowMs) ??
+    retryAfterOf(byUserIp, MAX_ATTEMPTS_PER_USER_IP, nowMs);
+  if (wait !== null) return { allowed: false, retryAfterSec: wait };
 
-export function clearLoginFailures(ip: string, username: string): void {
-  attemptsByUserIp.delete(`${ip}::${username}`);
+  const attempt: Attempt = { at: nowMs };
+  byIp.attempts.push(attempt);
+  byUserIp.attempts.push(attempt);
+  attemptsByIp.set(ip, byIp);
+  attemptsByUserIp.set(userIpKey, byUserIp);
+
+  return { allowed: true, reservation: { release: () => releaseAttempts(ip, userIpKey, attempt) } };
 }
 
 // Express middleware helpers

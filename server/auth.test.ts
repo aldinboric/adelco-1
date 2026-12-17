@@ -6,14 +6,43 @@ import crypto from 'crypto';
 import { describe, expect, it } from 'vitest';
 import { startTestApp } from './routes/testServer.ts';
 
-const { api, login, getDb } = await startTestApp({
+const { api, baseUrl, login, getDb } = await startTestApp({
   label: 'adelco-initial-admin-',
   routers: async () => [],
 });
 
-const { ensureInitialAdminUser, hashPasswordAsync, isVerifiablePasswordHash } = await import(
-  './auth.ts'
-);
+const { ensureInitialAdminUser, hashPasswordAsync, isVerifiablePasswordHash, reserveLoginAttempt } =
+  await import('./auth.ts');
+
+/**
+ * One sign-in attempt, read down to the headers. The refusal's sentence and the wait it states are
+ * part of what the route promises, so this asks with `fetch` rather than through the harness'
+ * JSON-only `api`.
+ */
+async function signIn(
+  username: string,
+  password: string
+): Promise<{ status: number; error?: string; retryAfter: string | null }> {
+  const res = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  const body = await res.json().catch(() => null);
+  return { status: res.status, error: body?.error, retryAfter: res.headers.get('retry-after') };
+}
+
+/** An account this file signs in as, written behind the API's back with a password it knows. */
+async function seedAccount(username: string, password: string): Promise<void> {
+  const now = new Date().toISOString();
+  getDb()
+    .prepare(
+      `INSERT INTO users (username, display_name, password_hash, role, is_active,
+         must_change_password, permissions_json, created_at, updated_at, last_login_at)
+       VALUES (?, ?, ?, 'user', 1, 0, '{}', ?, ?, NULL)`
+    )
+    .run(username, username, await hashPasswordAsync(password), now, now);
+}
 
 /** Clears the users table so the next call is a bootstrap again. */
 function emptyUsers(): void {
@@ -97,5 +126,153 @@ describe('a stored password hash', () => {
     // As far as a hash is judged with no password to try: no 64 bytes are distinguishable from a
     // real digest, so this is the limit of what the archive can be asked, not a gap in the rule.
     expect(isVerifiablePasswordHash(`abcd:${'ab'.repeat(64)}`)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The sign-in lockout
+//
+// Every request in this file reaches the app from one client address, and the limiter's counts live
+// in one process's memory: 127.0.0.1 may spend twenty attempts in fifteen minutes. The bootstrap
+// above spends one, each door's lockout spends five, and the window a right password still fits in
+// spends four — all twenty. The tests are ordered to keep to that, and the flood, which fills both
+// maps with addresses nobody has used, comes last because it makes the limiter give records back.
+// ---------------------------------------------------------------------------------------------
+
+describe('thirty wrong passwords arriving together', () => {
+  it('are five attempts, not thirty', async () => {
+    // A ceiling on guesses is a ceiling only if an attempt is counted where it starts. These
+    // arrive inside the ~60 ms of scrypt each one needs, so every one of them used to read the
+    // same pre-limit count and pass.
+    const answers = await Promise.all(
+      Array.from({ length: 30 }, () => signIn('lockout-parallel', 'not-the-password'))
+    );
+
+    const counted = answers.filter((answer) => answer.status === 401);
+    const refused = answers.filter((answer) => answer.status === 429);
+
+    expect(counted.length).toBeLessThanOrEqual(5);
+    expect(refused.length).toBe(30 - counted.length);
+    expect(refused.every((answer) => Number(answer.retryAfter) > 0)).toBe(true);
+  });
+});
+
+describe('eight wrong passwords one at a time', () => {
+  it('are five attempts and three refusals, each stating how long to wait', async () => {
+    const answers = [];
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      answers.push(await signIn('lockout-sequential', 'not-the-password'));
+    }
+
+    expect(answers.map((answer) => answer.status)).toEqual([401, 401, 401, 401, 401, 429, 429, 429]);
+
+    // The wrong password is refused with one sentence, and the lockout with another: the second is
+    // the one that states the wait, in the body and in the header, and it is unchanged.
+    expect(answers[0].error).toBe('Invalid username or password.');
+    for (const refusal of answers.filter((answer) => answer.status === 429)) {
+      expect(refusal.error).toBe(
+        'Too many failed sign-in attempts. Please wait 15 minute(s) and try again.'
+      );
+      expect(Number(refusal.retryAfter)).toBeGreaterThan(14 * 60);
+      expect(Number(refusal.retryAfter)).toBeLessThanOrEqual(15 * 60);
+    }
+  });
+});
+
+describe('a correct password inside the window', () => {
+  it('signs in, and gives back the attempt it was counted as', async () => {
+    const username = 'lockout-correct';
+    const password = 'the-right-password-123';
+    await seedAccount(username, password);
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      expect((await signIn(username, 'not-the-password')).status).toBe(401);
+    }
+
+    // Four counted, so the fifth attempt is still the account's to spend.
+    expect((await signIn(username, password)).status).toBe(200);
+
+    // And the sign-in gave its own attempt back: a success that kept its slot leaves five counted,
+    // which would refuse this one.
+    expect((await signIn(username, password)).status).toBe(200);
+  });
+});
+
+describe('twenty successful sign-ins from one address', () => {
+  it('do not lock that address out', async () => {
+    // A reservation touches both counts. A success that gave back only its name's slot would raise
+    // the address's count once per sign-in, and an office of one address would block itself.
+    const address = '198.51.100.20';
+    for (let desk = 0; desk < 20; desk += 1) {
+      const counted = reserveLoginAttempt(address, `desk-${desk}`);
+      if (!counted.allowed) throw new Error(`sign-in ${desk + 1} from ${address} was refused`);
+      counted.reservation.release();
+    }
+
+    const next = reserveLoginAttempt(address, 'someone-else');
+    if (!next.allowed) throw new Error(`${address} is locked out after twenty sign-ins`);
+    next.reservation.release();
+  });
+});
+
+describe('thirty wrong current passwords arriving together', () => {
+  it('count five attempts, not thirty', async () => {
+    // The current password is a second place a password can be guessed at, so it is the same
+    // counter and it has to hold under the same concurrency.
+    const username = 'lockout-profile';
+    const password = 'their-password-123';
+    await seedAccount(username, password);
+    const session = await login(username, password);
+
+    const answers = await Promise.all(
+      Array.from({ length: 30 }, () =>
+        api('/auth/profile', {
+          method: 'PUT',
+          cookie: session,
+          body: { current_password: 'not-the-password', display_name: 'Somebody Else' },
+        })
+      )
+    );
+
+    const counted = answers.filter((answer) => answer.status === 401);
+    const refused = answers.filter((answer) => answer.status === 429);
+
+    expect(counted.length).toBeLessThanOrEqual(5);
+    expect(refused.length).toBe(30 - counted.length);
+    expect(counted[0].body.error).toBe('Current password is incorrect.');
+    expect(refused[0].body.error).toBe(
+      'Too many incorrect password attempts. Please wait and try again.'
+    );
+  });
+});
+
+// Last, because it fills both maps with addresses nobody has used: it is the only test here that
+// makes the limiter give records back, and every count above has already been spent.
+describe('a flood of failures from addresses nobody has used before', () => {
+  it('does not release a lockout that is already in force', async () => {
+    const address = '203.0.113.200';
+    const name = 'flooded-account';
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const counted = reserveLoginAttempt(address, name);
+      expect(counted.allowed).toBe(true);
+    }
+
+    const locked = reserveLoginAttempt(address, name);
+    expect(locked.allowed).toBe(false);
+    if (locked.allowed) throw new Error('the lockout never came into force');
+    expect(locked.retryAfterSec).toBeGreaterThan(14 * 60);
+
+    // More distinct keys than either map keeps, all from addresses that have never been seen. A map
+    // that empties itself when it fills would hand back the lockout above along with the stale keys.
+    for (let probe = 0; probe < 5200; probe += 1) {
+      const unseen = `10.${Math.floor(probe / 65536)}.${Math.floor(probe / 256) % 256}.${probe % 256}`;
+      const counted = reserveLoginAttempt(unseen, 'probe');
+      expect(counted.allowed).toBe(true);
+    }
+
+    const still = reserveLoginAttempt(address, name);
+    expect(still.allowed).toBe(false);
+    if (still.allowed) throw new Error('the flood released a lockout that was in force');
+    expect(still.retryAfterSec).toBeGreaterThan(14 * 60);
   });
 });

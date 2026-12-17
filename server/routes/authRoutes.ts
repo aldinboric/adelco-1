@@ -2,8 +2,6 @@ import { type Request, type Response, Router } from 'express';
 import {
   ALL_PERMISSIONS,
   type AuthenticatedRequest,
-  checkLoginRateLimit,
-  clearLoginFailures,
   clearSessionCookie,
   createUserSession,
   DEFAULT_USER_PERMISSIONS,
@@ -13,9 +11,9 @@ import {
   hashPasswordAsync,
   normalizeUsername,
   parseUserPermissions,
-  recordFailedLogin,
   requireAdmin,
   requireAuth,
+  reserveLoginAttempt,
   revokeSessionByRawToken,
   revokeUserSessions,
   sanitizePermissions,
@@ -60,6 +58,15 @@ function countOtherActiveAdmins(db: ReturnType<typeof getDb>, id: number): numbe
   ).cnt;
 }
 
+/**
+ * Answer an attempt the limiter refused. Both doors answer it the same way — the same status, the
+ * same `Retry-After` — so the wait is stated once and cannot drift apart between them.
+ */
+function refuseTooManyAttempts(res: Response, retryAfterSec: number, error: string): void {
+  res.setHeader('Retry-After', String(retryAfterSec));
+  res.status(429).json({ error });
+}
+
 export function createAuthRouter(): Router {
   const router = Router();
   const DUMMY_PASSWORD_HASH = hashPassword('adelco-dummy-timing-guard-2026');
@@ -74,13 +81,16 @@ export function createAuthRouter(): Router {
       return;
     }
 
+    // The attempt is counted here, before the ~60 ms of scrypt below it: a ceiling on guesses is a
+    // ceiling only if attempts that arrive together each see what the one before them counted.
     const clientIp = getClientIp(req);
-    const rateCheck = checkLoginRateLimit(clientIp, rawUsername);
-    if (!rateCheck.allowed) {
-      res.setHeader('Retry-After', String(rateCheck.retryAfterSec));
-      res.status(429).json({
-        error: `Too many failed sign-in attempts. Please wait ${Math.ceil(rateCheck.retryAfterSec / 60)} minute(s) and try again.`,
-      });
+    const attempt = reserveLoginAttempt(clientIp, rawUsername);
+    if (!attempt.allowed) {
+      refuseTooManyAttempts(
+        res,
+        attempt.retryAfterSec,
+        `Too many failed sign-in attempts. Please wait ${Math.ceil(attempt.retryAfterSec / 60)} minute(s) and try again.`
+      );
       return;
     }
 
@@ -89,27 +99,27 @@ export function createAuthRouter(): Router {
       | UserRow
       | undefined;
 
+    // Every refusal below leaves the attempt counted: a name that exists and a name that does not,
+    // a wrong password and a disabled account, are the same guess to the limiter. Only a sign-in
+    // that goes through takes its slot back.
     if (!userRow) {
       // Burn the same scrypt work so timing does not reveal whether the user exists.
       await verifyPasswordAsync(rawPassword, DUMMY_PASSWORD_HASH);
-      recordFailedLogin(clientIp, rawUsername);
       res.status(401).json({ error: 'Invalid username or password.' });
       return;
     }
 
     if (!(await verifyPasswordAsync(rawPassword, userRow.password_hash))) {
-      recordFailedLogin(clientIp, rawUsername);
       res.status(401).json({ error: 'Invalid username or password.' });
       return;
     }
 
     if (userRow.is_active !== 1) {
-      recordFailedLogin(clientIp, rawUsername);
       res.status(403).json({ error: 'This account has been disabled by an administrator.' });
       return;
     }
 
-    clearLoginFailures(clientIp, rawUsername);
+    attempt.reservation.release();
     const now = new Date().toISOString();
     db.prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?').run(now, now, userRow.id);
 
@@ -145,23 +155,27 @@ export function createAuthRouter(): Router {
       return;
     }
 
+    // The current password is a guess at the same door, counted the same way: reserved before the
+    // scrypt work, taken back only when it turns out to be right.
     const clientIp = getClientIp(req);
     const rateKey = `profile:${currentUser.username}`;
-    const rateCheck = checkLoginRateLimit(clientIp, rateKey);
-    if (!rateCheck.allowed) {
-      res.setHeader('Retry-After', String(rateCheck.retryAfterSec));
-      res.status(429).json({ error: 'Too many incorrect password attempts. Please wait and try again.' });
+    const attempt = reserveLoginAttempt(clientIp, rateKey);
+    if (!attempt.allowed) {
+      refuseTooManyAttempts(
+        res,
+        attempt.retryAfterSec,
+        'Too many incorrect password attempts. Please wait and try again.'
+      );
       return;
     }
 
     const db = getDb();
     const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(currentUser.id) as UserRow | undefined;
     if (!userRow || !(await verifyPasswordAsync(currentPassword, userRow.password_hash))) {
-      recordFailedLogin(clientIp, rateKey);
       res.status(401).json({ error: 'Current password is incorrect.' });
       return;
     }
-    clearLoginFailures(clientIp, rateKey);
+    attempt.reservation.release();
 
     let nextUsername = userRow.username;
     if (currentUser.role === 'admin' && typeof newUsernameRaw === 'string' && newUsernameRaw.trim() !== '') {

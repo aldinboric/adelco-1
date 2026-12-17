@@ -16,6 +16,7 @@ export {
   DEFAULT_USER_PERMISSIONS,
   roleHasPermission,
   sanitizePermissions,
+  statedActive,
   statedRole,
   type PermissionKey,
   type UserPermissions,

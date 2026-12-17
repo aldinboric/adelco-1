@@ -18,6 +18,7 @@ import {
   revokeUserSessions,
   sanitizePermissions,
   setSessionCookie,
+  statedActive,
   statedRole,
   toPublicAuthUser,
   type UserRole,
@@ -29,6 +30,9 @@ import { parsePositiveInt } from '../validation.ts';
 
 /** The one sentence a body naming a role the app does not know is refused with. */
 const ROLE_REFUSED = 'Role must be "admin" or "user".';
+
+/** The one sentence a body naming an `is_active` that is not a boolean is refused with. */
+const ACTIVE_REFUSED = 'is_active must be true or false.';
 
 /**
  * A write to an account that will not be carried out: an id that names nobody, a username already
@@ -268,7 +272,16 @@ export function createAuthRouter(): Router {
       return;
     }
     const role: UserRole = stated ?? 'user';
-    const isActive = req.body?.is_active === false ? 0 : 1;
+    // `is_active` is read the same way, through the one parser both verbs share. A creation that
+    // states none starts active; one that states something a boolean cannot carry is refused
+    // rather than read as "active anyway", which is how `{"is_active": "false"}` used to create a
+    // signed-in account nobody meant to enable.
+    const active = statedActive(req.body?.is_active);
+    if (active === null) {
+      res.status(400).json({ error: ACTIVE_REFUSED });
+      return;
+    }
+    const isActive = active === false ? 0 : 1;
     const permissions =
       role === 'admin' ? ALL_PERMISSIONS : sanitizePermissions(req.body?.permissions);
 
@@ -315,6 +328,16 @@ export function createAuthRouter(): Router {
     const stated = statedRole(req.body?.role);
     if (stated === null) {
       res.status(400).json({ error: ROLE_REFUSED });
+      return;
+    }
+
+    // `is_active` is read before the write for the same reason, through the same parser the
+    // creation uses: a patch that states none keeps the account's state, and one that states
+    // something a boolean cannot carry is refused rather than answered with a 200 that silently
+    // ignored it.
+    const active = statedActive(req.body?.is_active);
+    if (active === null) {
+      res.status(400).json({ error: ACTIVE_REFUSED });
       return;
     }
 
@@ -375,9 +398,10 @@ export function createAuthRouter(): Router {
         // user.
         const existingRole: UserRole = existing.role === 'admin' ? 'admin' : 'user';
         const role: UserRole = stated ?? existingRole;
-        const statedActive = req.body?.is_active;
-        const isActive =
-          typeof statedActive === 'boolean' ? (statedActive ? 1 : 0) : existing.is_active;
+        // `is_active` is a patch like `role`: a body that says nothing about it leaves the
+        // account's state alone, rather than re-enabling an account somebody disabled. The
+        // boolean it does state was read once, above, through the parser both verbs share.
+        const isActive = active === undefined ? existing.is_active : active ? 1 : 0;
 
         // The count of the others and the write that changes it are the same step. Two requests
         // that each count the other would both pass, and the workstation would be left with no

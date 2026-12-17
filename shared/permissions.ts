@@ -15,6 +15,19 @@ export function statedRole(value: unknown): UserRole | null | undefined {
   return value === 'admin' || value === 'user' ? value : null;
 }
 
+/**
+ * Whether a saved body says the account is active, read once for every verb that writes a user.
+ * The same tri-state as `statedRole`, for the same reason: `undefined` means the body said nothing
+ * — a creation starts active, a rename keeps the account's state — and `null` means it said
+ * something `is_active` cannot be, `null` in the body included. Nothing here reads `"false"`, `0`
+ * or `"no"` as either state: a field that was sent is either a boolean the caller meant or a
+ * refusal, never a change quietly dropped or quietly inverted.
+ */
+export function statedActive(value: unknown): boolean | null | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === 'boolean' ? value : null;
+}
+
 export interface UserPermissions {
   customer_quote: boolean;
   issued_quotes_view: boolean;

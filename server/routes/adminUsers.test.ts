@@ -23,13 +23,29 @@ async function createUser(
     display_name: string;
     password: string;
     role: 'admin' | 'user';
+    is_active?: boolean;
     permissions?: Record<string, boolean>;
   }
-): Promise<{ id: number; role: string; permissions: Record<string, boolean> }> {
+): Promise<{
+  id: number;
+  role: string;
+  is_active: boolean;
+  permissions: Record<string, boolean>;
+}> {
   const created = await api('/admin/users', { method: 'POST', cookie: adminCookie, body: fields });
   expect(created.status).toBe(201);
   return created.body;
 }
+
+/**
+ * What a body can send for `is_active` that is not a boolean. Both verbs are held to the same
+ * list: read as a boolean the caller meant, or refused — never quietly read as on, or quietly
+ * ignored.
+ */
+const notBooleans: unknown[] = [0, 1, 'false', 'true', 'no', null, ''];
+
+/** The one sentence both verbs refuse a non-boolean `is_active` with. */
+const ACTIVE_REFUSED = 'is_active must be true or false.';
 
 /** The account's permissions as the administrator's list reads them. */
 async function permissionsOf(
@@ -237,6 +253,77 @@ describe('a role the app does not know', () => {
   });
 });
 
+describe('a patch that touches whether the account is active', () => {
+  // `PUT {"is_active": 0}` used to answer 200 having changed nothing, and `{"is_active": "false"}`
+  // is the same refusal as on a creation.
+  it('refuses an is_active that is not a boolean and leaves the account as it was', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const worker = await createUser(adminCookie, {
+      username: 'patch-worker',
+      display_name: 'Patch Worker',
+      password: 'worker-password-123',
+      role: 'user',
+    });
+    const workerCookie = await login('patch-worker', 'worker-password-123');
+
+    for (const is_active of notBooleans) {
+      const refused = await api(`/admin/users/${worker.id}`, {
+        method: 'PUT',
+        cookie: adminCookie,
+        body: { is_active },
+      });
+
+      expect(refused.status, `is_active ${JSON.stringify(is_active)}`).toBe(400);
+      expect(refused.body.error).toBe(ACTIVE_REFUSED);
+    }
+
+    // The account is still active and the person still signed in: a refused patch changed
+    // nothing, so it revoked nothing either.
+    const listed = await api('/admin/users', { cookie: adminCookie });
+    expect(listed.body.find((user: { id: number }) => user.id === worker.id)).toMatchObject({
+      username: 'patch-worker',
+      display_name: 'Patch Worker',
+      is_active: true,
+    });
+    expect((await api('/products', { cookie: workerCookie })).status).toBe(200);
+  });
+
+  it('keeps the account state when the patch states none, and takes a boolean when it does', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const worker = await createUser(adminCookie, {
+      username: 'kept-worker',
+      display_name: 'Kept Worker',
+      password: 'worker-password-123',
+      role: 'user',
+    });
+
+    const disabled = await api(`/admin/users/${worker.id}`, {
+      method: 'PUT',
+      cookie: adminCookie,
+      body: { is_active: false },
+    });
+    expect(disabled.status).toBe(200);
+    expect(disabled.body).toMatchObject({ is_active: false });
+
+    // A rename says nothing about whether the account is active, and must not re-enable it.
+    const renamed = await api(`/admin/users/${worker.id}`, {
+      method: 'PUT',
+      cookie: adminCookie,
+      body: { display_name: 'Kept Worker Renamed' },
+    });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body).toMatchObject({ display_name: 'Kept Worker Renamed', is_active: false });
+
+    const enabled = await api(`/admin/users/${worker.id}`, {
+      method: 'PUT',
+      cookie: adminCookie,
+      body: { is_active: true },
+    });
+    expect(enabled.status).toBe(200);
+    expect(enabled.body).toMatchObject({ is_active: true });
+  });
+});
+
 describe('the sessions a change ends', () => {
   it('disabling a user ends the sessions the account was holding', async () => {
     const adminCookie = await login('admin', 'admin');
@@ -323,6 +410,49 @@ describe('creating a user', () => {
   });
 });
 
+describe('a stated is_active is a boolean or a refusal', () => {
+  // The reading that says `"false"` means on is the bug: a provisioning script that disables an
+  // account and gets a working login back, with no error.
+  const newAccount = {
+    username: 'phantom',
+    display_name: 'Phantom',
+    password: 'phantom-password-123',
+  };
+
+  it('refuses an is_active that is not a boolean, and creates nothing', async () => {
+    const adminCookie = await login('admin', 'admin');
+
+    for (const is_active of notBooleans) {
+      const refused = await api('/admin/users', {
+        method: 'POST',
+        cookie: adminCookie,
+        body: { ...newAccount, is_active },
+      });
+
+      expect(refused.status, `is_active ${JSON.stringify(is_active)}`).toBe(400);
+      expect(refused.body.error).toBe(ACTIVE_REFUSED);
+    }
+
+    const listed = await api('/admin/users', { cookie: adminCookie });
+    expect(listed.body.map((user: { username: string }) => user.username)).not.toContain('phantom');
+  });
+
+  it('creates the account in the state a boolean names', async () => {
+    const adminCookie = await login('admin', 'admin');
+
+    const inactive = await createUser(adminCookie, { ...newAccount, role: 'user', is_active: false });
+    expect(inactive).toMatchObject({ username: 'phantom', is_active: false });
+
+    const active = await createUser(adminCookie, {
+      ...newAccount,
+      username: 'phantom-two',
+      role: 'user',
+      is_active: true,
+    });
+    expect(active).toMatchObject({ username: 'phantom-two', is_active: true });
+  });
+});
+
 describe('an account that is not there', () => {
   it('is a 404', async () => {
     const adminCookie = await login('admin', 'admin');
@@ -334,6 +464,28 @@ describe('an account that is not there', () => {
     });
 
     expect(missing.status).toBe(404);
+  });
+
+  it('answers a field it cannot carry before it looks the account up, as the role half does', async () => {
+    // A body naming a value `is_active` cannot be is a malformed request, not a missing account:
+    // it is refused without reading anything, exactly as an unknown `role` already is. Pinned here
+    // because both refusals sit ahead of the 404 for the same reason.
+    const adminCookie = await login('admin', 'admin');
+
+    const malformed = await api('/admin/users/9999', {
+      method: 'PUT',
+      cookie: adminCookie,
+      body: { is_active: 'false' },
+    });
+    expect(malformed.status).toBe(400);
+    expect(malformed.body.error).toBe(ACTIVE_REFUSED);
+
+    const unknownRole = await api('/admin/users/9999', {
+      method: 'PUT',
+      cookie: adminCookie,
+      body: { role: 'Admin' },
+    });
+    expect(unknownRole.status).toBe(400);
   });
 });
 

@@ -4,6 +4,7 @@ import {
   EMPTY_USER_PERMISSIONS,
   type UserPermissions,
   sanitizePermissions,
+  statedActive,
   statedRole,
   summarizePermissions,
 } from './permissions.ts';
@@ -61,5 +62,22 @@ describe('statedRole', () => {
     expect(statedRole(' admin')).toBeNull();
     expect(statedRole(true)).toBeNull();
     expect(statedRole(1)).toBeNull();
+  });
+});
+
+describe('statedActive', () => {
+  it('reads the two states a body can name, and reads them as themselves', () => {
+    expect(statedActive(true)).toBe(true);
+    expect(statedActive(false)).toBe(false);
+  });
+
+  it('tells a body that named no state from one that named a state it cannot carry', () => {
+    // An absence is the caller's to interpret — "active" on a creation, "keep" on a patch. A
+    // refusal is the caller's to answer: nothing here is coerced, because the reading that says
+    // `"false"` means on and `0` means nothing is the bug this parser exists to remove.
+    expect(statedActive(undefined)).toBeUndefined();
+    for (const value of [null, 0, 1, 'false', 'true', 'no', '']) {
+      expect(statedActive(value), `is_active ${JSON.stringify(value)}`).toBeNull();
+    }
   });
 });

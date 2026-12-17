@@ -20,6 +20,7 @@ import {
   revokeUserSessions,
   sanitizePermissions,
   setSessionCookie,
+  statedRole,
   toPublicAuthUser,
   type UserRole,
   validatePasswordStrength,
@@ -27,6 +28,9 @@ import {
 } from '../auth.ts';
 import { getDb, type UserRow } from '../db.ts';
 import { parsePositiveInt } from '../validation.ts';
+
+/** The one sentence a body naming a role the app does not know is refused with. */
+const ROLE_REFUSED = 'Role must be "admin" or "user".';
 
 export function createAuthRouter(): Router {
   const router = Router();
@@ -214,7 +218,14 @@ export function createAuthRouter(): Router {
       return;
     }
 
-    const role = req.body?.role === 'admin' ? 'admin' : 'user';
+    // A `role` the body states is taken as sent or refused as sent — never coerced into a
+    // demotion or a promotion nobody asked for. A creation that states none makes a plain user.
+    const stated = statedRole(req.body?.role);
+    if (stated === null) {
+      res.status(400).json({ error: ROLE_REFUSED });
+      return;
+    }
+    const role: UserRole = stated ?? 'user';
     const isActive = req.body?.is_active === false ? 0 : 1;
     const permissions =
       role === 'admin' ? ALL_PERMISSIONS : sanitizePermissions(req.body?.permissions);
@@ -259,9 +270,9 @@ export function createAuthRouter(): Router {
     // A `role` the body states is taken as sent or refused as sent — never coerced into a
     // demotion or a promotion nobody asked for. `null` is a field that was sent, not an absent
     // one, so it is refused too. Authority is settled before anything is read.
-    const roleGiven: unknown = req.body?.role;
-    if (roleGiven !== undefined && roleGiven !== 'admin' && roleGiven !== 'user') {
-      res.status(400).json({ error: 'Role must be "admin" or "user".' });
+    const stated = statedRole(req.body?.role);
+    if (stated === null) {
+      res.status(400).json({ error: ROLE_REFUSED });
       return;
     }
 
@@ -300,7 +311,7 @@ export function createAuthRouter(): Router {
     // `role` is a patch like `username`, `display_name` and `is_active`: a body that says nothing
     // about authority leaves the account as it was, rather than demoting it to a plain user.
     const existingRole: UserRole = existing.role === 'admin' ? 'admin' : 'user';
-    const role: UserRole = roleGiven ?? existingRole;
+    const role: UserRole = stated ?? existingRole;
     const isActive =
       typeof req.body?.is_active === 'boolean' ? (req.body.is_active ? 1 : 0) : existing.is_active;
 

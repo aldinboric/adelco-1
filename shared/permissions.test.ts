@@ -4,6 +4,7 @@ import {
   EMPTY_USER_PERMISSIONS,
   type UserPermissions,
   sanitizePermissions,
+  statedRole,
   summarizePermissions,
 } from './permissions.ts';
 
@@ -43,5 +44,22 @@ describe('summarizePermissions', () => {
 
   it('gives an admin the one sentence it needs, whatever its permissions say', () => {
     expect(summarizePermissions('admin', EMPTY_USER_PERMISSIONS)).toBe('Full Administrator Access');
+  });
+});
+
+describe('statedRole', () => {
+  it('reads the two roles the app knows and swallows nothing else', () => {
+    expect(statedRole('admin')).toBe('admin');
+    expect(statedRole('user')).toBe('user');
+  });
+
+  it('tells a body that named no role from one that named a role it does not know', () => {
+    // An absence is the caller's to interpret; a refusal is the caller's to answer.
+    expect(statedRole(undefined)).toBeUndefined();
+    expect(statedRole(null)).toBeNull();
+    expect(statedRole('Admin')).toBeNull();
+    expect(statedRole(' admin')).toBeNull();
+    expect(statedRole(true)).toBeNull();
+    expect(statedRole(1)).toBeNull();
   });
 });

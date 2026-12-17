@@ -2,6 +2,19 @@
 
 export type UserRole = 'admin' | 'user';
 
+/**
+ * The role a saved body states, read once for every verb that writes a user so the two cannot
+ * disagree about what a role is. `undefined` means the body named none — what an absence means is
+ * the caller's to decide (a rename keeps the account's role, a creation starts from a plain user).
+ * `null` means it named one the app does not know, `null` in the body included: a field that was
+ * sent is never read as an absent one, so the caller refuses it rather than coercing a role nobody
+ * asked for.
+ */
+export function statedRole(value: unknown): UserRole | null | undefined {
+  if (value === undefined) return undefined;
+  return value === 'admin' || value === 'user' ? value : null;
+}
+
 export interface UserPermissions {
   customer_quote: boolean;
   issued_quotes_view: boolean;

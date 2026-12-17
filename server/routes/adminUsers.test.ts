@@ -283,6 +283,46 @@ describe('the sessions a change ends', () => {
   });
 });
 
+describe('creating a user', () => {
+  const newAccount = {
+    username: 'phantom',
+    display_name: 'Phantom',
+    password: 'phantom-password-123',
+  };
+
+  it('refuses a role the app does not know, and creates nothing', async () => {
+    const adminCookie = await login('admin', 'admin');
+
+    for (const role of ['Admin', ' admin', true, null]) {
+      const refused = await api('/admin/users', {
+        method: 'POST',
+        cookie: adminCookie,
+        body: { ...newAccount, role },
+      });
+
+      expect(refused.status, `role ${JSON.stringify(role)}`).toBe(400);
+      expect(refused.body.error).toMatch(/role/i);
+    }
+
+    const listed = await api('/admin/users', { cookie: adminCookie });
+    expect(listed.body.map((user: { username: string }) => user.username)).not.toContain('phantom');
+  });
+
+  it('makes a plain user when the body states no role at all', async () => {
+    const adminCookie = await login('admin', 'admin');
+
+    const created = await api('/admin/users', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: { ...newAccount, username: 'defaulted' },
+    });
+
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ username: 'defaulted', role: 'user', is_active: true });
+    expect(created.body.permissions).toEqual(DEFAULT_USER_PERMISSIONS);
+  });
+});
+
 describe('an account that is not there', () => {
   it('is a 404', async () => {
     const adminCookie = await login('admin', 'admin');

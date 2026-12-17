@@ -11,6 +11,7 @@ import {
 } from './server/auth.ts';
 import { compressResponses } from './server/compression.ts';
 import { ensureDataDirs, getDb, seedInitialDataIfEmpty } from './server/db.ts';
+import { settleInterruptedRestore } from './server/restoreSettle.ts';
 import { createAuthRouter } from './server/routes/authRoutes.ts';
 import { createBackupRouter } from './server/routes/backupRoutes.ts';
 import { createCatalogRouter } from './server/routes/catalogRoutes.ts';
@@ -20,6 +21,10 @@ import { createServicesRouter } from './server/routes/servicesRoutes.ts';
 const PORT = Number.parseInt(process.env.PORT ?? '3000', 10) || 3000;
 
 async function startServer() {
+  // Before anything reads the catalog: a process that died in the middle of a restore left half of
+  // the archive beside half of the seller's own, and a catalog of neither is what the app must
+  // never answer from (`server/restoreSettle.ts` states the rule it is put back by).
+  settleInterruptedRestore();
   ensureDataDirs();
   getDb();
   await seedInitialDataIfEmpty();

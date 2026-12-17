@@ -72,10 +72,17 @@ export interface TestApp {
 
 export interface TestAppOptions {
   /**
-   * The prefix of the throwaway directory, e.g. 'adelco-products-route-'. It stays per suite so
-   * a directory that does leak still names the suite that leaked it.
+   * The prefix of the throwaway directory this harness makes, e.g. 'adelco-products-route-'. It
+   * stays per suite so a directory that does leak still names the suite that leaked it. Unused
+   * when `dataDir` adopts a directory that already exists.
    */
   label: string;
+  /**
+   * Boots against this directory rather than a fresh one, for a suite that tests what a previous
+   * process left behind — a restore a kill interrupted. The harness still removes it on cleanup,
+   * so the suite that made it need not.
+   */
+  dataDir?: string;
   /**
    * Builds the routers this suite mounts on '/api', in the order it mounts them, after the
    * throwaway directory is in place. A callback rather than a list because a router's module
@@ -88,14 +95,20 @@ export interface TestAppOptions {
  * Boots the real auth router plus the suite's routers on an ephemeral port, against a throwaway
  * data directory. Call it once per suite, at file top level, before any test is declared.
  */
-export async function startTestApp({ label, routers }: TestAppOptions): Promise<TestApp> {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), label));
+export async function startTestApp({ label, routers, dataDir: adopted }: TestAppOptions): Promise<TestApp> {
+  const dataDir = adopted ?? fs.mkdtempSync(path.join(os.tmpdir(), label));
   process.env.ADELCO_DATA_DIR = dataDir;
 
   // Only now, with the directory in place, may anything that reads it be loaded.
   const { createAuthRouter } = await import('./authRoutes.ts');
   const { ensureInitialAdminUser } = await import('../auth.ts');
   const { closeDb, getDb } = await import('../db.ts');
+  const { settleInterruptedRestore } = await import('../restoreSettle.ts');
+
+  // The first step of the real boot (`server.ts`), and it comes before anything reads the
+  // catalog: a restore a kill interrupted is settled from the debris beside the live files, so a
+  // suite that adopts a dead process's directory is testing the boot that settles it.
+  settleInterruptedRestore();
 
   // The suites sign in as 'admin' with 'admin'. The bootstrap password is deployment-supplied
   // rather than shipped, so the harness supplies it before the seed reads the environment.

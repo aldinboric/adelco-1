@@ -19,6 +19,7 @@ import {
   reloadDb,
   setSetting,
 } from '../db.ts';
+import { discard, RESTORE_FILES, settleInterruptedRestore } from '../restoreSettle.ts';
 import { sendBufferDownload } from '../validation.ts';
 
 const MAX_ZIP_ENTRIES = 1000;
@@ -116,21 +117,6 @@ class RestoreRefusal extends Error {}
  * workstation's own folders — so the seller is told the one thing they need to know.
  */
 const RESTORE_FAILED = 'Restore failed; the catalog was left exactly as it was.';
-
-/**
- * Removes files and folders a restore is finished with, best-effort, and says nothing when it
- * cannot: every caller has already settled that the path is spent, and a path left behind is one
- * the next boot can sweep.
- */
-function discard(paths: readonly string[]): void {
-  for (const target of paths) {
-    try {
-      fs.rmSync(target, { recursive: true, force: true });
-    } catch {
-      // Best-effort by contract; the caller has already decided the path is spent.
-    }
-  }
-}
 
 /**
  * Removes the write-ahead files of the live database, best-effort. They describe the file that
@@ -327,23 +313,25 @@ export function createBackupRouter(): Router {
       }
 
       const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adelco-restore-'));
-      // The four names a restore works through. Staging and the copy it sets aside live beside
-      // the live files — same filesystem — so every swap is one rename, and no step deletes the
-      // half it is supposed to bring back: what it replaces is moved aside and put back if
-      // anything fails.
-      const stagedDbPath = `${DB_PATH}.restore-new`;
-      const stagedImagesDir = `${IMAGES_DIR}.restore-new`;
-      const oldDbPath = `${DB_PATH}.restore-old`;
-      const oldImagesDir = `${IMAGES_DIR}.restore-old`;
-      // What each half currently is, so a failed restore puts back exactly what it took and
-      // touches nothing it did not. For the photos, `set-aside` is the window between the two
-      // renames, when `IMAGES_DIR` is absent and the seller's folder sits in `.restore-old`.
-      let livePhotos: 'live' | 'set-aside' | 'swapped' = 'live';
-      let databaseSwapStarted = false;
+      // The four names a restore works through, plus the marker it stands while the live halves
+      // move — one list, shared with the settle that puts the catalog back after a kill or a
+      // failure (`server/restoreSettle.ts`), so the two can never disagree about a name. Staging
+      // and the copy set aside live beside the live files — same filesystem — so every swap is one
+      // rename, and no step deletes the half it is supposed to bring back: what it replaces is
+      // moved aside and put back if anything fails.
+      const {
+        stagedDatabase: stagedDbPath,
+        stagedPhotos: stagedImagesDir,
+        setAsideDatabase: oldDbPath,
+        setAsidePhotos: oldImagesDir,
+        marker,
+      } = RESTORE_FILES;
       try {
-        // Debris of an attempt that never finished. Left in place, the copy below would merge
-        // into it and the rename onto `.restore-old` would find a destination already there.
-        discard([stagedDbPath, stagedImagesDir, oldDbPath, oldImagesDir]);
+        // What an earlier attempt left beside the live files — an attempt this boot could not
+        // finish settling — is settled before this one stages anything: the staged names have to
+        // be free for the copy below, and a half set aside is the seller's own catalog, which a
+        // new restore has no right to delete on its way past.
+        settleInterruptedRestore();
 
         // The archive is judged while the live path is still untouched, so a refusal is answered
         // with nothing moved and nothing to put back.
@@ -380,22 +368,23 @@ export function createBackupRouter(): Router {
         // still has. This copy is what the failure path puts back.
         fs.copyFileSync(DB_PATH, oldDbPath);
 
+        // From here the live halves move, and a process that dies in the middle of the move leaves
+        // the catalog half of one snapshot and half of another: no failure path runs, so nothing in
+        // this process can put it back. The marker is written before the first move and removed
+        // after the last, so a settle that finds it knows the halves beside it may be either
+        // snapshot's — and that the seller's own are still there to put back. The catch below
+        // settles by it too, so one file is the whole record of which halves have moved.
+        fs.writeFileSync(marker, '');
+
         // Swap the photos, moving the live folder aside rather than deleting it. The two renames
         // are not atomic with respect to each other: a process killed between them leaves the
-        // archive's photos beside the seller's database — the window a boot-time settle closes
-        // (ticket 005), not one this route can. Nothing here deletes what the restore brings
-        // back, and a failure in either rename is undone by one more rename in the catch.
+        // archive's photos beside the seller's database — the window the marker above hands to the
+        // settle, not one this route can close. Nothing here deletes what the restore brings back.
         fs.mkdirSync(IMAGES_DIR, { recursive: true });
         fs.renameSync(IMAGES_DIR, oldImagesDir);
-        livePhotos = 'set-aside';
         fs.renameSync(stagedImagesDir, IMAGES_DIR);
-        livePhotos = 'swapped';
 
         // Swap the database with one rename, so there is never a moment with no database on disk.
-        // The flag is raised first, on purpose: a rename whose reply is lost — a network share
-        // that carried it out but never answered — throws with the file already replaced, and the
-        // copy set aside is the only way back from that.
-        databaseSwapStarted = true;
         fs.renameSync(stagedDbPath, DB_PATH);
 
         // The write-ahead files still on disk describe the database that has just been replaced:
@@ -403,45 +392,13 @@ export function createBackupRouter(): Router {
         // database's pages into it.
         clearWriteAheadFiles();
       } catch (err) {
-        // Put back exactly what the swap took, newest first, and touch nothing it did not: a
-        // restore that failed before a half moved leaves that half alone.
-        if (databaseSwapStarted) {
-          try {
-            // The copy set aside takes the live name back with one rename, so there is still no
-            // moment with no database on disk.
-            fs.renameSync(oldDbPath, DB_PATH);
-            databaseSwapStarted = false;
-          } catch (undoErr) {
-            console.error('restore: could not put the database back', undoErr);
-          }
-          clearWriteAheadFiles();
-        }
-        if (livePhotos === 'swapped') {
-          try {
-            // The archive's photos come out of the way by the same kind of rename that put them
-            // there — never a deletion — so the seller's have a name to take back.
-            fs.renameSync(IMAGES_DIR, stagedImagesDir);
-            livePhotos = 'set-aside';
-          } catch (undoErr) {
-            console.error('restore: could not move the archived photos aside', undoErr);
-          }
-        }
-        if (livePhotos === 'set-aside') {
-          try {
-            fs.renameSync(oldImagesDir, IMAGES_DIR);
-            livePhotos = 'live';
-          } catch (undoErr) {
-            console.error('restore: could not put the photos back', undoErr);
-          }
-        }
-
-        // Never leave staging leftovers behind — but a half that could not be put back is not
-        // debris: it is the seller's own catalog, and it stays where the log says it is until a
-        // boot finds it and returns it (ticket 005). Deleting it would delete the last copy.
-        const debris = [stagedDbPath, stagedImagesDir];
-        if (!databaseSwapStarted) debris.push(oldDbPath);
-        if (livePhotos === 'live') debris.push(oldImagesDir);
-        discard(debris);
+        // Put the catalog back by the same rule, and with the same code, as a boot that finds a
+        // restore a kill left half swapped (`server/restoreSettle.ts`): a half set aside is the
+        // seller's own and goes back, and what the archive staged is spent. It reads the files
+        // rather than a flag of this process's, on purpose — a rename whose reply is lost is a
+        // rename that happened, and a flag raised on the line after it would never be raised. A
+        // half the disk will not let go of stays where it is, under the marker, for the next boot.
+        settleInterruptedRestore();
 
         reloadDb();
         ensureInitialAdminUser();
@@ -457,8 +414,10 @@ export function createBackupRouter(): Router {
       }
 
       // The restore has landed, so nothing below undoes it: the database and the photos are the
-      // archive's either way. What is left is clearing away the copies set aside — spent the
-      // moment the archived halves took their names — and putting the app back on its feet.
+      // archive's either way. The marker goes first — what is left is clearing away the copies set
+      // aside, and a boot that finds those with no marker beside them knows the catalog is the
+      // archive's and has housekeeping alone to do.
+      discard([marker]);
       discard([oldDbPath, oldImagesDir]);
 
       // Every folder the catalog keeps photos in is put back — from the one list that names them

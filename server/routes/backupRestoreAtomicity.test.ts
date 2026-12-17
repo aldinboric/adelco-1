@@ -171,11 +171,18 @@ function expectSameCatalog(before: Snapshot, after: Snapshot): void {
   ).toBe(true);
 }
 
-/** The halves a restore stages and sets aside, if any of them were left behind. */
+/** The halves a restore stages and sets aside, and the marker it stands while they move. */
 function leftovers(): string[] {
   return fs
     .readdirSync(dataDir)
-    .filter((name) => name.endsWith('.restore-new') || name.endsWith('.restore-old'));
+    .filter(
+      (name) =>
+        name.endsWith('.restore-new') ||
+        name.endsWith('.restore-old') ||
+        // The marker a swap stands while it moves the live halves (server/restoreSettle.ts): it is
+        // debris too, and a failed restore that left it would undo a catalog on the next boot.
+        name === 'restore-in-progress'
+    );
 }
 
 /** The same archive with every photo entry dropped, as one made by an install that held none. */

@@ -3,7 +3,12 @@ import { MAX_AMOUNT_CENTS, todayIsoDate } from '../shared/format.ts';
 import { normalizeHexStrict } from '../shared/hex.ts';
 import { lineTotalCents } from '../shared/lineTotal.ts';
 import { isPreview } from '../shared/preview.ts';
-import { noAvailableColorsReason, offeredColors, quotableColors } from '../shared/productColor.ts';
+import {
+  noAvailableColorsReason,
+  offeredColors,
+  quotableColors,
+  type ProductColorChoice,
+} from '../shared/productColor.ts';
 import {
   type ComponentVariant,
   repeatedComponentMessage,
@@ -755,7 +760,14 @@ function validateAndBuildProductLines(
   const getDeclaredComponents = db.prepare(
     'SELECT component_product_id FROM product_components WHERE parent_product_id = ? ORDER BY sort_order ASC, id ASC'
   );
+  // The offer behind a Component's own Product, so the repeat rule reads a colourless part the
+  // way the window reads it (ADR-0009).
+  const getProductColorIds = db.prepare(
+    'SELECT color_id FROM product_colors WHERE product_id = ? ORDER BY sort_order ASC, id ASC'
+  );
+  const getColors = db.prepare('SELECT * FROM metal_colors ORDER BY sort_order ASC, id ASC');
 
+  const catalogColors = getColors.all() as MetalColorRow[];
   const items: ValidatedQuoteLine[] = [];
   let totalCents = 0;
 
@@ -823,12 +835,22 @@ function validateAndBuildProductLines(
         const priced = priceLine(componentItem, { asComponent: true });
         const component: ValidatedComponentLine = { ...priced, in_total: parseInTotal(componentItem.in_total) };
         components.push(component);
+        // Whether this part offers a Color it can be sold in, asked with the one helper the
+        // window asks: a part offering none is complete without one, so two such rows are the
+        // same part billed twice (ADR-0009).
+        const componentColorChoice: ProductColorChoice = {
+          all_colors: componentRow?.all_colors ?? 0,
+          color_ids: (getProductColorIds.all(componentId) as Array<{ color_id: number }>).map(
+            (colorRow) => colorRow.color_id
+          ),
+        };
         variants.push({
           productId: component.source_product_id,
           materialType: component.material_type ?? '',
           // The Size is the payload's, since a priced Line keeps only its Dimensions.
           sizeId: parsePositiveInt(componentItem.size_id),
           colorId: component.source_color_id,
+          colorRequired: quotableColors(componentColorChoice, catalogColors).length > 0,
         });
         // A Component already sits inside the Price of the Product it came with, so it joins
         // the Grand Total only when it is Include in Price (GLOSSARY).

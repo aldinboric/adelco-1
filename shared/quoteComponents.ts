@@ -15,7 +15,20 @@ export interface ComponentVariant {
   materialType: string;
   sizeId: number | null;
   colorId: number | null;
+  /**
+   * Whether the row is held to a Color at all: false when the Component's own Product offers
+   * none it can be sold in (ADR-0009). Absent means it is, so a row that says nothing is held
+   * to the rule it has always been held to.
+   */
+  colorRequired?: boolean;
 }
+
+/**
+ * What a row with no Color to choose reads as in its key: the absence itself, so two
+ * colourless rows of the same part are recognised as the same part. A chosen Color is its own
+ * id, and no Color id can spell this word, so the two can never be confused.
+ */
+const NO_COLOR_VARIANT = 'none';
 
 /**
  * The row's identity as one comparable string, or null while the row is still incomplete —
@@ -24,8 +37,11 @@ export interface ComponentVariant {
  */
 function componentVariantKey(row: ComponentVariant): string | null {
   const materialType = row.materialType.trim();
-  if (row.productId === null || row.colorId === null || materialType === '') return null;
-  return `${row.productId}|${materialType}|${row.sizeId ?? ''}|${row.colorId}`;
+  if (row.productId === null || materialType === '') return null;
+  const color =
+    row.colorRequired === false ? NO_COLOR_VARIANT : row.colorId === null ? null : String(row.colorId);
+  if (color === null) return null;
+  return `${row.productId}|${materialType}|${row.sizeId ?? ''}|${color}`;
 }
 
 /** The index of the first row that repeats an earlier one exactly, or null when all differ. */

@@ -237,3 +237,152 @@ describe('QuoteComponentsModal', () => {
     expect(screen.getByText('$2.50')).toBeInTheDocument();
   });
 });
+
+/**
+ * A part whose own Product offers no Color at all: it is complete without one, and it travels
+ * with `color_id: null` (ADR-0009).
+ */
+const plainBracket = product({
+  id: 7,
+  name: 'Plain Bracket',
+  unit: 'qty',
+  is_component: 1,
+  all_colors: 0,
+  materials: [materialType(71, 'Steel', 125)],
+});
+
+/** A second colourless part, told apart from the first by its own Product. */
+const plainCap = product({
+  id: 8,
+  name: 'Plain Cap',
+  unit: 'qty',
+  is_component: 1,
+  all_colors: 0,
+  materials: [materialType(81, 'Steel', 90)],
+});
+
+/** A colourless part sold in two Material Types, so one part can be two variants of itself. */
+const plainTrim = product({
+  id: 9,
+  name: 'Plain Trim',
+  unit: 'qty',
+  is_component: 1,
+  all_colors: 0,
+  materials: [materialType(91, 'Steel', 125), materialType(92, 'Aluminum', 140)],
+});
+
+const colourlessDeclared = [plainBracket, plainCap, plainTrim];
+
+describe('a Component whose Product offers no Color', () => {
+  it('is kept on confirm, carrying no Color and its own quantity', () => {
+    const onConfirm = renderWindow([], { declared: colourlessDeclared });
+
+    fireEvent.change(screen.getByLabelText('Add a Component'), { target: { value: '7' } });
+    // The row says there is nothing to choose, and asks for no Color it cannot have.
+    expect(screen.getByText('No colors defined')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Quantity for Plain Bracket'), {
+      target: { value: '3' },
+    });
+    // It prices like any other part: it is whole, not waiting for a choice.
+    expect(screen.getByText('$3.75')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(onConfirm).toHaveBeenCalledWith([
+      {
+        product_id: 7,
+        material_type: 'Steel',
+        size_id: null,
+        color_id: null,
+        quantity_input: '3',
+        in_total: false,
+      },
+    ]);
+  });
+
+  it('is refused twice over in the one sentence the server returns', () => {
+    const onConfirm = renderWindow([], { declared: colourlessDeclared });
+
+    const add = screen.getByLabelText('Add a Component');
+    fireEvent.change(add, { target: { value: '7' } });
+    fireEvent.change(add, { target: { value: '7' } });
+    for (const quantity of screen.getAllByLabelText('Quantity for Plain Bracket')) {
+      fireEvent.change(quantity, { target: { value: '3' } });
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(
+        'Component row 2 (Plain Bracket) repeats an earlier row: the same Component billed twice needs a different Material Type, Size or Color.'
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('is two rows when the parts differ, or when one is another Material Type', () => {
+    const onConfirm = renderWindow([], { declared: colourlessDeclared });
+    const add = screen.getByLabelText('Add a Component');
+
+    fireEvent.change(add, { target: { value: '7' } });
+    fireEvent.change(add, { target: { value: '8' } });
+    fireEvent.change(screen.getByLabelText('Quantity for Plain Bracket'), {
+      target: { value: '3' },
+    });
+    fireEvent.change(screen.getByLabelText('Quantity for Plain Cap'), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirm.mock.calls[0][0].map((row: QuoteDraftComponent) => row.product_id)).toEqual([
+      7, 8,
+    ]);
+  });
+
+  it('is two rows of the same part when its Material Type differs', () => {
+    const onConfirm = renderWindow([], { declared: colourlessDeclared });
+    const add = screen.getByLabelText('Add a Component');
+
+    fireEvent.change(add, { target: { value: '9' } });
+    fireEvent.change(add, { target: { value: '9' } });
+    const [first, second] = screen.getAllByLabelText('Material Type for Plain Trim');
+    fireEvent.change(first, { target: { value: 'Steel' } });
+    fireEvent.change(second, { target: { value: 'Aluminum' } });
+    for (const quantity of screen.getAllByLabelText('Quantity for Plain Trim')) {
+      fireEvent.change(quantity, { target: { value: '3' } });
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(onConfirm).toHaveBeenCalledWith([
+      expect.objectContaining({ product_id: 9, material_type: 'Steel', color_id: null }),
+      expect.objectContaining({ product_id: 9, material_type: 'Aluminum', color_id: null }),
+    ]);
+  });
+
+  it('stays on a Copied Quote that carried one, once the window is confirmed', () => {
+    const carried: QuoteDraftComponent = {
+      product_id: 7,
+      material_type: 'Steel',
+      size_id: null,
+      color_id: null,
+      quantity_input: '3',
+      in_total: true,
+    };
+    const onConfirm = renderWindow([carried], { declared: colourlessDeclared });
+
+    // The row opens whole: it asks for nothing, and its figure is priced from what it says.
+    expect(screen.getByText('$3.75')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(onConfirm).toHaveBeenCalledWith([carried]);
+  });
+});
+
+describe('a Component that offers Colors, with none chosen', () => {
+  it('is refused by a message naming the row and the choice it wants', () => {
+    const onConfirm = renderWindow();
+
+    fireEvent.change(screen.getByLabelText('Add a Component'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('Quantity for Brackets'), { target: { value: '3' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    // The incomplete row is named, not swallowed by the loop that builds the Line.
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(screen.getByText('Component row 1 (Brackets): choose a Color.')).toBeInTheDocument();
+  });
+});

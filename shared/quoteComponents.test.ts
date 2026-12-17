@@ -47,6 +47,33 @@ describe('two Component rows naming the same part', () => {
       ])
     ).toBeNull();
   });
+
+  // A part whose own Product offers no Color is complete without one (ADR-0009), so nothing
+  // is missing from these rows: their Color reads as the absence it is, not as a choice.
+  const colourless: ComponentVariant = {
+    productId: 9,
+    materialType: 'Steel',
+    sizeId: null,
+    colorId: null,
+    colorRequired: false,
+  };
+
+  it('are refused when nothing at all differs, colourless or not', () => {
+    expect(repeatedComponentRowIndex([colourless, { ...colourless }])).toBe(1);
+  });
+
+  it('are told apart by their Material Type or Size, as any other pair is', () => {
+    expect(
+      repeatedComponentRowIndex([colourless, { ...colourless, materialType: 'Aluminum' }])
+    ).toBeNull();
+    expect(repeatedComponentRowIndex([colourless, { ...colourless, sizeId: 12 }])).toBeNull();
+  });
+
+  it('never collide with a coloured row of the same part', () => {
+    expect(
+      repeatedComponentRowIndex([colourless, { ...colourless, colorRequired: true, colorId: 2 }])
+    ).toBeNull();
+  });
 });
 
 describe('a Component row in the window, read as one sentence', () => {

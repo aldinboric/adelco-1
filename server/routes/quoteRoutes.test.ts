@@ -789,6 +789,117 @@ describe('issuing a quote that carries Components', () => {
   });
 });
 
+describe('issuing a quote that carries colourless Components', () => {
+  it('refuses two identical colourless parts, and keeps the ones that differ', async () => {
+    const cookie = await login('admin', 'admin');
+    const fascia = await quoteFixture(cookie, 'Screw Fascia');
+    // A part offering no Color at all, declared by the Fascia: it is complete without one and
+    // travels with no Color (ADR-0009). Steel comes in two Sizes, so one part can be two
+    // variants of itself without a Color telling them apart.
+    const screws = await saveProduct(cookie, {
+      name: 'Screw Pack',
+      unit: 'qty',
+      isComponent: true,
+      allColors: false,
+      materials: [
+        {
+          name: 'Steel',
+          sizes: [
+            { price_per_lf_cents: 2_500, gauge: '24', width_in: 3 },
+            { price_per_lf_cents: 2_500, gauge: '24', width_in: 4 },
+          ],
+        },
+        { name: 'Zinc', sizes: [{ price_per_lf_cents: 2_500, gauge: '24', width_in: 3 }] },
+      ],
+    });
+    const caps = await saveProduct(cookie, {
+      name: 'Colourless Cap',
+      unit: 'qty',
+      isComponent: true,
+      allColors: false,
+      materials: [{ name: 'Steel', sizes: [{ price_per_lf_cents: 400, gauge: '24', width_in: 3 }] }],
+    });
+
+    const edited = await saveProduct(
+      cookie,
+      {
+        name: 'Screw Fascia',
+        materials: [
+          {
+            name: 'Aluminum',
+            sizes: [{ price_per_lf_cents: 500, gauge: '26', width_in: 5, length_ft: 5 }],
+          },
+        ],
+        components: [screws.id, caps.id],
+      },
+      fascia.productId
+    );
+    const fasciaSizeId = edited.materials[0].sizes[0].id;
+
+    const quoteDate = new Date().toISOString().slice(0, 10);
+    const part = (productId: number, materialType: string, sizeId: number) => ({
+      product_id: productId,
+      material_type: materialType,
+      size_id: sizeId,
+      quantity: 4,
+      in_total: true,
+    });
+    const issue = (components: Record<string, unknown>[]) =>
+      api('/quotes', {
+        method: 'POST',
+        cookie,
+        body: {
+          quote_date: quoteDate,
+          items: [
+            {
+              product_id: fascia.productId,
+              material_type: 'Aluminum',
+              size_id: fasciaSizeId,
+              color_id: fascia.colorId,
+              quantity: 10,
+              components,
+            },
+          ],
+        },
+      });
+
+    // The same colourless part twice bills it twice: refused by name and number, in the one
+    // sentence the Components window shows, since a Color it never offered cannot tell them
+    // apart.
+    const screw = part(screws.id, 'Steel', screws.materials[0].sizes[0].id);
+    const repeated = await issue([screw, { ...screw }]);
+    expect(repeated.status).toBe(400);
+    expect(repeated.body.error).toBe(
+      'Component row 2 (Screw Pack) repeats an earlier row: the same Component billed twice needs a different Material Type, Size or Color.'
+    );
+
+    // A Size, a Material Type, or the part itself is what makes each of these a variant.
+    const variants = await issue([
+      screw,
+      part(screws.id, 'Steel', screws.materials[0].sizes[1].id),
+      part(screws.id, 'Zinc', screws.materials[1].sizes[0].id),
+      part(caps.id, 'Steel', caps.materials[0].sizes[0].id),
+    ]);
+    expect(variants.status).toBe(201);
+    // The Fascia's 10 lf at $5.00, plus three Screw Packs at 4 x $25.00 and a Cap at 4 x $4.00.
+    expect(variants.body.quote.total_cents).toBe(5_000 + 30_000 + 1_600);
+    const stored = await api(`/quotes/${variants.body.quote.id}`, { cookie });
+    const parts = stored.body.items.filter(
+      (row: { parent_item_id: number | null }) => row.parent_item_id !== null
+    ) as Array<{ product_name: string; color_name: string; color_hex: string; quantity: number }>;
+    expect(parts.map((row) => row.product_name)).toEqual([
+      'Screw Pack',
+      'Screw Pack',
+      'Screw Pack',
+      'Colourless Cap',
+    ]);
+    // A colourless part carries no Color, and the quote prints no swatch for it (ADR-0009).
+    expect(parts.every((row) => row.color_name === '' && row.color_hex === '')).toBe(true);
+    expect(parts.map((row) => row.quantity)).toEqual([4, 4, 4, 4]);
+  });
+});
+
+
 describe("a Line's Unit through issue and copy", () => {
   it("stores each Line in its Product's Unit, whatever a payload claims", async () => {
     const cookie = await login('admin', 'admin');
@@ -1088,6 +1199,8 @@ interface ProductSpec {
   /** The Unit the Product is sold in; absent leaves it to the catalog's default, the foot. */
   unit?: string;
   isComponent?: boolean;
+  /** False for a Product offering no Color at all; absent offers the whole catalog (ADR-0009). */
+  allColors?: boolean;
   materials?: Array<{
     name: string;
     sizes: Array<{ price_per_lf_cents: number; gauge?: string; width_in?: number; length_ft?: number }>;
@@ -1177,6 +1290,7 @@ async function saveProduct(
   form.append('name', spec.name);
   if (spec.unit !== undefined) form.append('unit', spec.unit);
   if (spec.isComponent) form.append('is_component', 'true');
+  if (spec.allColors === false) form.append('all_colors', 'false');
   if (spec.materials === undefined) form.append('saveAsPreview', 'true');
   form.append('materials', JSON.stringify(spec.materials ?? []));
   if (spec.components !== undefined) form.append('components', JSON.stringify(spec.components));

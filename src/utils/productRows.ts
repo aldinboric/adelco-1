@@ -382,13 +382,16 @@ export function productRowRefusal(
   }
 
   // The same Component may appear twice only as another variant; with the rows editable, two of
-  // them can now be made identical without the window ever seeing it.
+  // them can now be made identical without the window ever seeing it. A part offering no Color
+  // is complete without one, so its absent Color neither excuses the repeat nor hides it
+  // (ADR-0009).
   const repeated = repeatedComponentRowIndex(
     row.components.map((componentRow) => ({
       productId: componentRow.component.product_id,
       materialType: componentRow.component.material_type,
       sizeId: componentRow.component.size_id,
       colorId: componentRow.component.color_id,
+      colorRequired: componentRow.colorRequired,
     }))
   );
   if (repeated !== null) {

@@ -102,6 +102,22 @@ function rowFromDraft(component: QuoteDraftComponent): ComponentRowDraft {
 }
 
 /**
+ * A row that names its part, and so can become a Component of the Line. The gate that refuses
+ * a row naming no Product refuses it by name, so this predicate takes no decision of its own:
+ * it carries that proof into the type, which a row's own shape cannot state. A row with no
+ * Color is a different question, and the answer runs the other way round — it is whole
+ * whenever its own Product offers no Color it can be sold in (ADR-0009), and it travels with
+ * `color_id: null` exactly as the server stores it.
+ */
+interface CompleteComponentRow extends ComponentRowDraft {
+  productId: number;
+}
+
+function isCompleteComponentRow(row: ComponentRowDraft): row is CompleteComponentRow {
+  return row.productId !== null;
+}
+
+/**
  * Where a row's part stands; `undeclared` when the catalog no longer offers it to this Product,
  * and `no-colors` when it offers Colors it can be sold in none of (ADR-0013).
  */
@@ -164,6 +180,8 @@ export function QuoteComponentsModal({
     const product = row.productId === null ? null : productById.get(row.productId) ?? null;
     return product ? offeredColors(product, availableColors) : [];
   };
+  /** Whether the row is held to a Color at all: false when its part offers none it could sell. */
+  const rowColorRequired = (row: ComponentRowDraft): boolean => rowColorOptions(row).length > 0;
 
   /** The Unit the row bills in: its own Product's, and nothing the row can choose. */
   const rowUnit = (row: ComponentRowDraft) =>
@@ -216,7 +234,6 @@ export function QuoteComponentsModal({
       (row.productId === null ? undefined : productById.get(row.productId))?.materials.find(
         (m) => m.name === row.materialType.trim()
       ) ?? null;
-    const colorOptions = rowColorOptions(row);
     return componentRowProblem({
       rowNumber: index + 1,
       componentName: componentName(row, productById),
@@ -225,8 +242,10 @@ export function QuoteComponentsModal({
       sizeCount: material?.sizes.length ?? 0,
       sizeId: row.sizeId,
       colorId:
-        row.colorId !== null && colorOptions.some((c) => c.id === row.colorId) ? row.colorId : null,
-      colorRequired: colorOptions.length > 0,
+        row.colorId !== null && rowColorOptions(row).some((color) => color.id === row.colorId)
+          ? row.colorId
+          : null,
+      colorRequired: rowColorRequired(row),
       quantity: Number(row.quantityInput),
       unit: rowUnit(row),
     });
@@ -269,13 +288,16 @@ export function QuoteComponentsModal({
     }
 
     // The same part may appear twice only as another variant; an identical row would bill it
-    // twice, which is the accident this window exists to prevent.
+    // twice, which is the accident this window exists to prevent. Whether a Color is required
+    // is part of the variant: a part whose Product offers none is complete without one, and
+    // two such rows name the same part all the same.
     const repeated = repeatedComponentRowIndex(
       rows.map((row) => ({
         productId: row.productId,
         materialType: row.materialType,
         sizeId: row.sizeId,
         colorId: row.colorId,
+        colorRequired: rowColorRequired(row),
       }))
     );
     if (repeated !== null) {
@@ -284,23 +306,20 @@ export function QuoteComponentsModal({
       return;
     }
 
-    // Every row passed the check above, so none is dropped here. The guard is what the type
-    // system cannot infer: a row with no Product or Color was already refused by name, never
-    // left to vanish on confirm.
-    const components: QuoteDraftComponent[] = [];
-    for (const row of rows) {
-      if (row.productId === null || row.colorId === null) continue;
-      components.push({
-        product_id: row.productId,
-        material_type: row.materialType.trim(),
-        size_id: row.sizeId,
-        color_id: row.colorId,
-        quantity_input: rowUnit(row) === null ? '' : String(Number(row.quantityInput)),
-        // A part of a Product that is out of the price is stored out of it too, whatever the
-        // window was opened on: one cost cannot sit inside two amounts.
-        in_total: goodComponentBills(productInTotal, row.inTotal),
-      });
-    }
+    // No row is dropped here: the gate above has already refused every row that could not be
+    // a Component, naming it. What this carries is the proof rather than a decision — a row
+    // without a Color is whole when its own Product offers none (ADR-0009), and travels with
+    // `color_id: null` instead of vanishing.
+    const components: QuoteDraftComponent[] = rows.filter(isCompleteComponentRow).map((row) => ({
+      product_id: row.productId,
+      material_type: row.materialType.trim(),
+      size_id: row.sizeId,
+      color_id: row.colorId,
+      quantity_input: rowUnit(row) === null ? '' : String(Number(row.quantityInput)),
+      // A part of a Product that is out of the price is stored out of it too, whatever the
+      // window was opened on: one cost cannot sit inside two amounts.
+      in_total: goodComponentBills(productInTotal, row.inTotal),
+    }));
     onConfirm(components);
   };
 

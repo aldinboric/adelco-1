@@ -9,6 +9,7 @@ import {
   rateLimitApiMutations,
   verifySameOriginForMutations,
 } from './server/auth.ts';
+import { IMAGE_TYPE_REFUSAL } from './server/catalogImage.ts';
 import { compressResponses } from './server/compression.ts';
 import { ensureDataDirs, getDb, seedInitialDataIfEmpty } from './server/db.ts';
 import { settleInterruptedRestore } from './server/restoreSettle.ts';
@@ -196,7 +197,10 @@ async function startServer() {
       return;
     }
 
-    if (err instanceof Error && err.message === 'Only PNG, JPEG, WebP or GIF images are allowed.') {
+    // The net under the photo field: a route that states this sentence without `photoField`
+    // ahead of it is answered by the same words, compared by name so it cannot drift from the
+    // one `catalogImage.ts` writes.
+    if (err instanceof Error && err.message === IMAGE_TYPE_REFUSAL) {
       res.status(400).json({ error: err.message });
       return;
     }

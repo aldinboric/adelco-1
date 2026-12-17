@@ -3,16 +3,56 @@
 // saveAsPreview — a non-UI client cannot silently create or demote to a Preview. Served by the
 // real auth + catalog routers on an ephemeral port.
 
-import { describe, expect, it } from 'vitest';
+import fs from 'fs';
+import path from 'path';
+import sharp from 'sharp';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { startTestApp } from './testServer.ts';
 
-const { api, login } = await startTestApp({
+const { api, apiBuffer, login, dataDir } = await startTestApp({
   label: 'adelco-products-route-',
   routers: async () => {
     const { createCatalogRouter } = await import('./catalogRoutes.ts');
     return [createCatalogRouter()];
   },
 });
+
+// The sentence a file that is not a photo is refused in, on every catalog card: written here as
+// a literal, so a card that answers in words of its own is caught rather than agreeing with itself.
+const IMAGE_TYPE_REFUSAL = 'Only valid PNG, JPEG, WebP or GIF images are allowed.';
+
+/** The files the throwaway data directory holds in the folder a Product's photo lands in. */
+function productImageFiles(): string[] {
+  const dir = path.join(dataDir, 'images', 'products');
+  return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+}
+
+/** A PNG the picker accepts; the stored file is a thumbnail of it. */
+async function pngBytes(width = 8, height = 8): Promise<Buffer> {
+  return sharp({ create: { width, height, channels: 3, background: { r: 8, g: 64, b: 145 } } })
+    .png()
+    .toBuffer();
+}
+
+/** The fields every Product save sends, and the ones a case adds to them. */
+function productForm(name: string, extra: Record<string, string> = {}): FormData {
+  const form = new FormData();
+  form.append('name', name);
+  form.append('materials', JSON.stringify([{ name: 'Aluminum', price_per_lf_cents: 1200 }]));
+  for (const [key, value] of Object.entries(extra)) form.append(key, value);
+  return form;
+}
+
+/** The same save, with a file attached to the photo field the panel submits. */
+function withPhoto(form: FormData, bytes: Buffer, type = 'image/png'): FormData {
+  form.append('image', new Blob([Uint8Array.from(bytes)], { type }), 'photo');
+  return form;
+}
+
+/** The Products the catalog holds, read through the endpoint the table reads. */
+async function listedProducts(cookie: string): Promise<any[]> {
+  return (await api('/products', { cookie })).body;
+}
 
 describe('Components declared on a Product', () => {
   /** Creates a product through the multipart endpoint the editor uses, returning its id. */
@@ -488,5 +528,146 @@ describe('the Unit a Product is sold in (ADR-0011)', () => {
     });
     expect(silent.status).toBe(201);
     expect(silent.body.unit).toBe('lf');
+  });
+});
+
+describe("the photo a Product carries", () => {
+  // Every case starts with no photo on disk, so a file one case leaves is nobody else's.
+  beforeEach(() => {
+    for (const name of productImageFiles()) {
+      fs.rmSync(path.join(dataDir, 'images', 'products', name), { force: true });
+    }
+  });
+
+  it('is refused in the words a Service refuses one, not as an unexpected error', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // A PDF wears a mimetype the photo field does not take, and the refusal says which it does.
+    const refused = await api('/products', {
+      method: 'POST',
+      form: withPhoto(productForm('Paper Catalog'), Buffer.from('%PDF-1.7\n'), 'application/pdf'),
+      cookie: adminCookie,
+    });
+    logged.mockRestore();
+
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe(IMAGE_TYPE_REFUSAL);
+    // The seller can act on a sentence about the file; a 500 tells them nothing.
+    expect(logged).not.toHaveBeenCalled();
+    expect((await listedProducts(adminCookie)).map((p) => p.name)).not.toContain('Paper Catalog');
+    expect(productImageFiles()).toEqual([]);
+  });
+
+  it('is refused by the decoder when its header claims more than its bytes deliver', async () => {
+    const adminCookie = await login('admin', 'admin');
+    // The magic bytes of a PNG, and then nothing a decoder can read: the header is the client's
+    // claim, and only the decoder knows whether the claim holds.
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const unreadable = Buffer.concat([pngHeader, Buffer.alloc(256, 0x7a)]);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const refused = await api('/products', {
+      method: 'POST',
+      form: withPhoto(productForm('Unreadable Tile'), unreadable),
+      cookie: adminCookie,
+    });
+    logged.mockRestore();
+
+    // Refused by the kinds that would have been read — not by "check the uploaded image", which
+    // names no fault the seller can act on.
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe(IMAGE_TYPE_REFUSAL);
+    expect(logged).not.toHaveBeenCalled();
+    expect(productImageFiles()).toEqual([]);
+    expect((await listedProducts(adminCookie)).map((p) => p.name)).not.toContain('Unreadable Tile');
+  });
+
+  it('is refused on an edit in the same sentence, and the Product keeps the photo it had', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const created = await api('/products', {
+      method: 'POST',
+      form: withPhoto(productForm('Fascia Kit'), await pngBytes()),
+      cookie: adminCookie,
+    });
+    expect(created.status).toBe(201);
+    const keptPath = created.body.image_path as string;
+
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const refused = await api(`/products/${created.body.id}`, {
+      method: 'PUT',
+      form: withPhoto(productForm('Fascia Kit'), Buffer.from('%PDF-1.7\n'), 'application/pdf'),
+      cookie: adminCookie,
+    });
+    logged.mockRestore();
+
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe(IMAGE_TYPE_REFUSAL);
+    expect(logged).not.toHaveBeenCalled();
+    // One row, one photo: the file the save already had is still the file the row names.
+    expect(productImageFiles()).toEqual([path.basename(keptPath)]);
+    const row = (await listedProducts(adminCookie)).find((p) => p.id === created.body.id);
+    expect(row.image_path).toBe(keptPath);
+  });
+
+  it('is refused above the weight a photo may be, in the sentence that names the weight', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const tooLarge = Buffer.concat([await pngBytes(), Buffer.alloc(11 * 1024 * 1024)]);
+
+    const refused = await api('/products', {
+      method: 'POST',
+      form: withPhoto(productForm('Heavy Tile'), tooLarge),
+      cookie: adminCookie,
+    });
+
+    // The same `400` and the same sentence as on a Service: the card does not answer an over-size
+    // photo with a status of its own.
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe('The image is too large: a photo must be 10 MB or smaller.');
+    expect(productImageFiles()).toEqual([]);
+    expect((await listedProducts(adminCookie)).map((p) => p.name)).not.toContain('Heavy Tile');
+  });
+
+  it('is refused as a second file, naming the one photo the field holds', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const form = withPhoto(productForm('Two Photos'), await pngBytes());
+    form.append('image', new Blob([Uint8Array.from(await pngBytes())], { type: 'image/png' }), 'second');
+
+    const refused = await api('/products', { method: 'POST', form, cookie: adminCookie });
+
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe('Attach one image file: a PNG, JPEG, WebP or GIF.');
+    expect(productImageFiles()).toEqual([]);
+  });
+
+  it('is stored as a thumbnail, replaced by a second upload, and served back to the card', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const created = await api('/products', {
+      method: 'POST',
+      form: withPhoto(productForm('Storefront Tile'), await pngBytes(600, 400)),
+      cookie: adminCookie,
+    });
+
+    expect(created.status).toBe(201);
+    expect(created.body.image_path).toMatch(/^products\/[\w.-]+\.png$/);
+    // What lands on disk is the thumbnail the card draws, not the upload itself.
+    const stored = path.join(dataDir, 'images', created.body.image_path);
+    const meta = await sharp(stored).metadata();
+    expect([meta.width, meta.height]).toEqual([128, 128]);
+    const served = await apiBuffer(`/images/${created.body.image_path}`, adminCookie);
+    expect(served.status).toBe(200);
+    expect(served.contentType).toContain('image/png');
+
+    const replaced = await api(`/products/${created.body.id}`, {
+      method: 'PUT',
+      form: withPhoto(productForm('Storefront Tile'), await pngBytes(8, 8)),
+      cookie: adminCookie,
+    });
+
+    expect(replaced.status).toBe(200);
+    expect(replaced.body.image_path).not.toBe(created.body.image_path);
+    // One row, one photo: the file the first upload left is gone, not orphaned beside the new one.
+    expect(productImageFiles()).toEqual([path.basename(replaced.body.image_path)]);
+    const reServed = await apiBuffer(`/images/${replaced.body.image_path}`, adminCookie);
+    expect(reServed.status).toBe(200);
   });
 });

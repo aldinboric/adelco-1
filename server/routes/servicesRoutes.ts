@@ -2,18 +2,12 @@
 // the same session and permission gates (ADR-0018). It offers what the products router offers
 // for products — read, save, hide, reorder and delete — and never reads a Product to answer.
 
-import type { NextFunction, Request, Response } from 'express';
+import type { Request, Response } from 'express';
 import { Router } from 'express';
-import multer from 'multer';
 import { requireAnyPermission, requireAuth, requirePermission } from '../auth.ts';
 import {
-  ALLOWED_IMAGE_MIMES,
   hasValidImageMagic,
-  IMAGE_TOO_LARGE_REFUSAL,
   IMAGE_TYPE_REFUSAL,
-  MAX_IMAGE_BYTES,
-  processCatalogImage,
-  UnreadableImage,
 } from '../catalogImage.ts';
 import {
   getDb,
@@ -31,46 +25,7 @@ import {
 } from '../services.ts';
 import { parsePositiveInt } from '../validation.ts';
 import { makeAvailabilityHandler, makeReorderHandler } from './catalogRowHandlers.ts';
-
-// The panel submits a Service as multipart form data, as the product panel does, so a photo can
-// join the row: the same kinds, the same weight and the same thumbnail the products card keeps.
-const uploadServiceImage = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
-  fileFilter: (_req, file, cb) => {
-    if (ALLOWED_IMAGE_MIMES.has(file.mimetype)) cb(null, true);
-    else cb(new Error(IMAGE_TYPE_REFUSAL));
-  },
-});
-
-/**
- * The photo field, read into memory. A file multer itself turns away — too heavy, or not one
- * image — is answered in the sentence that names the fault, so a refusal reads like every other
- * refusal on the card rather than as a failed upload the seller cannot act on.
- */
-function servicePhoto(req: Request, res: Response, next: NextFunction): void {
-  uploadServiceImage.single('image')(req, res, (err?: unknown) => {
-    if (!err) {
-      next();
-      return;
-    }
-    if (err instanceof multer.MulterError) {
-      res.status(400).json({
-        error:
-          err.code === 'LIMIT_FILE_SIZE'
-            ? IMAGE_TOO_LARGE_REFUSAL
-            : 'Attach one image file: a PNG, JPEG, WebP or GIF.',
-      });
-      return;
-    }
-    // The type filter's own sentence, written above in the words the seller is refused in.
-    if (err instanceof Error && err.message === IMAGE_TYPE_REFUSAL) {
-      res.status(400).json({ error: IMAGE_TYPE_REFUSAL });
-      return;
-    }
-    next(err);
-  });
-}
+import { photoField, storePhoto } from './photoField.ts';
 
 function idOrRefuse(req: Request, res: Response, label: string): number | null {
   const id = parsePositiveInt(req.params.id);
@@ -116,17 +71,14 @@ async function saveService(
   // or holds neither: a save that fails below removes what it had already written.
   let newImagePath: string | null = null;
   if (req.file) {
-    try {
-      newImagePath = await processCatalogImage(req.file.buffer, SERVICE_IMAGES_DIR);
-    } catch (err) {
+    const stored = await storePhoto(req.file, SERVICE_IMAGES_DIR);
+    if (!stored.ok) {
       // A header that says PNG and bytes no decoder can read is refused by the kinds that would
       // have been read, and nothing reaches the disk.
-      if (err instanceof UnreadableImage) {
-        res.status(400).json({ error: err.message });
-        return;
-      }
-      throw err;
+      res.status(400).json({ error: stored.error });
+      return;
     }
+    newImagePath = stored.imagePath;
   }
   const nextImagePath = newImagePath ?? (removeImage ? null : (existing?.image_path ?? null));
 
@@ -210,7 +162,7 @@ export function createServicesRouter(): Router {
     '/services',
     requireAuth,
     requirePermission('services_manage'),
-    servicePhoto,
+    photoField,
     async (req: Request, res: Response) => {
       try {
         await saveService(req, res, null);
@@ -226,7 +178,7 @@ export function createServicesRouter(): Router {
     '/services/:id',
     requireAuth,
     requirePermission('services_manage'),
-    servicePhoto,
+    photoField,
     async (req: Request, res: Response) => {
       const id = idOrRefuse(req, res, 'service');
       if (!id) return;

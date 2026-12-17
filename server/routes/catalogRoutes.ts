@@ -1,5 +1,4 @@
 import { type Request, type Response, Router } from 'express';
-import multer from 'multer';
 import {
   type AuthenticatedRequest,
   type PermissionKey,
@@ -9,11 +8,8 @@ import {
   roleHasPermission,
 } from '../auth.ts';
 import {
-  ALLOWED_IMAGE_MIMES,
   hasValidImageMagic,
   IMAGE_TYPE_REFUSAL,
-  MAX_IMAGE_BYTES,
-  processCatalogImage,
 } from '../catalogImage.ts';
 import {
   checkComponentDeclaration,
@@ -37,6 +33,7 @@ import {
 } from '../db.ts';
 import { buildColorsPdf, buildProductsPdf, sendExport } from '../exports.ts';
 import { makeAvailabilityHandler, makeReorderHandler } from './catalogRowHandlers.ts';
+import { photoField, storePhoto } from './photoField.ts';
 import {
   materialTypeColumnValue,
   type ParsedMaterialTypeInput,
@@ -55,23 +52,6 @@ import {
   parseCents,
   parsePositiveInt,
 } from '../validation.ts';
-
-// What may be uploaded, what the stored thumbnail is, and the sentences a refusal is written
-// in: the picture rules are the same for every catalog card and live in catalogImage.ts.
-const uploadProductImage = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: MAX_IMAGE_BYTES,
-    files: 1,
-  },
-  fileFilter: (_req, file, cb) => {
-    if (ALLOWED_IMAGE_MIMES.has(file.mimetype)) {
-      cb(null, true);
-    } else {
-      cb(new Error(IMAGE_TYPE_REFUSAL));
-    }
-  },
-});
 
 interface ColorInput {
   name: string;
@@ -383,7 +363,7 @@ export function createCatalogRouter(): Router {
     '/products',
     requireAuth,
     requirePermission('products_manage'),
-    uploadProductImage.single('image'),
+    photoField,
     async (req: Request, res: Response) => {
       try {
         const parsed = parseProductInput(req);
@@ -406,9 +386,15 @@ export function createCatalogRouter(): Router {
           return;
         }
 
-        const imagePath = req.file
-          ? await processCatalogImage(req.file.buffer, PRODUCT_IMAGES_DIR)
-          : null;
+        let imagePath: string | null = null;
+        if (req.file) {
+          const stored = await storePhoto(req.file, PRODUCT_IMAGES_DIR);
+          if (!stored.ok) {
+            res.status(400).json({ error: stored.error });
+            return;
+          }
+          imagePath = stored.imagePath;
+        }
 
         // One transaction: the row, its Material Types and its declaration appear together or
         // not at all.
@@ -460,7 +446,7 @@ export function createCatalogRouter(): Router {
     '/products/:id',
     requireAuth,
     requirePermission('products_manage'),
-    uploadProductImage.single('image'),
+    photoField,
     async (req: Request, res: Response) => {
       try {
         const id = parsePositiveInt(req.params.id);
@@ -491,7 +477,14 @@ export function createCatalogRouter(): Router {
 
         let nextImagePath = existing.image_path;
         if (req.file) {
-          nextImagePath = await processCatalogImage(req.file.buffer, PRODUCT_IMAGES_DIR);
+          const stored = await storePhoto(req.file, PRODUCT_IMAGES_DIR);
+          if (!stored.ok) {
+            // The same refusal as on a create — the kinds that would have been read — and the
+            // Product keeps the photo it already carried.
+            res.status(400).json({ error: stored.error });
+            return;
+          }
+          nextImagePath = stored.imagePath;
         } else if (removeImage) {
           nextImagePath = null;
         }

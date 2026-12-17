@@ -744,6 +744,71 @@ describe('a Service photo', () => {
     expect(serviceImageFiles()).toEqual([]);
     expect((await api('/services', { cookie })).body).toEqual([]);
   });
+
+  it('answers with the same sentences a Product is refused in, since one field holds both', async () => {
+    const cookie = await login('admin', 'admin');
+    /** The save a case attaches a file to, as the panel submits it. */
+    function serviceForm(): FormData {
+      const form = new FormData();
+      for (const [key, value] of Object.entries(gardenCleanup)) form.append(key, value);
+      return form;
+    }
+
+    // A kind the field does not take, refused by name rather than by "unexpected error".
+    const pdf = serviceForm();
+    pdf.append(
+      'image',
+      new Blob([Uint8Array.from(Buffer.from('%PDF-1.7\n'))], { type: 'application/pdf' }),
+      'photo.pdf'
+    );
+    const refusedType = await api('/services', { method: 'POST', form: pdf, cookie });
+    expect(refusedType.status).toBe(400);
+    expect(refusedType.body.error).toBe('Only valid PNG, JPEG, WebP or GIF images are allowed.');
+
+    // A PNG header over bytes no decoder can read: refused by the kinds that would have been read,
+    // in the sentence the pre-drift text — "Only PNG, JPEG…" — does not satisfy.
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const unreadable = serviceForm();
+    unreadable.append(
+      'image',
+      new Blob([Uint8Array.from(Buffer.concat([pngHeader, Buffer.alloc(256, 0x7a)]))], {
+        type: 'image/png',
+      }),
+      'photo.png'
+    );
+    const refusedUnreadable = await api('/services', { method: 'POST', form: unreadable, cookie });
+    expect(refusedUnreadable.status).toBe(400);
+    expect(refusedUnreadable.body.error).toBe('Only valid PNG, JPEG, WebP or GIF images are allowed.');
+
+    // Heavier than a photo may be, in the one sentence that states the weight.
+    const heavy = serviceForm();
+    heavy.append(
+      'image',
+      new Blob([Uint8Array.from(Buffer.concat([await pngBytes(8, 8), Buffer.alloc(11 * 1024 * 1024)]))], {
+        type: 'image/png',
+      }),
+      'heavy.png'
+    );
+    const refusedHeavy = await api('/services', { method: 'POST', form: heavy, cookie });
+    expect(refusedHeavy.status).toBe(400);
+    expect(refusedHeavy.body.error).toBe('The image is too large: a photo must be 10 MB or smaller.');
+
+    // A second file on the one-photo field.
+    const twoPhotos = serviceForm();
+    for (const name of ['photo', 'second']) {
+      twoPhotos.append(
+        'image',
+        new Blob([Uint8Array.from(await pngBytes())], { type: 'image/png' }),
+        name
+      );
+    }
+    const refusedSecond = await api('/services', { method: 'POST', form: twoPhotos, cookie });
+    expect(refusedSecond.status).toBe(400);
+    expect(refusedSecond.body.error).toBe('Attach one image file: a PNG, JPEG, WebP or GIF.');
+
+    expect(serviceImageFiles()).toEqual([]);
+    expect((await api('/services', { cookie })).body).toEqual([]);
+  });
 });
 
 describe('the Services catalog sheet', () => {

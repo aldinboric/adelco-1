@@ -23,6 +23,21 @@ export const IMAGE_TOO_LARGE_REFUSAL = `The image is too large: a photo must be 
   MAX_IMAGE_BYTES / (1024 * 1024)
 } MB or smaller.`;
 
+/** What a multipart upload that is not one photo in one field is refused with — the fallback for
+ * every way multer refuses the field's shape, a second file among them. */
+export const IMAGE_FIELD_REFUSAL = 'Attach one image file: a PNG, JPEG, WebP or GIF.';
+
+/**
+ * A file whose declared mimetype is not one of the kinds a photo may be. It is raised in the
+ * sentence the seller is refused in, so the field answers it as it answers every other refusal.
+ */
+export class DisallowedImageType extends Error {
+  constructor() {
+    super(IMAGE_TYPE_REFUSAL);
+    this.name = 'DisallowedImageType';
+  }
+}
+
 /**
  * A file the upload accepted by its header and the decoder then refused: an image only as far
  * as its first twelve bytes go. It is raised in the sentence the seller is refused in, so the

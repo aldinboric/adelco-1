@@ -31,7 +31,7 @@ import {
   seniorDiscountLines,
 } from '../../shared/seniorDiscount.ts';
 import { noSizeResolution } from '../../shared/size.ts';
-import { footerQuantityLines } from '../../shared/quoteFooter.ts';
+import { footerQuantityLines, type FooterQuoteRow } from '../../shared/quoteFooter.ts';
 import {
   formatQuantityTotals,
   NO_QUANTITY,
@@ -517,18 +517,20 @@ export function CustomerQuoteView({
   // The green block's lines, from the module the PDF and the print sheet also read: the
   // Grand Total alone, or followed by the Senior Discount percentage and the reduced amount.
   const grandTotalLines = seniorDiscountLines(grandTotalCents, draft.senior_discount_pct ?? null);
-  // Linear feet, square feet and pieces are totalled side by side, over every Product Line and
-  // the Components supplied with it: 12 lf + 3 pieces is not 15 of anything, and a part's pieces
-  // count beside the feet that carry them (shared/quoteFooter). A Fixed Price Line has no
-  // measure, so it is left out of the figures while still counting as an item.
-  // The measures the quote's Lines add up to. A quote that records no quantity bills in none,
-  // so the bar states its item count alone; a Service Quote counts Each alone, since a crew is a
-  // composition of the work rather than an amount of it, and a job priced whole has no count at
-  // all (ADR-0021, ADR-0022).
-  const footerRows = isServiceQuote
-    ? serviceComputedRows.flatMap((row) =>
-        row.countKind === 'count' ? [{ quantity: row.quantity, unit: 'ea' as const }] : []
-      )
+  // The rows the bar reads, handed to the one rule the screen and the page share
+  // (shared/quoteFooter): every Line and the Components supplied with it, each in its own Unit,
+  // since 12 lf + 3 pieces is not 15 of anything. A Fixed Price Line has no measure, so it is
+  // left out of the figures while still counting as an item, and a quote that records no
+  // quantity bills in none. A Service Quote counts the Each its Charge bills and the goods the
+  // Line carries; a crew counts none, being a composition of the work rather than an amount of
+  // it, and a job priced whole has no count at all (ADR-0021, ADR-0022). A good counts whether or
+  // not its cost sits inside the Service's amount: the bar adds measures, not money, exactly as
+  // the page's bar does.
+  const footerRows: readonly FooterQuoteRow[] = isServiceQuote
+    ? serviceComputedRows.flatMap((row) => [
+        ...(row.countKind === 'count' ? [{ quantity: row.quantity, unit: 'ea' as const }] : []),
+        ...(serviceGoodsRows.get(row.item.rowKey) ?? []),
+      ])
     : computedRows;
   const quantityTotals = withoutQuantityAndNotes
     ? ''

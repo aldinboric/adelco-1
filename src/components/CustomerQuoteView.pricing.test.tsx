@@ -1845,6 +1845,37 @@ describe('the products a Service carries', () => {
     expect(footerText(container)).not.toContain('$310.00');
   });
 
+  it('counts the goods a Service carries, and their Components, in its footer bar', () => {
+    // The footer used to offer the bar only the Each a Service bills, so the fascia the job
+    // hangs and the brackets in it vanished from the one place their measures are added up.
+    const { container } = renderQuote(
+      draft({
+        kind: 'service',
+        items: [
+          serviceLine({
+            rowKey: 'a',
+            quantity_input: '3',
+            products: [
+              good({
+                rowKey: 'g1',
+                quantity_input: '10',
+                components: [component({ quantity_input: '4' })],
+              }),
+            ],
+          }),
+        ],
+      })
+    );
+
+    // Three washes, ten feet of fascia and four brackets, read beside each other as the printed
+    // bar reads them — and never as one figure the three were added into.
+    expect(footerText(container)).toContain('10 lf · 4 pcs · 3 ea');
+    expect(footerText(container)).not.toContain('17 ');
+    // The goods are still inside the Service's amount, which is where the money and the bar part
+    // ways: a measure counts whether or not the good it belongs to was charged.
+    expect(footerText(container)).toContain('$750.00');
+  });
+
   it('adds a good’s own total to the Grand Total when it moves into the price, and takes it out again', () => {
     const { container } = renderQuote(
       draft({

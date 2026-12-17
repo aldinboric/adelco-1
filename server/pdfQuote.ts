@@ -58,7 +58,7 @@ import {
   type TotalsBarLine,
   IN_TOTAL_ABSENT,
   NO_COLOR,
-  blockReservation,
+  blockRoom,
   createDocument,
   centredTileColumn,
   drawCellText,
@@ -930,11 +930,12 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     const rowH = rowHeightFor(Math.ceil(noteH) + NOTE_ROW_PADDING, MIN_ROW_H, contentBottom);
 
     // The last Product carries the bar below it, and every Product carries the block of its
-    // Components: the row and the block's first piece share a page, so a part is never left on a
-    // page of its own above the Product it belongs to. The block's own breaks, and the room the
-    // bar keeps on the page it ends on, are `sliceBlock`'s to place.
+    // Components: a block that fits a page is one piece — the Product moves rather than the block
+    // splitting so the bar can close beside its last line. A block taller than a page breaks in
+    // whole lines, and the bar's room on the page it ends on is `sliceBlock`'s to place.
     const isLastLine = quote.items.slice(i + 1).every(isComponent);
-    const blockReserved = blockReservation(
+    const blockReserved = blockRoom(
+      rowH,
       lineHeights,
       y + rowH,
       contentBottom,

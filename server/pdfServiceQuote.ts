@@ -52,7 +52,7 @@ import {
   measureCellHeight,
   moneyColumnRightEdge,
   rowFitsOnPage,
-  blockReservation,
+  blockRoom,
   sliceBlock,
   totalsBarHeight,
   widestFigureWidth,
@@ -358,13 +358,15 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
 
   /**
    * The band a good's name is set in: past the Service column's inset, one step further in at
-   * each level, and ending where the good's Color begins. The name stops before the Color
-   * starts, so a long one wraps onto its own rows instead of printing over the colour the good
-   * was sold in — the Color answers to no column of its own, and it keeps its room.
+   * each level, and ending where the good's own Color begins, less the gap it keeps off it. The
+   * name stops before the Color starts, so a long one wraps onto its own rows instead of printing
+   * over the colour the good was sold in — and a deeper row, which sets its spec beside the name
+   * on one line, keeps the room between the Type column and the Color instead of losing it.
    */
   const nestedNameBand = (level: number): { x: number; width: number } => {
     const x = cols[1].x + documentInsets.cellDense + documentNestedLevels.indent * level;
-    return { x, width: cols[2].x - documentInsets.cellDense - x };
+    const colourX = cols[2].x + documentInsets.cellDense + documentNestedLevels.indent * level;
+    return { x, width: colourX - documentNestedLevels.gap - x };
   };
 
   /**
@@ -577,12 +579,13 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     );
 
     // The last Service carries the bar below it, and every Service carries the block of its
-    // goods: the row and the block's first piece share a page, so no Service is separated from
-    // the goods it was sold with. The block's own breaks, and the room the bar keeps on the page
-    // it ends on, are `sliceBlock`'s to place.
+    // goods: a block that fits a page is one piece — the Service moves rather than the block
+    // splitting so the bar can close beside its last line. A block taller than a page breaks in
+    // whole lines, and the bar's room on the page it ends on is `sliceBlock`'s to place.
     const isLastLine = quote.items.slice(i + 1).every(isNested);
     const barHeight = totalsBarHeight({ summary: '', lines: barLines });
-    const blockReserved = blockReservation(
+    const blockReserved = blockRoom(
+      rowH,
       nestedHeights,
       y + rowH,
       contentBottom,

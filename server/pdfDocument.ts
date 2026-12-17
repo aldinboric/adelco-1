@@ -20,6 +20,7 @@ import {
   contentWidth,
   documentColours,
   documentContentTop,
+  documentContinuationTop,
   documentComponentBlock,
   documentFontFaces,
   documentFonts,
@@ -1384,6 +1385,36 @@ export function blockReservation(
     return segmentForOneRow(rowHeights[0], padY);
   }
   return sliceBlock(rowHeights, top, top, bottom, padY, lastReserve)[0].height;
+}
+
+/**
+ * The room a row keeps free under itself for the block it carries: the block whole — with the
+ * room the document keeps under it — when it is one piece, or its first segment when it is taller
+ * than a page.
+ *
+ * A block that fits a page together with the room under its last row is one piece, and is never
+ * cut to make that room: the row that carries it moves to the next page instead, so the parts
+ * stay with the Product (or the goods with the Service) they belong to. Reserving only the first
+ * segment let a two-line block be split so the bar could close beside its last line, which is the
+ * one thing a block small enough to fit must not do. A block taller than a page, or a row that
+ * cannot share a page with its block whole, falls back to `blockReservation`.
+ */
+export function blockRoom(
+  rowHeight: number,
+  rowHeights: readonly number[],
+  top: number,
+  bottom: number,
+  padY: number,
+  lastReserve = 0
+): number {
+  if (rowHeights.length === 0) return lastReserve;
+
+  const whole = padY * 2 + rowHeights.reduce((sum, height) => sum + height, 0);
+  const freshRoom = bottom - documentContinuationTop;
+  if (whole + lastReserve <= freshRoom && rowHeight + whole + lastReserve <= freshRoom) {
+    return whole + lastReserve;
+  }
+  return blockReservation(rowHeights, top, bottom, padY, lastReserve);
 }
 
 /** Where one segment of a block goes: its first row, how many it holds, and the rectangle. */

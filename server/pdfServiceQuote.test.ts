@@ -375,6 +375,27 @@ describe('a Service Quote’s document', () => {
     expect(firstLines[1].y).toBeGreaterThan(specs[1].y);
   });
 
+  it('keeps a Component’s spec whole beside a twenty-six character name', async () => {
+    // A Component's row sets its name and its spec on one line. The name's band ends where that
+    // row's Color begins, less the gap it keeps off it — so the spec keeps the room the Type
+    // column used to take, and a 26-character name prints its Material Type, gauge and size whole
+    // instead of cutting them off after `5"`.
+    const name = 'Aluminum Fascia Panel 5 in';
+    expect(name).toHaveLength(26);
+    const pdf = await buildServiceQuotePdf(
+      quote({
+        items: [
+          serviceLine({ product_name: 'Fascia Install' }),
+          good({ product_name: name, depth: 2 }),
+        ],
+      })
+    );
+
+    const page = printedText(pdf)[0];
+    expect(page).toContain(name);
+    expect(page).toContain('Aluminum (26 ga 5" x 10\')');
+  });
+
   it('breaks a block of unequal rows too, without cutting one in two', async () => {
     // Every fourth good carries a 120-character name, so the rows under the break are not all
     // the same height: the block still breaks in whole rows, and nothing of it — not a word and

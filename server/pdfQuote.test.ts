@@ -1162,6 +1162,40 @@ describe('the Customer Quote / Invoice', () => {
     }
   });
 
+  it('keeps a block of two Components whole rather than split for the bar', async () => {
+    // The parts of one Product are one piece, however little room is left under its row: a block
+    // that fits a page is never broken so the totals bar can close beside its last line. The page
+    // is filled to a different depth by each count, and the row above the block is made taller by
+    // each note, so the sweep reaches the few points where only one of the two lines would fit
+    // beside the bar — and the two parts still never land on different pages.
+    const notes = [
+      null,
+      'Sealed twice.',
+      'Measured on site with the owner present.',
+      'Measured on site with the owner present, corners braced.',
+      'Measured on site with the owner present, corners braced, downspout relocated.',
+      'Measured on site with the owner present, corners braced, downspout relocated and the whole run sealed twice.',
+      'Measured on site with the owner present, corners braced, downspout relocated, the whole run sealed twice and every joint checked again before the crew left.',
+    ];
+    for (let products = 1; products <= 14; products += 1) {
+      for (const note of notes) {
+        const items = [
+          ...Array.from({ length: products }, (_, index) => item(index)),
+          item(products, { product_name: 'Host Product', note }),
+          item(products + 1, { product_name: 'Part 01', component: true, in_total: 0 }),
+          item(products + 2, { product_name: 'Part 02', component: true, in_total: 0 }),
+        ];
+        const pdf = await buildSingleQuotePdf(quote({ items, total_cents: 75_000 }));
+        const pages = printedText(pdf);
+        const first = pages.findIndex((page) => page.includes('Part 01'));
+        const second = pages.findIndex((page) => page.includes('Part 02'));
+        const where = `${products} products, note ${JSON.stringify(note)}`;
+        expect(first, where).toBeGreaterThanOrEqual(0);
+        expect(second, where).toBe(first);
+      }
+    }
+  });
+
   it('reopens a broken block’s tint and accent at every seam, whole lines only', async () => {
     // The block continues under the head of each page it reaches: the tint and the accent close
     // and reopen, one field and one rule per segment, each holding whole lines and nothing else.

@@ -7,6 +7,7 @@ import {
   contentWidth,
   documentColours,
   documentContentTop,
+  documentContinuationTop,
   documentFontFaces,
   documentFonts,
   documentHeader,
@@ -30,6 +31,7 @@ import {
   drawTotalsBar,
   finishDocument,
   fitColumns,
+  blockRoom,
   footerNoteLayout,
   measureCellHeight,
   rowFitsOnPage,
@@ -490,5 +492,33 @@ describe('a cell', () => {
       // descenders included — reaches past the band's own last point.
       expect(documentPage.height - run.y + run.size * 0.2).toBeLessThanOrEqual(rowTop + bandHeight);
     }
+  });
+});
+
+describe('the room a row keeps for the block under it', () => {
+  const padY = 4.5;
+  const twoLines = [15, 15];
+  // A page's content closes here, and a continuation page's table opens here.
+  const bottom = tableBreakGuardY;
+
+  it('keeps a block that fits a page whole, with the room kept under it', () => {
+    // Only 35 points are left under the row: one line fits, the comment's second does not. The
+    // block is not cut for that — the row keeps the whole block and the bar, and moves instead.
+    const room = blockRoom(40, twoLines, bottom - 35, bottom, padY, documentTotalsBar.height);
+    expect(room).toBe(39 + documentTotalsBar.height);
+  });
+
+  it('measures a block taller than a page segment by segment', () => {
+    const manyLines = Array.from({ length: 60 }, () => 15);
+    // A fresh page holds 40 of those lines, so the row keeps the first segment, not the block.
+    const room = blockRoom(40, manyLines, documentContinuationTop, bottom, padY, documentTotalsBar.height);
+    expect(room).toBeLessThan(padY * 2 + 60 * 15);
+    expect(room).toBeGreaterThan(0);
+  });
+
+  it('reserves the room kept under a row that carries no block', () => {
+    expect(blockRoom(40, [], bottom - 35, bottom, padY, documentTotalsBar.height)).toBe(
+      documentTotalsBar.height
+    );
   });
 });

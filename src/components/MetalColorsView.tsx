@@ -53,6 +53,12 @@ interface MetalColorsViewProps {
   canExport?: boolean;
   /** The Color the server just returned, whole: the table takes it as-is, with no re-read. */
   onSaved: (color: MetalColor) => void;
+  /**
+   * A field written on one Color only — the availability switch answers with the bare row, and
+   * a Color's Usage is counted as the catalog is read rather than stored, so the row keeps the
+   * figure it is already showing.
+   */
+  onPatched: (id: number, patch: Partial<MetalColor>) => void;
   onRemoved: (id: number) => void;
   onOrderSaved: (ids: number[]) => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
@@ -65,6 +71,7 @@ export function MetalColorsView({
   canReorder = false,
   canExport = true,
   onSaved,
+  onPatched,
   onRemoved,
   onOrderSaved,
   onNotify,
@@ -167,9 +174,14 @@ export function MetalColorsView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ is_available: next }),
       });
-      const data = (await res.json()) as MetalColor & { error?: string };
-      if (!res.ok) throw new Error(data.error || 'Failed to update availability.');
-      onSaved(data);
+      if (!res.ok) {
+        // A refusal carries a reason of its own, and nothing about the Color: read only that.
+        const refusal = (await res.json()) as { error?: string };
+        throw new Error(refusal.error || 'Failed to update availability.');
+      }
+      // Only the flag changed, so the row keeps the Usage count it is showing: a Color's
+      // product_count is counted as the catalog is read, and this answer never carries it.
+      onPatched(color.id, { is_available: next ? 1 : 0 });
       onNotify(
         'success',
         next ? `${color.name} is now ${colorStatusLabel(true)}.` : `${color.name} marked ${colorStatusLabel(false)}.`

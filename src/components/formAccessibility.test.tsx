@@ -143,7 +143,7 @@ describe('every field is named by its label', () => {
     const { MetalColorsView } = await import('./MetalColorsView');
     render(
       <MetalColorsView colors={colors} loading={false} canManage canReorder canExport
-        onSaved={noop} onRemoved={noop} onOrderSaved={noop} onNotify={noop} />
+        onSaved={noop} onPatched={noop} onRemoved={noop} onOrderSaved={noop} onNotify={noop} />
     );
 
     fireEvent.click(screen.getByRole('button', { name: /add color/i }));
@@ -226,7 +226,7 @@ describe('every window is named and closes on Escape', () => {
     const { MetalColorsView } = await import('./MetalColorsView');
     render(
       <MetalColorsView colors={colors} loading={false} canManage onSaved={noop}
-        onRemoved={noop} onOrderSaved={noop} onNotify={noop} />
+        onPatched={noop} onRemoved={noop} onOrderSaved={noop} onNotify={noop} />
     );
 
     fireEvent.click(screen.getByRole('button', { name: /add color/i }));

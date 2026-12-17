@@ -296,6 +296,13 @@ export default function App() {
     [writeColors]
   );
 
+  const handleColorPatched = useCallback(
+    (id: number, patch: Partial<MetalColor>) => {
+      writeColors((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+    },
+    [writeColors]
+  );
+
   const handleColorRemoved = useCallback(
     (id: number) => {
       writeColors((prev) => prev.filter((c) => c.id !== id));
@@ -741,6 +748,7 @@ export default function App() {
                     canReorder={canReorderCatalog}
                     canExport={canExport}
                     onSaved={handleColorSaved}
+                    onPatched={handleColorPatched}
                     onRemoved={handleColorRemoved}
                     onOrderSaved={handleColorOrderSaved}
                     onNotify={notify}

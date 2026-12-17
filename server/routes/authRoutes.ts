@@ -32,6 +32,34 @@ import { parsePositiveInt } from '../validation.ts';
 /** The one sentence a body naming a role the app does not know is refused with. */
 const ROLE_REFUSED = 'Role must be "admin" or "user".';
 
+/**
+ * A write to an account that will not be carried out: an id that names nobody, a username already
+ * taken, or the last active administrator stepping aside. Thrown from inside the transaction so a
+ * refusal rolls back with the write it refused, and answered by the handler that caught it.
+ */
+class UserRefused extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'UserRefused';
+    this.status = status;
+  }
+}
+
+/**
+ * How many other accounts can administer the workstation — every active administrator except the
+ * one named. This is the count the last-administrator guard turns on, and it has to be taken in the
+ * same transaction as the write that changes it.
+ */
+function countOtherActiveAdmins(db: ReturnType<typeof getDb>, id: number): number {
+  return (
+    db
+      .prepare("SELECT COUNT(*) as cnt FROM users WHERE role = 'admin' AND is_active = 1 AND id != ?")
+      .get(id) as { cnt: number }
+  ).cnt;
+}
+
 export function createAuthRouter(): Router {
   const router = Router();
   const DUMMY_PASSWORD_HASH = hashPassword('adelco-dummy-timing-guard-2026');
@@ -276,110 +304,133 @@ export function createAuthRouter(): Router {
       return;
     }
 
-    const db = getDb();
-    const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined;
-    if (!existing) {
-      res.status(404).json({ error: 'User not found.' });
-      return;
-    }
-
-    const username = normalizeUsername(req.body?.username ?? existing.username);
-    if (!username) {
-      res.status(400).json({
-        error: 'Username must be 3–32 characters using letters, numbers, dots, underscores, or hyphens.',
-      });
-      return;
-    }
-
-    if (username !== existing.username) {
-      const collision = db.prepare('SELECT id FROM users WHERE username = ? AND id != ?').get(username, id);
-      if (collision) {
-        res.status(409).json({ error: `Username "${username}" already exists.` });
-        return;
-      }
-    }
-
-    const displayName =
-      typeof req.body?.display_name === 'string'
-        ? req.body.display_name.trim().slice(0, 80)
-        : existing.display_name;
-    if (!displayName) {
-      res.status(400).json({ error: 'Display name is required.' });
-      return;
-    }
-
-    // `role` is a patch like `username`, `display_name` and `is_active`: a body that says nothing
-    // about authority leaves the account as it was, rather than demoting it to a plain user.
-    const existingRole: UserRole = existing.role === 'admin' ? 'admin' : 'user';
-    const role: UserRole = stated ?? existingRole;
-    const isActive =
-      typeof req.body?.is_active === 'boolean' ? (req.body.is_active ? 1 : 0) : existing.is_active;
-
-    if (existing.role === 'admin' && (role !== 'admin' || isActive !== 1)) {
-      const otherActiveAdminCount = (
-        db
-          .prepare("SELECT COUNT(*) as cnt FROM users WHERE role = 'admin' AND is_active = 1 AND id != ?")
-          .get(id) as { cnt: number }
-      ).cnt;
-      if (otherActiveAdminCount === 0) {
-        res.status(400).json({ error: 'Cannot disable or demote the last active administrator.' });
-        return;
-      }
-    }
-
-    let nextPasswordHash = existing.password_hash;
-    let nextMustChange = existing.must_change_password;
-    let passwordReset = false;
-
+    // The hash is the slow step of this request, and it happens before the account is read for
+    // keeps: a count taken before an `await` is a count of a world a second request can change
+    // while the hash runs. Nothing inside the transaction below may await, or that window reopens.
+    let hashedPassword: string | null = null;
     if (typeof req.body?.password === 'string' && req.body.password.length > 0) {
       const passCheck = validatePasswordStrength(req.body.password);
       if (!passCheck.ok) {
         res.status(400).json({ error: passCheck.error });
         return;
       }
-      nextPasswordHash = await hashPasswordAsync(passCheck.password);
-      nextMustChange = 0;
-      passwordReset = true;
+      hashedPassword = await hashPasswordAsync(passCheck.password);
     }
 
-    // An absent `permissions` is inherited only within the same role: an administrator carries
-    // ALL_PERMISSIONS, so a demotion must not carry that set along with it. A plain user keeps the
-    // set they were given, read back through the parser that owns what a stored row means.
-    const keptPermissions =
-      existingRole === 'admin'
-        ? { ...DEFAULT_USER_PERMISSIONS }
-        : parseUserPermissions(existing.permissions_json, 'user');
+    const db = getDb();
 
-    const permissions =
-      role === 'admin'
-        ? ALL_PERMISSIONS
-        : req.body?.permissions === undefined
-          ? keptPermissions
-          : sanitizePermissions(req.body.permissions);
+    try {
+      // One synchronous transaction holds the read, the last-administrator count and the write.
+      // The row is read here rather than before the hash because a row read before it is a row
+      // another request has had every chance to demote, disable or delete since.
+      const written = db.transaction(() => {
+        const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as
+          | UserRow
+          | undefined;
+        if (!existing) {
+          throw new UserRefused(404, 'User not found.');
+        }
 
-    const now = new Date().toISOString();
-    db.prepare(
-      `UPDATE users
-       SET username = ?, display_name = ?, password_hash = ?, role = ?, is_active = ?, must_change_password = ?, permissions_json = ?, updated_at = ?
-       WHERE id = ?`
-    ).run(
-      username,
-      displayName,
-      nextPasswordHash,
-      role,
-      isActive,
-      nextMustChange,
-      JSON.stringify(permissions),
-      now,
-      id
-    );
+        const username = normalizeUsername(req.body?.username ?? existing.username);
+        if (!username) {
+          throw new UserRefused(
+            400,
+            'Username must be 3–32 characters using letters, numbers, dots, underscores, or hyphens.'
+          );
+        }
 
-    if (isActive === 0 || passwordReset || role !== existing.role) {
-      revokeUserSessions(id, id === req.authUser?.id ? req.authSessionToken : undefined);
+        if (username !== existing.username) {
+          const collision = db
+            .prepare('SELECT id FROM users WHERE username = ? AND id != ?')
+            .get(username, id);
+          if (collision) {
+            throw new UserRefused(409, `Username "${username}" already exists.`);
+          }
+        }
+
+        const displayName =
+          typeof req.body?.display_name === 'string'
+            ? req.body.display_name.trim().slice(0, 80)
+            : existing.display_name;
+        if (!displayName) {
+          throw new UserRefused(400, 'Display name is required.');
+        }
+
+        // `role` is a patch like `username`, `display_name` and `is_active`: a body that says
+        // nothing about authority leaves the account as it was, rather than demoting it to a plain
+        // user.
+        const existingRole: UserRole = existing.role === 'admin' ? 'admin' : 'user';
+        const role: UserRole = stated ?? existingRole;
+        const statedActive = req.body?.is_active;
+        const isActive =
+          typeof statedActive === 'boolean' ? (statedActive ? 1 : 0) : existing.is_active;
+
+        // The count of the others and the write that changes it are the same step. Two requests
+        // that each count the other would both pass, and the workstation would be left with no
+        // administrator and no way back through the app.
+        if (
+          existing.role === 'admin' &&
+          (role !== 'admin' || isActive !== 1) &&
+          countOtherActiveAdmins(db, id) === 0
+        ) {
+          throw new UserRefused(400, 'Cannot disable or demote the last active administrator.');
+        }
+
+        const passwordReset = hashedPassword !== null;
+        const nextPasswordHash = hashedPassword ?? existing.password_hash;
+        const nextMustChange = passwordReset ? 0 : existing.must_change_password;
+
+        // An absent `permissions` is inherited only within the same role: an administrator carries
+        // ALL_PERMISSIONS, so a demotion must not carry that set along with it. A plain user keeps
+        // the set they were given, read back through the parser that owns what a stored row means.
+        const keptPermissions =
+          existingRole === 'admin'
+            ? { ...DEFAULT_USER_PERMISSIONS }
+            : parseUserPermissions(existing.permissions_json, 'user');
+
+        const permissions =
+          role === 'admin'
+            ? ALL_PERMISSIONS
+            : req.body?.permissions === undefined
+              ? keptPermissions
+              : sanitizePermissions(req.body.permissions);
+
+        const now = new Date().toISOString();
+        db.prepare(
+          `UPDATE users
+           SET username = ?, display_name = ?, password_hash = ?, role = ?, is_active = ?, must_change_password = ?, permissions_json = ?, updated_at = ?
+           WHERE id = ?`
+        ).run(
+          username,
+          displayName,
+          nextPasswordHash,
+          role,
+          isActive,
+          nextMustChange,
+          JSON.stringify(permissions),
+          now,
+          id
+        );
+
+        const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow;
+        // A disable, a reset or a change out of admin ends the sessions the account holds. The
+        // revocation itself waits for the commit, so a rolled-back write revokes nothing.
+        const revoke = isActive === 0 || passwordReset || role !== existing.role;
+        return { user: updated, revoke };
+      })();
+
+      if (written.revoke) {
+        revokeUserSessions(id, id === req.authUser?.id ? req.authSessionToken : undefined);
+      }
+
+      res.json(toPublicAuthUser(written.user));
+    } catch (err) {
+      if (err instanceof UserRefused) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      throw err;
     }
-
-    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow;
-    res.json(toPublicAuthUser(updated));
   });
 
   router.delete('/admin/users/:id', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
@@ -394,26 +445,38 @@ export function createAuthRouter(): Router {
     }
 
     const db = getDb();
-    const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined;
-    if (!existing) {
-      res.status(404).json({ error: 'User not found.' });
-      return;
-    }
 
-    if (existing.role === 'admin' && existing.is_active === 1) {
-      const otherAdmins = (
-        db
-          .prepare("SELECT COUNT(*) as cnt FROM users WHERE role = 'admin' AND is_active = 1 AND id != ?")
-          .get(id) as { cnt: number }
-      ).cnt;
-      if (otherAdmins === 0) {
-        res.status(400).json({ error: 'Cannot delete the last active administrator.' });
+    try {
+      // Read, count and delete in one synchronous transaction. Nothing can split this handler
+      // today — it has no `await` — but a guard that is atomic only while nobody adds one is a
+      // guard waiting to be broken, and a `PUT` must not slip between the count and the delete.
+      db.transaction(() => {
+        const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as
+          | UserRow
+          | undefined;
+        if (!existing) {
+          throw new UserRefused(404, 'User not found.');
+        }
+
+        if (
+          existing.role === 'admin' &&
+          existing.is_active === 1 &&
+          countOtherActiveAdmins(db, id) === 0
+        ) {
+          throw new UserRefused(400, 'Cannot delete the last active administrator.');
+        }
+
+        db.prepare('DELETE FROM users WHERE id = ?').run(id);
+      })();
+
+      res.json({ deleted: true });
+    } catch (err) {
+      if (err instanceof UserRefused) {
+        res.status(err.status).json({ error: err.message });
         return;
       }
+      throw err;
     }
-
-    db.prepare('DELETE FROM users WHERE id = ?').run(id);
-    res.json({ deleted: true });
   });
 
   return router;

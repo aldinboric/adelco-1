@@ -507,8 +507,33 @@ describe('the Unit a Product is sold in (ADR-0011)', () => {
 
   it('keeps a Product sold by the foot when a payload names no Unit at all', async () => {
     const adminCookie = await login('admin', 'admin');
-    // Nothing becomes Fixed Price by a field being left out — a JSON client that says nothing,
-    // or says null, still records the foot every Product recorded before the choice carries.
+    // Nothing becomes Fixed Price by a field being left out: a JSON client that names no Unit
+    // records the foot every Product recorded before the choice carries.
+    const silent = await api('/products', {
+      method: 'POST',
+      body: { name: 'Silent', materials: [{ name: 'Flat', price_per_lf_cents: 4000 }] },
+      cookie: adminCookie,
+    });
+    expect(silent.status).toBe(201);
+    expect(silent.body.unit).toBe('lf');
+
+    // An edit that says nothing about the Unit says nothing, so the Product keeps the foot.
+    const edit = new FormData();
+    edit.append('name', 'Silent');
+    edit.append('materials', JSON.stringify([{ name: 'Flat', price_per_lf_cents: 4000 }]));
+    const kept = await api(`/products/${silent.body.id}`, {
+      method: 'PUT',
+      form: edit,
+      cookie: adminCookie,
+    });
+    expect(kept.status).toBe(200);
+    expect(kept.body.unit).toBe('lf');
+  });
+
+  it('reads a Unit the payload sent as null as Fixed Price, not as a field left out', async () => {
+    const adminCookie = await login('admin', 'admin');
+    // Null is the value a read gives for a Fixed Price Product, not the absence of an answer:
+    // a client that sends it is choosing Fixed Price, and the price stays charged once.
     const created = await api('/products', {
       method: 'POST',
       body: {
@@ -519,15 +544,39 @@ describe('the Unit a Product is sold in (ADR-0011)', () => {
       cookie: adminCookie,
     });
     expect(created.status).toBe(201);
-    expect(created.body.unit).toBe('lf');
+    expect(created.body.unit).toBeNull();
+  });
 
-    const silent = await api('/products', {
+  it('keeps a Fixed Price Product Fixed Price when a client sends back the body a read gave it', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const created = await api('/products', {
       method: 'POST',
-      body: { name: 'Silent', materials: [{ name: 'Flat', price_per_lf_cents: 4000 }] },
+      body: {
+        name: 'Site Visit',
+        unit: 'none',
+        materials: [{ name: 'Flat', price_per_lf_cents: 45000 }],
+      },
       cookie: adminCookie,
     });
-    expect(silent.status).toBe(201);
-    expect(silent.body.unit).toBe('lf');
+    expect(created.status).toBe(201);
+    expect(created.body.unit).toBeNull();
+
+    // The read a client builds its edit form from carries no Unit at all for this Product.
+    const read = (await listedProducts(adminCookie)).find(
+      (product) => product.id === created.body.id
+    ) as { name: string; unit: string | null; materials: unknown } | undefined;
+    expect(read?.unit).toBeNull();
+
+    // Sending that same body back is the client choosing Fixed Price again, so nothing changes.
+    const roundTripped = await api(`/products/${created.body.id}`, {
+      method: 'PUT',
+      body: { name: read?.name, unit: read?.unit, materials: read?.materials },
+      cookie: adminCookie,
+    });
+    expect(roundTripped.status).toBe(200);
+    expect(roundTripped.body.unit).toBeNull();
+    // And the figure it charges is still the one charged once, not one per foot.
+    expect(roundTripped.body.materials[0].price_per_lf_cents).toBe(45000);
   });
 });
 

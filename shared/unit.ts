@@ -210,6 +210,9 @@ export function unitCellLabel(unit: ProductUnit | ServiceUnit): string {
  * before the choice carries: nothing becomes Fixed Price by a field being left out. The form's
  * own value for no Unit at all is what declares it, and a measure the app does not sell in is
  * refused rather than guessed at.
+ *
+ * This reads a value, and cannot tell a `null` nobody sent from one a client sent on purpose;
+ * `parseProductUnitField` is what decides that, and is what a request body is read with.
  */
 export function parseProductUnit(
   raw: unknown
@@ -222,6 +225,23 @@ export function parseProductUnit(
   return isLineUnit(trimmed)
     ? { ok: true, unit: trimmed }
     : { ok: false, error: PRODUCT_UNIT_REFUSAL };
+}
+
+/**
+ * The Unit a Product payload declares, reading the field as well as its value. A `null` the
+ * payload actually carries is the catalog's own answer for a Fixed Price Product, so a client
+ * that reads one and sends it back keeps it Fixed Price; a field the payload does not carry at
+ * all is a record written before a Unit could be declared, and keeps selling by the foot. What
+ * every other value means is `parseProductUnit`'s to say, so the two never disagree.
+ *
+ * Presence is asked of the body itself and not of a prototype method: a multipart request's body
+ * has no prototype for `hasOwnProperty` to be found on.
+ */
+export function parseProductUnitField(
+  body: Record<string, unknown>
+): { ok: true; unit: ProductUnit } | { ok: false; error: string } {
+  if (Object.hasOwn(body, 'unit') && body.unit === null) return { ok: true, unit: null };
+  return parseProductUnit(body.unit);
 }
 
 /**

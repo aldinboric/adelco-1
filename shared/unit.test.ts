@@ -7,6 +7,7 @@ import {
   NO_QUANTITY,
   NO_UNIT_CHOICE,
   parseProductUnit,
+  parseProductUnitField,
   priceWords,
   PRODUCT_UNIT_CHOICES,
   PRODUCT_UNIT_REFUSAL,
@@ -93,6 +94,45 @@ describe("the Unit of a Product", () => {
     expect(unitCellLabel('qty')).toBe('pc');
     expect(unitCellLabel('lbs')).toBe('lb');
     expect(unitCellLabel(null)).toBe('Fixed Price');
+  });
+});
+
+describe('the Unit field a payload carries', () => {
+  it('reads the null the catalog echoes back as Fixed Price, and an absent field as the foot', () => {
+    // A Fixed Price Product comes back from a read with no Unit at all, and a client that sends
+    // that very body back is choosing Fixed Price again — not a Product that never said so.
+    expect(parseProductUnitField({ unit: null })).toEqual({ ok: true, unit: null });
+    // The field being absent is the other fact: no Unit was sent, so the foot stands, which is
+    // what every Product recorded before a Unit could be declared sells in (ADR-0011).
+    expect(parseProductUnitField({ name: 'Downpipes' })).toEqual({ ok: true, unit: 'lf' });
+  });
+
+  it('lets every other value say what it says, the way the value parser reads it', () => {
+    // The choice that names no measure is Fixed Price on the wire, and a measure is a measure.
+    expect(parseProductUnitField({ unit: NO_UNIT_CHOICE })).toEqual({ ok: true, unit: null });
+    expect(parseProductUnitField({ unit: 'qty' })).toEqual({ ok: true, unit: 'qty' });
+    expect(parseProductUnitField({ unit: ' lbs ' })).toEqual({ ok: true, unit: 'lbs' });
+    // An empty form field says nothing, and a field sent as undefined names no measure either.
+    expect(parseProductUnitField({ unit: '' })).toEqual({ ok: true, unit: 'lf' });
+    expect(parseProductUnitField({ unit: undefined })).toEqual({ ok: true, unit: 'lf' });
+    // And a measure the app does not sell in is refused, rather than guessed at.
+    expect(parseProductUnitField({ unit: 'inches' })).toEqual({
+      ok: false,
+      error: PRODUCT_UNIT_REFUSAL,
+    });
+  });
+
+  it('asks the body itself whether it carries the field, since a form body has no prototype', () => {
+    // A multipart request's body is built with no prototype (multer's `Object.create(null)`), so
+    // `body.hasOwnProperty` does not exist there: asking the field is the only way to know.
+    const nullPrototype = Object.assign(Object.create(null), {
+      name: 'Site Visit',
+      unit: null,
+    });
+    expect(parseProductUnitField(nullPrototype)).toEqual({ ok: true, unit: null });
+
+    const noField = Object.assign(Object.create(null), { name: 'Downpipes' });
+    expect(parseProductUnitField(noField)).toEqual({ ok: true, unit: 'lf' });
   });
 });
 

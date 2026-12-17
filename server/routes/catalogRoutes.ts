@@ -45,7 +45,7 @@ import {
   parseColorIdsInput,
   replaceProductColors,
 } from '../productColors.ts';
-import { parseProductUnit, priceWording, type ProductUnit } from '../../shared/unit.ts';
+import { parseProductUnitField, priceWording, type ProductUnit } from '../../shared/unit.ts';
 import {
   normalizeHex,
   paramAsString,
@@ -93,11 +93,12 @@ function parseProductInput(req: Request): { ok: true; value: ProductInput } | { 
   const b = req.body ?? {};
   const name = typeof b.name === 'string' ? b.name.trim().slice(0, 120) : '';
   const materialType = typeof b.material_type === 'string' ? b.material_type.trim().slice(0, 200) : '';
-  // A Product says how it is sold; absent sells by the foot, which is every Product the
-  // catalog already holds, and a measure the app does not sell in is refused rather than
-  // silently recorded as linear feet (ADR-0011). The choice that names no measure — or the
-  // null the catalog echoes back — is Fixed Price, which the catalog records as no Unit.
-  const parsedUnit = parseProductUnit(b.unit);
+  // A Product says how it is sold. The field is read, not only its value: a unit the payload
+  // sends as null is the Fixed Price the catalog echoes back, so a client that reads a Product
+  // and saves it back keeps it, while a body that carries no unit at all sells by the foot —
+  // every Product the catalog already holds — and a measure the app does not sell in is refused
+  // rather than silently recorded as linear feet (ADR-0011).
+  const parsedUnit = parseProductUnitField(b);
   // ADR-0001: prices live on Material Types and Sizes, so the form no longer asks for one.
   // The legacy column is still accepted, but only written when a value is actually sent.
   const priceProvided =

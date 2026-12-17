@@ -365,6 +365,10 @@ export function createCatalogRouter(): Router {
     requirePermission('products_manage'),
     photoField,
     async (req: Request, res: Response) => {
+      // The photo is written before the row that names it, so a save either holds a row with a
+      // file or holds neither: a save that fails below removes what it had already written. The
+      // name is declared outside the `try` so the catch can see it.
+      let nextImagePath: string | null = null;
       try {
         const parsed = parseProductInput(req);
         if (!parsed.ok) {
@@ -386,14 +390,13 @@ export function createCatalogRouter(): Router {
           return;
         }
 
-        let imagePath: string | null = null;
         if (req.file) {
           const stored = await storePhoto(req.file, PRODUCT_IMAGES_DIR);
           if (!stored.ok) {
             res.status(400).json({ error: stored.error });
             return;
           }
-          imagePath = stored.imagePath;
+          nextImagePath = stored.imagePath;
         }
 
         // One transaction: the row, its Material Types and its declaration appear together or
@@ -409,7 +412,7 @@ export function createCatalogRouter(): Router {
             )
             .run(
               name,
-              imagePath,
+              nextImagePath,
               unit,
               materialTypeColumnValue(materials, materialType),
               // The legacy column is still NOT NULL: a new product records 0 it never quotes from.
@@ -431,6 +434,8 @@ export function createCatalogRouter(): Router {
         const created = db.prepare('SELECT * FROM metal_products WHERE id = ?').get(productId) as MetalProductRow;
         res.status(201).json(attachColors(db, attachComponents(db, attachMaterials(db, [created])))[0]);
       } catch (err) {
+        // The photo this save had already written belongs to nothing now.
+        removeImageFileIfUnused(nextImagePath);
         if (err instanceof DeclarationRefused) {
           res.status(400).json({ error: err.message });
           return;
@@ -448,6 +453,11 @@ export function createCatalogRouter(): Router {
     requirePermission('products_manage'),
     photoField,
     async (req: Request, res: Response) => {
+      // As on a create, the photo is written before the row that names it: the file this save
+      // writes is named outside the `try`, so the catch that answers a failure can take it with
+      // the row that was never written. `newImagePath` is that file; `nextImagePath` below is what
+      // the row is to name, which is the Product's own photo until this save replaces it.
+      let newImagePath: string | null = null;
       try {
         const id = parsePositiveInt(req.params.id);
         if (!id) {
@@ -485,71 +495,61 @@ export function createCatalogRouter(): Router {
             return;
           }
           nextImagePath = stored.imagePath;
+          newImagePath = stored.imagePath;
         } else if (removeImage) {
           nextImagePath = null;
         }
 
         // One transaction: the flag, the withdrawal it causes, the row, its Material Types and
         // its declaration stand or fall together — a refused declaration writes nothing at all.
-        let removedDeclarations: number;
-        try {
-          removedDeclarations = db.transaction(() => {
-            // Clearing the flag withdraws this Product from every declaration naming it, exactly
-            // as deleting it would, and that act is what the rule then walks: a cycle the same
-            // save removes was never a cycle (ADR-0005).
-            const withdrawn =
-              existing.is_component === 1 && nextIsComponent === 0 ? withdrawComponent(db, id) : 0;
+        const removedDeclarations = db.transaction(() => {
+          // Clearing the flag withdraws this Product from every declaration naming it, exactly
+          // as deleting it would, and that act is what the rule then walks: a cycle the same
+          // save removes was never a cycle (ADR-0005).
+          const withdrawn =
+            existing.is_component === 1 && nextIsComponent === 0 ? withdrawComponent(db, id) : 0;
 
-            const declaration = checkComponentDeclaration(db, id, componentIds, {
+          const declaration = checkComponentDeclaration(db, id, componentIds, {
+            name,
+            isComponent: nextIsComponent === 1,
+          });
+          if (!declaration.ok) throw new DeclarationRefused(declaration.error);
+
+          // The legacy product-level price is only touched when this save supplies one, so an
+          // edit can never erase a price recorded before Material Types existed.
+          if (priceCents === null) {
+            db.prepare(
+              'UPDATE metal_products SET name = ?, image_path = ?, unit = ?, material_type = ?, is_component = ?, all_colors = ? WHERE id = ?'
+            ).run(
               name,
-              isComponent: nextIsComponent === 1,
-            });
-            if (!declaration.ok) throw new DeclarationRefused(declaration.error);
-
-            // The legacy product-level price is only touched when this save supplies one, so an
-            // edit can never erase a price recorded before Material Types existed.
-            if (priceCents === null) {
-              db.prepare(
-                'UPDATE metal_products SET name = ?, image_path = ?, unit = ?, material_type = ?, is_component = ?, all_colors = ? WHERE id = ?'
-              ).run(
-                name,
-                nextImagePath,
-                unit,
-                materialTypeColumnValue(materials, materialType),
-                nextIsComponent,
-                allColors ? 1 : 0,
-                id
-              );
-            } else {
-              db.prepare(
-                'UPDATE metal_products SET name = ?, image_path = ?, unit = ?, material_type = ?, is_component = ?, all_colors = ?, price_per_lf_cents = ? WHERE id = ?'
-              ).run(
-                name,
-                nextImagePath,
-                unit,
-                materialTypeColumnValue(materials, materialType),
-                nextIsComponent,
-                allColors ? 1 : 0,
-                priceCents,
-                id
-              );
-            }
-            replaceProductMaterials(db, id, materials);
-            const written = replaceProductComponents(db, id, componentIds);
-            if (!written.ok) throw new DeclarationRefused(written.error);
-            const colorsWritten = replaceProductColors(db, id, colorIds);
-            if (!colorsWritten.ok) throw new DeclarationRefused(colorsWritten.error);
-            return withdrawn;
-          })();
-        } catch (err) {
-          if (err instanceof DeclarationRefused) {
-            // The image this save had already written belongs to nothing now.
-            if (req.file && nextImagePath) removeImageFileIfUnused(nextImagePath);
-            res.status(400).json({ error: err.message });
-            return;
+              nextImagePath,
+              unit,
+              materialTypeColumnValue(materials, materialType),
+              nextIsComponent,
+              allColors ? 1 : 0,
+              id
+            );
+          } else {
+            db.prepare(
+              'UPDATE metal_products SET name = ?, image_path = ?, unit = ?, material_type = ?, is_component = ?, all_colors = ?, price_per_lf_cents = ? WHERE id = ?'
+            ).run(
+              name,
+              nextImagePath,
+              unit,
+              materialTypeColumnValue(materials, materialType),
+              nextIsComponent,
+              allColors ? 1 : 0,
+              priceCents,
+              id
+            );
           }
-          throw err;
-        }
+          replaceProductMaterials(db, id, materials);
+          const written = replaceProductComponents(db, id, componentIds);
+          if (!written.ok) throw new DeclarationRefused(written.error);
+          const colorsWritten = replaceProductColors(db, id, colorIds);
+          if (!colorsWritten.ok) throw new DeclarationRefused(colorsWritten.error);
+          return withdrawn;
+        })();
 
         if ((req.file || removeImage) && existing.image_path && existing.image_path !== nextImagePath) {
           removeImageFileIfUnused(existing.image_path);
@@ -561,6 +561,14 @@ export function createCatalogRouter(): Router {
           removed_declarations: removedDeclarations,
         });
       } catch (err) {
+        // The photo this save had already written belongs to nothing now — and the guard in
+        // `removeImageFileIfUnused` keeps it where a row still names it, so a throw that lands
+        // after the commit cannot take a committed photo with it.
+        removeImageFileIfUnused(newImagePath);
+        if (err instanceof DeclarationRefused) {
+          res.status(400).json({ error: err.message });
+          return;
+        }
         console.error('Failed to update product:', err);
         res.status(400).json({ error: 'Failed to update product. Please check the uploaded image and try again.' });
       }

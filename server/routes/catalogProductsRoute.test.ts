@@ -9,7 +9,7 @@ import sharp from 'sharp';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { startTestApp } from './testServer.ts';
 
-const { api, apiBuffer, login, dataDir } = await startTestApp({
+const { api, apiBuffer, login, getDb, dataDir } = await startTestApp({
   label: 'adelco-products-route-',
   routers: async () => {
     const { createCatalogRouter } = await import('./catalogRoutes.ts');
@@ -609,6 +609,22 @@ describe("the photo a Product carries", () => {
     expect(row.image_path).toBe(keptPath);
   });
 
+  it('leaves no file behind when the Color it offers is not in the catalog', async () => {
+    const adminCookie = await login('admin', 'admin');
+    // The refusal fires inside the save's transaction, after the photo is already on disk: the
+    // file the save wrote belongs to a row that was never written, so it leaves with the save.
+    const form = withPhoto(productForm('Orphan Tile'), await pngBytes());
+    form.append('all_colors', 'false');
+    form.append('colors', JSON.stringify([999_991]));
+
+    const refused = await api('/products', { method: 'POST', form, cookie: adminCookie });
+
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe('Color #999991 is not in the catalog.');
+    expect(productImageFiles()).toEqual([]);
+    expect((await listedProducts(adminCookie)).map((p) => p.name)).not.toContain('Orphan Tile');
+  });
+
   it('is refused above the weight a photo may be, in the sentence that names the weight', async () => {
     const adminCookie = await login('admin', 'admin');
     const tooLarge = Buffer.concat([await pngBytes(), Buffer.alloc(11 * 1024 * 1024)]);
@@ -637,6 +653,110 @@ describe("the photo a Product carries", () => {
     expect(refused.status).toBe(400);
     expect(refused.body.error).toBe('Attach one image file: a PNG, JPEG, WebP or GIF.');
     expect(productImageFiles()).toEqual([]);
+  });
+
+  it('is refused before any file is written when the Component it declares is not marked as one', async () => {
+    const adminCookie = await login('admin', 'admin');
+    // The third of the three refused saves, and the only one whose refusal needs no cleanup: the
+    // declaration is read before the photo reaches the disk, so nothing is written to remove.
+    const form = withPhoto(productForm('Kit With Ghost'), await pngBytes());
+    form.append('components', JSON.stringify([999_993]));
+
+    const refused = await api('/products', { method: 'POST', form, cookie: adminCookie });
+
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe(
+      'Product #999993 is not marked as a component, so it cannot be included in another product.'
+    );
+    expect(productImageFiles()).toEqual([]);
+    expect((await listedProducts(adminCookie)).map((p) => p.name)).not.toContain('Kit With Ghost');
+  });
+
+  it('leaves no file behind when the Product is deleted', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const created = await api('/products', {
+      method: 'POST',
+      form: withPhoto(productForm('Spotlight'), await pngBytes()),
+      cookie: adminCookie,
+    });
+    expect(created.status).toBe(201);
+    expect(productImageFiles()).toEqual([path.basename(created.body.image_path)]);
+
+    const deleted = await api(`/products/${created.body.id}`, { method: 'DELETE', cookie: adminCookie });
+
+    expect(deleted.status).toBe(200);
+    expect(productImageFiles()).toEqual([]);
+  });
+
+  it('leaves no new file behind when an edit fails for a fault it has no sentence for', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const created = await api('/products', {
+      method: 'POST',
+      form: withPhoto(productForm('Gutter Run'), await pngBytes()),
+      cookie: adminCookie,
+    });
+    expect(created.status).toBe(201);
+    const keptPath = created.body.image_path as string;
+
+    // A fault the card answers generically rather than by name: the row cannot be written at all.
+    // Raised from the database so the save fails where a real one does — after the photo is on
+    // disk and inside the transaction that would have named it.
+    const db = getDb();
+    db.exec(
+      "CREATE TRIGGER refuse_product_update BEFORE UPDATE ON metal_products BEGIN SELECT RAISE(ABORT, 'the row will not take the write'); END"
+    );
+    let failed: Awaited<ReturnType<typeof api>>;
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      failed = await api(`/products/${created.body.id}`, {
+        method: 'PUT',
+        form: withPhoto(productForm('Gutter Run'), await pngBytes()),
+        cookie: adminCookie,
+      });
+    } finally {
+      // Lifted however the request ends: a trigger left standing would abort every later Product
+      // edit in this suite, and a spy left standing would silence the ones after it.
+      logged.mockRestore();
+      db.exec('DROP TRIGGER refuse_product_update');
+    }
+
+    expect(failed.status).toBe(400);
+    expect(failed.body.error).toBe(
+      'Failed to update product. Please check the uploaded image and try again.'
+    );
+    // The row never changed, and the photo this save wrote left with it: the one file on disk is
+    // the one the row already named.
+    expect(productImageFiles()).toEqual([path.basename(keptPath)]);
+    const row = (await listedProducts(adminCookie)).find((p) => p.id === created.body.id);
+    expect(row.image_path).toBe(keptPath);
+  });
+
+  it('leaves no new file behind when an edit is refused for a Color', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const created = await api('/products', {
+      method: 'POST',
+      form: withPhoto(productForm('Downpipe'), await pngBytes()),
+      cookie: adminCookie,
+    });
+    expect(created.status).toBe(201);
+    const keptPath = created.body.image_path as string;
+
+    const form = withPhoto(productForm('Downpipe'), await pngBytes());
+    form.append('all_colors', 'false');
+    form.append('colors', JSON.stringify([999_992]));
+    const refused = await api(`/products/${created.body.id}`, {
+      method: 'PUT',
+      form,
+      cookie: adminCookie,
+    });
+
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe('Color #999992 is not in the catalog.');
+    // One row, one photo: the declaration refusal — the one an edit now answers in its single
+    // catch — leaves the file this save wrote, and takes nothing else.
+    expect(productImageFiles()).toEqual([path.basename(keptPath)]);
+    const row = (await listedProducts(adminCookie)).find((p) => p.id === created.body.id);
+    expect(row.image_path).toBe(keptPath);
   });
 
   it('is stored as a thumbnail, replaced by a second upload, and served back to the card', async () => {

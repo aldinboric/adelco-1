@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  eachOnlyRefusal,
+  isQuotableEachService,
   isServicePreview,
   parseServiceType,
   parseServiceUnit,
@@ -127,6 +129,36 @@ describe('the Status of a Service', () => {
     expect(serviceStatusLabel('preview')).toBe('Preview');
     expect(serviceStatusLabel('unavailable')).toBe('Unavailable');
     expect(serviceStatusLabel('available')).toBe('Available');
+  });
+});
+
+describe('a Service the quote table offers', () => {
+  it('is one charged in Each by a Price, in stock and not a Preview', () => {
+    expect(isQuotableEachService(service(), true)).toBe(true);
+    // $0.00 is an amount like any other, so a service given away is still quoted.
+    expect(isQuotableEachService(service({ price_cents: 0 }), true)).toBe(true);
+  });
+
+  it('leaves out one that is withheld, and one with nothing to bill with', () => {
+    expect(isQuotableEachService(service(), false)).toBe(false);
+    expect(isQuotableEachService(service({ price_cents: null }), true)).toBe(false);
+  });
+
+  it('leaves out one charged by a measure until a Charge can be picked', () => {
+    // A foot, a square foot or a Worker-hour is priced by the Charge the seller picks, and the
+    // Price column that picks one arrives with its own ticket.
+    const charged = service({
+      unit: 'sf',
+      price_cents: null,
+      charges: [{ ceiling_qty: 1000, price_cents: 15000 }],
+    });
+    expect(isQuotableEachService(charged, true)).toBe(false);
+  });
+
+  it('says why a Service charged by a measure cannot be quoted yet, naming it', () => {
+    expect(eachOnlyRefusal('Power Wash')).toBe(
+      'Service "Power Wash" is charged by a measure, and this build quotes a Service charged in Each only.'
+    );
   });
 });
 

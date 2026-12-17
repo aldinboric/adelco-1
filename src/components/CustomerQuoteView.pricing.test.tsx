@@ -19,8 +19,10 @@ import type {
   MetalColor,
   MetalProduct,
   QuoteDraftComponent,
-  QuoteDraftLine,
+  QuoteDraftProductLine,
+  QuoteDraftServiceLine,
   QuoteDraftState,
+  Service,
 } from '../types';
 import { CustomerQuoteView } from './CustomerQuoteView';
 
@@ -214,7 +216,9 @@ const products = [
 ];
 
 /** One Product Line as the quote form holds it. */
-function line(over: Partial<QuoteDraftLine> & Pick<QuoteDraftLine, 'rowKey'>): QuoteDraftLine {
+function line(
+  over: Partial<QuoteDraftProductLine> & Pick<QuoteDraftProductLine, 'rowKey'>
+): QuoteDraftProductLine {
   return {
     kind: 'product',
     product_id: 1,
@@ -224,6 +228,19 @@ function line(over: Partial<QuoteDraftLine> & Pick<QuoteDraftLine, 'rowKey'>): Q
     quantity_input: '',
     note_input: '',
     components: [],
+    ...over,
+  };
+}
+
+/** One Service Line as the quote form holds it. */
+function serviceLine(
+  over: Partial<QuoteDraftServiceLine> & Pick<QuoteDraftServiceLine, 'rowKey'>
+): QuoteDraftServiceLine {
+  return {
+    kind: 'service',
+    service_id: 31,
+    quantity_input: '',
+    note_input: '',
     ...over,
   };
 }
@@ -258,15 +275,52 @@ function draft(over: Partial<QuoteDraftState> = {}): QuoteDraftState {
   };
 }
 
+const STAMPED_SERVICE = {
+  image_path: null,
+  price_cents: 25_000,
+  is_available: 1,
+  sort_order: 0,
+  created_at: STAMP,
+  charges: [],
+};
+
+/** The Services the Service table quotes from, as the catalog returns them. */
+const services: Service[] = [
+  // The one shape this build prices: a Service charged in Each by a Price of its own.
+  { ...STAMPED_SERVICE, id: 31, name: 'Wall Washing', type: 'inclusive', unit: 'ea' },
+  { ...STAMPED_SERVICE, id: 32, name: 'Gutter Cleaning', type: 'inclusive', unit: 'ea', price_cents: 18_000 },
+  // Withheld from sale: left out of the picker, and still in every issued quote it was sold on.
+  { ...STAMPED_SERVICE, id: 33, name: 'Holiday Lights', type: 'inclusive', unit: 'ea', is_available: 0 },
+  // Nothing to bill with: a Preview, and a Preview is never quoted.
+  { ...STAMPED_SERVICE, id: 34, name: 'Unpriced Washing', type: 'inclusive', unit: 'ea', price_cents: null },
+  // Charged by a measure: its amount is a Charge the seller picks, which this table cannot pick.
+  {
+    ...STAMPED_SERVICE,
+    id: 35,
+    name: 'Power Wash',
+    type: 'inclusive',
+    unit: 'sf',
+    price_cents: null,
+    charges: [{ id: 1, service_id: 35, ceiling_qty: 1000, price_cents: 15_000, sort_order: 0, created_at: STAMP }],
+  },
+];
+
 interface HarnessProps {
   initial: QuoteDraftState;
   onChangeDraft?: (next: QuoteDraftState) => void;
   onQuoteIssued?: (detail: IssuedQuoteDetail) => void;
   onNotify?: (type: 'success' | 'error', text: string) => void;
+  onRequestKindChange?: (kind: 'product' | 'service') => void;
 }
 
 /** The screen as App mounts it: it owns the draft, and every edit comes back through it. */
-function Harness({ initial, onChangeDraft, onQuoteIssued, onNotify }: HarnessProps) {
+function Harness({
+  initial,
+  onChangeDraft,
+  onQuoteIssued,
+  onNotify,
+  onRequestKindChange,
+}: HarnessProps) {
   const [current, setCurrent] = useState(initial);
   return (
     <CustomerQuoteView
@@ -277,8 +331,10 @@ function Harness({ initial, onChangeDraft, onQuoteIssued, onNotify }: HarnessPro
       }}
       products={products}
       colors={colors}
+      services={services}
       onQuoteIssued={onQuoteIssued ?? (() => {})}
       onClearDraftConfirmed={() => {}}
+      onRequestKindChange={onRequestKindChange ?? (() => {})}
       onNotify={onNotify ?? (() => {})}
     />
   );
@@ -622,14 +678,29 @@ describe('the Customer Quote screen, priced', () => {
     expect(onNotify).toHaveBeenCalledWith('success', 'Quote 2026-0042 issued and saved.');
   });
 
-  it('begins holding no kind, and records the product kind as soon as the seller builds one', () => {
+  it('begins holding no kind, and offers both tables before either is chosen', () => {
     // A draft starts with no table at all: the kind is what the seller picks, and until they
-    // pick one nothing is being quoted (ADR-0021). Today the one table there is quotes products,
-    // so the first Line is what records the kind.
+    // pick one nothing is being quoted (ADR-0021).
+    renderQuote(draft({ kind: null }));
+
+    expect(screen.getByRole('button', { name: /quote products/i })).toBeInstanceOf(
+      HTMLButtonElement
+    );
+    expect(screen.getByRole('button', { name: /quote services/i })).toBeInstanceOf(
+      HTMLButtonElement
+    );
+    // Each choice arrives with the rules of its own table, not one paragraph serving neither.
+    expect(screen.getByText(/choose the product, material type, size, components, and color/i)).toBeTruthy();
+    expect(screen.getByText(/how many times the work is done/i)).toBeTruthy();
+    // No table is drawn before a choice: the columns are the kind's, and the kind is not chosen.
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('records the product kind as soon as the seller chooses to quote products', () => {
     const onChangeDraft = vi.fn();
     renderQuote(draft({ kind: null }), { onChangeDraft });
 
-    fireEvent.click(screen.getByRole('button', { name: /add product/i }));
+    fireEvent.click(screen.getByRole('button', { name: /quote products/i }));
 
     const recorded = onChangeDraft.mock.calls.at(-1)?.[0] as QuoteDraftState;
     expect(recorded.kind).toBe('product');
@@ -1000,5 +1071,216 @@ describe('a quote that records no quantity and no note', () => {
 
     expect(screen.getByText('Line #1: Please select a Material Type.')).toBeInTheDocument();
     expect(apiFetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('the Customer Quote screen, priced in Each', () => {
+  /** The Service rows, in order: only a Service's row has a note box named for it. */
+  function serviceRows(): HTMLElement[] {
+    return screen.getAllByLabelText('Service note').map((note) => note.closest('tr')!);
+  }
+
+  /** A Service Line's Total Price cell, the only green figure inside its row. */
+  function serviceLineTotal(row: HTMLElement): string {
+    return row.querySelector('td.font-mono.text-sm')?.textContent ?? '';
+  }
+
+  it('bills one Each at the Price and two more, and states the Each in the totals bar', () => {
+    const { container } = renderQuote(
+      draft({
+        kind: 'service',
+        // The shares of the Grand Total are the quote's, not the table's, so they still apply.
+        down_payment_pct: 40,
+        senior_discount_pct: 20,
+        items: [
+          serviceLine({ rowKey: 'a', quantity_input: '1' }),
+          serviceLine({ rowKey: 'b', service_id: 32, quantity_input: '2' }),
+        ],
+      })
+    );
+
+    const [once, twice] = serviceRows();
+    // $250.00 for washing the wall once, and $360.00 for two gutter cleanings at $180.00.
+    expect(serviceLineTotal(once)).toContain('$250.00');
+    expect(serviceLineTotal(twice)).toContain('$360.00');
+
+    // Every figure on the screen adds up by hand: $250.00 + $360.00 = $610.00.
+    expect(footerText(container)).toContain('$610.00');
+    // The bar counts the work in Each, beside the products' own measures (ADR-0021).
+    expect(footerText(container)).toContain('3 ea');
+    // The Type is stated on the row, and the amount the catalog holds stands beside it.
+    expect(once.textContent).toContain('All-inclusive');
+    expect(once.textContent).toContain('$250.00/ea');
+
+    // The Senior Discount behaves here exactly as it does on a Product Quote: 20% of $610.00 is
+    // $122.00 off, leaving $488.00.
+    expect(footerText(container)).toContain('(-20%)');
+    expect(footerText(container)).toContain('$488.00');
+  });
+
+  it('prices a row as the seller types the count, and bills nothing before it', () => {
+    const { container } = renderQuote(
+      draft({ kind: 'service', items: [serviceLine({ rowKey: 'a' })] })
+    );
+
+    const [row] = serviceRows();
+    expect(serviceLineTotal(row)).toContain('$0.00');
+
+    fireEvent.change(within(row).getByLabelText('Quantity (ea)'), { target: { value: '2' } });
+    expect(serviceLineTotal(serviceRows()[0])).toContain('$500.00');
+    expect(footerText(container)).toContain('$500.00');
+  });
+
+  it('offers only the Services that are sold, complete, and charged in Each', () => {
+    renderQuote(
+      draft({ kind: 'service', items: [serviceLine({ rowKey: 'a' })] })
+    );
+
+    const picker = screen.getByRole('combobox', { name: 'Service' }) as HTMLSelectElement;
+    const offered = Array.from(picker.options).map((option) => option.textContent);
+
+    // The name is offered with the amount the catalog holds, read per Each.
+    expect(offered).toEqual([
+      '-- Select service --',
+      'Wall Washing ($250.00/ea)',
+      'Gutter Cleaning ($180.00/ea)',
+    ]);
+    // Withheld, a Preview, and one charged by a measure are all left out (ADR-0019, ADR-0021).
+    expect(offered.join(' ')).not.toContain('Holiday Lights');
+    expect(offered.join(' ')).not.toContain('Unpriced Washing');
+    expect(offered.join(' ')).not.toContain('Power Wash');
+  });
+
+  it('draws the Service table, not the Product one', () => {
+    const { container } = renderQuote(
+      draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', quantity_input: '1' })] })
+    );
+
+    const headers = Array.from(container.querySelectorAll('thead th')).map(
+      (cell) => cell.textContent
+    );
+    expect(headers).toEqual(['#', 'Service', 'Type', 'Price', 'Quantity', 'Notes', 'Total Price', '']);
+    // No Material Type, Size or Color anywhere: a Service holds none of the three.
+    expect(container.textContent).not.toContain('Material Type');
+    expect(container.textContent).not.toContain('Select color');
+  });
+
+  it('holds every column to the width declared for it, so the footer spans still add up', () => {
+    const { container } = renderQuote(
+      draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', quantity_input: '1' })] })
+    );
+
+    // The widths live in one module, and the table states them on its own columns, so the
+    // header and every cell beneath it take the declared width.
+    const columns = Array.from(container.querySelectorAll('colgroup col'));
+    expect(columns).toHaveLength(8);
+    expect(columns.every((column) => /(^|\s)w-\S+/.test(column.className))).toBe(true);
+    // The footer covers exactly the columns the header declares: no implicit extra column for
+    // the Grand Total to drift into.
+    expect(tableColumns(container)).toEqual({ head: 8, body: 8, foot: 8 });
+  });
+
+  it('sends a Service Quote payload: the kind, each Service, its count of work and its note', async () => {
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        quote: { id: 3, quote_number: '2026-0010', quote_date: '2026-03-15', total_cents: 75_000 },
+        items: [],
+      }),
+    });
+
+    renderQuote(
+      draft({
+        kind: 'service',
+        customer_name: 'Maple Ridge Contracting',
+        down_payment_pct: 40,
+        senior_discount_pct: 20,
+        items: [
+          serviceLine({ rowKey: 'a', quantity_input: '1', note_input: 'Front wall' }),
+          serviceLine({ rowKey: 'b', quantity_input: '2' }),
+        ],
+      })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
+    const [path, init] = apiFetchMock.mock.calls[0];
+    expect(path).toBe('/api/quotes');
+
+    const sent = JSON.parse((init as RequestInit).body as string);
+    expect(sent.kind).toBe('service');
+    expect(sent.customer_name).toBe('Maple Ridge Contracting');
+    // Both shares of the Grand Total travel as they do on a Product Quote.
+    expect(sent.down_payment_pct).toBe(40);
+    expect(sent.senior_discount_pct).toBe(20);
+    expect(sent.items).toEqual([
+      { kind: 'service', service_id: 31, quantity: 1, note: 'Front wall' },
+      { kind: 'service', service_id: 31, quantity: 2, note: null },
+    ]);
+  });
+
+  it('refuses half a count of work on the screen, before the server is asked', async () => {
+    renderQuote(
+      draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', quantity_input: '1.5' })] })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+
+    expect(await screen.findByText(/whole count of work/i)).toBeTruthy();
+    expect(apiFetchMock).not.toHaveBeenCalled();
+  });
+
+  it('asks for the other kind when the badge naming the one it is is clicked', () => {
+    const onRequestKindChange = vi.fn();
+    renderQuote(
+      draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', quantity_input: '1' })] }),
+      { onRequestKindChange }
+    );
+
+    // The card names the kind it is, and the badge is the door to the other one. The clear it
+    // costs is asked for by the card that owns the draft, never done from here.
+    const badge = screen.getByRole('button', { name: /change the kind of quote/i });
+    expect(badge.textContent).toContain('Service Quote');
+    fireEvent.click(badge);
+    expect(onRequestKindChange).toHaveBeenCalledWith('product');
+  });
+
+  it('records the service kind as soon as the seller chooses to quote services', () => {
+    const onChangeDraft = vi.fn();
+    renderQuote(draft({ kind: null }), { onChangeDraft });
+
+    fireEvent.click(screen.getByRole('button', { name: /quote services/i }));
+
+    const recorded = onChangeDraft.mock.calls.at(-1)?.[0] as QuoteDraftState;
+    expect(recorded.kind).toBe('service');
+    expect(recorded.items).toHaveLength(1);
+    expect(recorded.items[0].kind).toBe('service');
+  });
+
+  it('keeps the Type read, and blanks the Price cell when the quote records no figures', () => {
+    const { container } = renderQuote(
+      draft({
+        kind: 'service',
+        without_quantity_and_notes: true,
+        items: [serviceLine({ rowKey: 'a', quantity_input: '2' })],
+      })
+    );
+
+    const headers = Array.from(container.querySelectorAll('thead th')).map(
+      (cell) => cell.textContent
+    );
+    // The switch turns the quantity, the note and the total off together.
+    expect(headers).toEqual(['#', 'Service', 'Type', 'Price', '']);
+    expect(tableColumns(container)).toEqual({ head: 5, body: 5, foot: 5 });
+
+    // The Price column is where a Service's money stands, so a quote that states no figure
+    // states none there: the amount is blank, and the Type still says what the work is.
+    const cells = Array.from(container.querySelectorAll('tbody tr td'));
+    expect(cells).toHaveLength(5);
+    expect(cells[2].textContent).toBe('All-inclusive');
+    expect(cells[3].textContent?.trim()).toBe('');
+    // The figure that would have stood there is the catalog's, and the row states none of it.
+    expect(cells[3].textContent).not.toContain('$250.00');
   });
 });

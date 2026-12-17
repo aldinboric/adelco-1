@@ -5,7 +5,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 import multer from 'multer';
-import { requireAuth, requirePermission } from '../auth.ts';
+import { requireAnyPermission, requireAuth, requirePermission } from '../auth.ts';
 import {
   ALLOWED_IMAGE_MIMES,
   hasValidImageMagic,
@@ -178,10 +178,18 @@ async function saveService(
 export function createServicesRouter(): Router {
   const router = Router();
 
-  router.get('/services', requireAuth, requirePermission('services_view'), (_req, res: Response) => {
-    const db = getDb();
-    res.json(attachCharges(db, getAllServices(db)));
-  });
+  // The list the Services card and the quote's Service picker both read, so a seller who may
+  // quote may see the work they are quoting: the same pair of permissions the products list
+  // answers to (`GET /products`), since a quote is built from both catalogs and never from one.
+  router.get(
+    '/services',
+    requireAuth,
+    requireAnyPermission('services_view', 'customer_quote'),
+    (_req, res: Response) => {
+      const db = getDb();
+      res.json(attachCharges(db, getAllServices(db)));
+    }
+  );
 
   // The catalog as a sheet: what the card shows, printed. It is gated on `exports` beside
   // `services_view`, as the products sheet is — seeing the card and taking it away are two

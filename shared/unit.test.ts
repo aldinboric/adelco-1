@@ -261,6 +261,33 @@ describe('the quote footer totals', () => {
     ).toBe('14.5 lf · 3 pcs');
   });
 
+  it('counts Each beside the measures its products state, last of them all', () => {
+    // A wall washed twice is 2 ea, and the fascia beside it is still 120 lf.
+    expect(
+      unitTotals([
+        { quantity: 120, unit: 'lf' },
+        { quantity: 2, unit: 'ea' },
+      ])
+    ).toEqual([
+      { unit: 'lf', quantity: 120 },
+      { unit: 'ea', quantity: 2 },
+    ]);
+    expect(
+      formatQuantityTotals([
+        { quantity: 2, unit: 'ea' },
+        { quantity: 12, unit: 'lf' },
+      ])
+    ).toBe('12 lf · 2 ea');
+  });
+
+  it('leaves the workers out, because a crew is not a measure of the job', () => {
+    // A Labor Line's quantity is the number of workers who take it (ADR-0021), and the bar
+    // counts what was sold, not who sold it.
+    expect(unitTotals([{ quantity: 2, unit: 'wh' }, { quantity: 2, unit: 'ea' }])).toEqual([
+      { unit: 'ea', quantity: 2 },
+    ]);
+  });
+
   it('reports an area as a figure of its own, never added to the footage beside it', () => {
     // Fourteen and a half linear feet is not fourteen and a half square feet, whatever the
     // number reads like: the footer states each measure on its own (ADR-0011).

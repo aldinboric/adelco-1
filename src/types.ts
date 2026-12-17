@@ -5,7 +5,7 @@ import type { UserPermissions, UserRole } from '../shared/permissions.ts';
 import type { QuoteKind } from '../shared/quoteKind.ts';
 import type { ServiceType } from '../shared/service.ts';
 import type { CopiedSizeResolution } from '../shared/size.ts';
-import type { ProductUnit, ServiceUnit } from '../shared/unit.ts';
+import type { ProductUnit, QuoteLineUnit, ServiceUnit } from '../shared/unit.ts';
 export type { PermissionKey, UserPermissions, UserRole } from '../shared/permissions.ts';
 export type { QuoteKind } from '../shared/quoteKind.ts';
 
@@ -162,11 +162,25 @@ export interface QuoteDraftProductLine {
 }
 
 /**
- * One Line of a Customer Quote: an arm per kind of quote, and the product line is the only one
- * this build makes. The kind is the discriminant, so every reader of the table knows which
- * shape of row it has before it reads a column (ADR-0021).
+ * One Line of a Service Quote: a Service, the count of work it is asked for in Each, and the
+ * note the customer reads. The amount is never held here — the catalog holds it, and the row is
+ * priced from it wherever a figure is shown (ADR-0022).
  */
-export type QuoteDraftLine = QuoteDraftProductLine;
+export interface QuoteDraftServiceLine {
+  kind: 'service';
+  rowKey: string;
+  service_id: number | null;
+  /** The count of work as typed, read in Each: a whole number of times the job is done. */
+  quantity_input: string;
+  note_input: string;
+}
+
+/**
+ * One Line of a Customer Quote: an arm per kind of quote. The kind is the discriminant, so
+ * every reader of the table knows which shape of row it has before it reads a column
+ * (ADR-0021).
+ */
+export type QuoteDraftLine = QuoteDraftProductLine | QuoteDraftServiceLine;
 
 /** One Component row on a Customer Quote: its own Product, priced from its own choices. */
 export interface QuoteDraftComponent {
@@ -253,11 +267,23 @@ export interface QuotePayloadProductLine {
 }
 
 /**
- * One Line as POST /api/quotes and the draft export endpoints receive it: an arm per kind, of
- * which the product line is the only one the build makes. A Line is refused when it names a kind
- * other than its payload's.
+ * One Line of a Service Quote as the payload carries it: the Service it prices, the count of
+ * work, and the note. Nothing about the amount travels — the server re-reads it from the
+ * catalog, as it does for a Product's Price (ADR-0003).
  */
-export type QuotePayloadLine = QuotePayloadProductLine;
+export interface QuotePayloadServiceLine {
+  kind: 'service';
+  service_id: number;
+  /** A whole count of work, at least one: a job is not done one and a half times. */
+  quantity: number | null;
+  note: string | null;
+}
+
+/**
+ * One Line as POST /api/quotes and the draft export endpoints receive it: an arm per kind. A
+ * Line is refused when it names a kind other than its payload's.
+ */
+export type QuotePayloadLine = QuotePayloadProductLine | QuotePayloadServiceLine;
 
 /** Payload item for one Component of a Line: its own choices, and whether it is charged. */
 interface QuotePayloadComponent {
@@ -290,8 +316,20 @@ export interface IssuedQuote {
 export interface IssuedQuoteItem {
   id: number;
   quote_id: number;
+  /** Which kind of Line the row is: a Product's, or a Service's (ADR-0023). */
+  kind: QuoteKind;
   source_product_id: number | null;
   source_color_id: number | null;
+  /** The Service the row was sold from, or null for a Product's Line. */
+  source_service_id: number | null;
+  /** What the Service's amount already contains, or null for a Product's Line. */
+  service_type: ServiceType | null;
+  /**
+   * The amount a Service's Line bills per unit, in cents, or null for a Product's Line — whose
+   * amount is the Product's own price columns, held per the measure it was sold in.
+   */
+  service_price_cents: number | null;
+  /** The name the row is read by: a Product's, or a Service's. */
   product_name: string;
   product_image_path: string | null;
   material_type: string | null;
@@ -303,12 +341,15 @@ export interface IssuedQuoteItem {
   product_price_per_lf_cents: number;
   color_price_per_lf_cents: number;
   combined_price_per_lf_cents: number;
-  /** The Unit the Line was sold in; null is Fixed Price, where `quantity` is null too. */
-  unit: ProductUnit;
+  /**
+   * The Unit the Line was sold in: a Product's measure, or one a Service charges by; null is
+   * Fixed Price, where `quantity` is null too.
+   */
+  unit: QuoteLineUnit;
   quantity: number | null;
   note: string | null;
   line_total_cents: number;
-  /** The Product Line this row hangs off, or null when it is a Product's own Line. */
+  /** The Line this row hangs off, or null when it is the top row of its block. */
   parent_item_id: number | null;
   /** 1 when the Line counted toward the Grand Total; always 1 for a Product's Line. */
   in_total: number;

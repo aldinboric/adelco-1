@@ -125,6 +125,25 @@ export function serviceStatusLabel(status: ServiceStatus): string {
 }
 
 /**
+ * Whether a quote's Service table can price this Service: it is Available, and it charges in
+ * Each by a Price of its own. A Service charged by a measure bills the Charge the seller picks
+ * (ADR-0020), and the column that picks one is not built yet — so a row for one would have no
+ * amount to state, and the table leaves it out rather than offering a Service it cannot price.
+ */
+export function isQuotableEachService(service: ServiceAmounts, isAvailable: boolean): boolean {
+  return service.unit === 'ea' && service.price_cents !== null && serviceStatus(service, isAvailable) === 'available';
+}
+
+/**
+ * Why a Service charged by a measure cannot be quoted yet, named so the seller knows which row
+ * of a copied quote to fix. It states what the build does rather than saying no, as every
+ * refusal about a kind of quote does.
+ */
+export function eachOnlyRefusal(name: string): string {
+  return `Service "${name}" is charged by a measure, and this build quotes a Service charged in Each only.`;
+}
+
+/**
  * A Service's amount in words, one line per figure the card's Rates and the sheet print: the one
  * Price of an Each service (`$250.00/ea`), or one line per Charge read as the range it covers
  * (`1000 – 1500 sf · $280.00`). Where there is nothing to bill with it is the honest absence.

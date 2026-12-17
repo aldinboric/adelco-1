@@ -3,18 +3,25 @@ import { DOWN_PAYMENT_PCTS } from '../../shared/downPayment.ts';
 import { todayIsoDate } from '../../shared/format.ts';
 import { SENIOR_DISCOUNT_PCTS } from '../../shared/seniorDiscount.ts';
 import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
+import {
+  copiedKindRefusal,
+  parsePrintedQuoteKind,
+  printedKindRefusal,
+  type QuoteKind,
+} from '../../shared/quoteKind.ts';
 import { offeredColors, quotableColors } from '../../shared/productColor.ts';
 import { productStatus } from '../../shared/preview.ts';
 import { resolveCopiedSize } from '../../shared/size.ts';
 import { productUnit } from '../../shared/unit.ts';
 import { type AuthenticatedRequest, requireAuth, requirePermission } from '../auth.ts';
 import {
-  copyProductImageToQuoteSnapshot,
+  copyCatalogImageToQuoteSnapshot,
   getColorIdsByProductId,
   getDb,
   getMaterialsByProductId,
   getNextQuoteNumber,
   type IssuedQuoteItemRow,
+  type IssuedQuoteProductItemRow,
   type IssuedQuoteRow,
   type MetalColorRow,
   type MetalProductRow,
@@ -31,8 +38,10 @@ import {
   quoteKindFromPayload,
   sendBufferDownload,
   validateAndBuildQuoteLines,
+  validateAndBuildServiceQuoteLines,
   type ValidatedComponentLine,
   type ValidatedQuoteLine,
+  type ValidatedServiceLine,
   ValidationError,
 } from '../validation.ts';
 
@@ -98,8 +107,19 @@ function queryIssuedQuotes(query: Request['query']): IssuedQuoteRow[] {
     .all(...params) as IssuedQuoteRow[];
 }
 
+/**
+ * The printed kind a draft payload names. Both tables exist, but the Service document arrives
+ * with its own ticket, so a draft export refuses the kind it cannot lay out rather than
+ * printing a Service Quote's rows through a Product's columns.
+ */
+function printedQuoteKindFromPayload(raw: unknown): QuoteKind {
+  const parsed = parsePrintedQuoteKind(raw);
+  if (!parsed.ok) throw new ValidationError(parsed.error);
+  return parsed.kind;
+}
+
 function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuotePayload {
-  const kind = quoteKindFromPayload(body.kind);
+  const kind = printedQuoteKindFromPayload(body.kind);
   const quoteDate = parseIsoDate(body.quote_date);
   const customerName = parseOptionalCustomerName(body.customer_name);
   const customerAddress = parseOptionalCustomerAddress(body.customer_address);
@@ -206,21 +226,39 @@ export function createQuoteRouter(): Router {
           SENIOR_DISCOUNT_PCTS,
           'Senior Discount'
         );
-        const { items: validatedItems, totalCents } = validateAndBuildQuoteLines(req.body?.items, {
-          requireAvailable: true,
-          kind,
-        });
+        // One kind of Line per quote, and each kind is read by the builder that knows its
+        // columns: a Service's amount comes from the Service, a Product's from its Product
+        // (ADR-0021).
+        const reading = { requireAvailable: true, kind } as const;
+        const itemsIn = req.body?.items;
 
         const db = getDb();
-        const result = db.transaction(() => {
-          const quoteNumber = getNextQuoteNumber(db, quoteDate);
-          const now = new Date().toISOString();
+        const insertQuoteRow = db.prepare(
+          'INSERT INTO issued_quotes (quote_number, quote_date, customer_name, customer_address, seller_name, down_payment_pct, senior_discount_pct, total_cents, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        );
 
-          const quoteInfo = db
-            .prepare(
-              'INSERT INTO issued_quotes (quote_number, quote_date, customer_name, customer_address, seller_name, down_payment_pct, senior_discount_pct, total_cents, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            )
-            .run(
+        // One table holds both kinds of Line, and `kind` says which a row is (ADR-0023): a
+        // Service's rows leave the Product's columns null, and a Product's leave the Service's.
+        const insertItem = db.prepare(`
+          INSERT INTO issued_quote_items (
+            quote_id, kind, source_product_id, source_color_id, source_service_id, service_type,
+            service_price_cents,
+            product_name, product_image_path, material_type, width_in, gauge, length_ft,
+            color_name, color_hex,
+            product_price_per_lf_cents, color_price_per_lf_cents, combined_price_per_lf_cents,
+            unit, quantity, note, line_total_cents,
+            parent_item_id, in_total
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+
+        /**
+         * Writes the quote's own row and the Lines it was priced from in one transaction, then
+         * hands the quote back as the archive reads it.
+         */
+        const issue = (totalCents: number, writeLines: (quoteId: number) => void) =>
+          db.transaction(() => {
+            const quoteNumber = getNextQuoteNumber(db, quoteDate);
+            const quoteInfo = insertQuoteRow.run(
               quoteNumber,
               quoteDate,
               customerName,
@@ -230,65 +268,121 @@ export function createQuoteRouter(): Router {
               seniorDiscountPct,
               totalCents,
               req.authUser?.username ?? null,
-              now
+              new Date().toISOString()
             );
+            const quoteId = Number(quoteInfo.lastInsertRowid);
+            writeLines(quoteId);
+            return getQuoteWithItems(quoteId)!;
+          })();
 
-          const quoteId = Number(quoteInfo.lastInsertRowid);
-          const insertItem = db.prepare(`
-            INSERT INTO issued_quote_items (
-              quote_id, source_product_id, source_color_id,
-              product_name, product_image_path, material_type, width_in, gauge, length_ft,
-              color_name, color_hex,
-              product_price_per_lf_cents, color_price_per_lf_cents, combined_price_per_lf_cents,
-              unit, quantity, note, line_total_cents,
-              parent_item_id, in_total
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `);
+        // A Component is written beneath the Line that carries it, in the order it was
+        // built, with the Unit it was sold in and whether it was charged — so the archive
+        // says what was supplied, including the parts nobody paid for (ADR-0006).
+        const insertLine = (
+          quoteId: number,
+          line: ValidatedQuoteLine | ValidatedComponentLine,
+          parentItemId: number | null,
+          inTotal: number
+        ): number => {
+          const snapshotImagePath = copyCatalogImageToQuoteSnapshot(line.product_image_path);
+          const info = insertItem.run(
+            quoteId,
+            'product',
+            line.source_product_id,
+            line.source_color_id,
+            null,
+            null,
+            null,
+            line.product_name,
+            snapshotImagePath,
+            line.material_type,
+            line.width_in,
+            line.gauge,
+            line.length_ft,
+            line.color_name,
+            line.color_hex,
+            line.product_price_per_lf_cents,
+            line.color_price_per_lf_cents,
+            line.combined_price_per_lf_cents,
+            line.unit,
+            line.quantity,
+            line.note,
+            line.line_total_cents,
+            parentItemId,
+            inTotal
+          );
+          return Number(info.lastInsertRowid);
+        };
 
-          // A Component is written beneath the Line that carries it, in the order it was
-          // built, with the Unit it was sold in and whether it was charged — so the archive
-          // says what was supplied, including the parts nobody paid for (ADR-0006).
-          const insertLine = (
-            line: ValidatedQuoteLine | ValidatedComponentLine,
-            parentItemId: number | null,
-            inTotal: number
-          ): number => {
-            const snapshotImagePath = copyProductImageToQuoteSnapshot(line.product_image_path);
-            const info = insertItem.run(
-              quoteId,
-              line.source_product_id,
-              line.source_color_id,
-              line.product_name,
-              snapshotImagePath,
-              line.material_type,
-              line.width_in,
-              line.gauge,
-              line.length_ft,
-              line.color_name,
-              line.color_hex,
-              line.product_price_per_lf_cents,
-              line.color_price_per_lf_cents,
-              line.combined_price_per_lf_cents,
-              line.unit,
-              line.quantity,
-              line.note,
-              line.line_total_cents,
-              parentItemId,
-              inTotal
-            );
-            return Number(info.lastInsertRowid);
-          };
+        /**
+         * A Service's Line: its name and Type, the measure it charges by and the amount it
+         * bills per unit, with the Service's Photo copied into the quote's own store so the
+         * invoice outlives the catalog row (ADR-0023).
+         */
+        const insertServiceLine = (quoteId: number, line: ValidatedServiceLine): number => {
+          const snapshotImagePath = copyCatalogImageToQuoteSnapshot(line.service_image_path);
+          const info = insertItem.run(
+            quoteId,
+            'service',
+            null,
+            null,
+            line.source_service_id,
+            line.service_type,
+            // The Service's amount stands in its own column: the Product's price columns are the
+            // Product's, and a Line that bills in Each is not per foot of anything (ADR-0023).
+            line.price_cents,
+            line.service_name,
+            snapshotImagePath,
+            null,
+            null,
+            null,
+            null,
+            '',
+            '',
+            0,
+            0,
+            0,
+            line.unit,
+            line.quantity,
+            line.note,
+            line.line_total_cents,
+            null,
+            1
+          );
+          return Number(info.lastInsertRowid);
+        };
 
-          for (const item of validatedItems) {
-            // A Product's Line always counts; its Components count only when Include in Price.
-            const itemId = insertLine(item, null, 1);
-            for (const component of item.components) {
-              insertLine(component, itemId, component.in_total ? 1 : 0);
-            }
-          }
-
-          return getQuoteWithItems(quoteId)!;
-        })();
+        // The kind the payload names is the builder that reads it, so a Service Quote is never
+        // written with a Product's columns, and the reverse.
+        const result =
+          kind === 'service'
+            ? (() => {
+                const { items, totalCents } = validateAndBuildServiceQuoteLines(
+                  itemsIn,
+                  reading
+                );
+                return issue(totalCents, (quoteId) => {
+                  for (const line of items) insertServiceLine(quoteId, line);
+                });
+              })()
+            : (() => {
+                const { items, totalCents } = validateAndBuildQuoteLines(itemsIn, reading);
+                return issue(totalCents, (quoteId) => {
+                  for (const item of items) {
+                    // A Product's Line always counts; its Components count only when Include
+                    // in Price.
+                    const itemId = insertLine(quoteId, item, null, 1);
+                    for (const component of item.components) {
+                      insertLine(
+                        quoteId,
+                        component,
+                        itemId,
+                        component.in_total ? 1 : 0
+                      );
+                    }
+                  }
+                });
+              })();
 
         res.status(201).json(result);
       } catch (err) {
@@ -335,6 +429,14 @@ export function createQuoteRouter(): Router {
       const oldItems = db
         .prepare('SELECT * FROM issued_quote_items WHERE quote_id = ? ORDER BY id ASC')
         .all(id) as IssuedQuoteItemRow[];
+
+      // A copy of a Service Quote has to re-resolve a Service, and in time the Charge it was
+      // sold at, which arrives with its own ticket: the door says so rather than handing back a
+      // draft of the other kind.
+      if (oldItems.some((row) => row.kind === 'service')) {
+        res.status(400).json({ error: copiedKindRefusal('service') });
+        return;
+      }
 
       const getProd = db.prepare('SELECT * FROM metal_products WHERE id = ?');
       const getColor = db.prepare('SELECT * FROM metal_colors WHERE id = ?');
@@ -544,6 +646,15 @@ export function createQuoteRouter(): Router {
         return;
       }
       const { quote, items } = found;
+      // A Service Quote's document arrives with its own ticket, so the door that prints one is
+      // closed here in the words that say which kind it prints (ADR-0023, ADR-0021).
+      if (items.some((row) => row.kind === 'service')) {
+        res.status(400).json({ error: printedKindRefusal('service') });
+        return;
+      }
+      const productItems = items.filter(
+        (row): row is IssuedQuoteProductItemRow => row.kind === 'product'
+      );
       const payload: ExportQuotePayload = {
         quote_number: quote.quote_number,
         quote_date: quote.quote_date,
@@ -555,7 +666,7 @@ export function createQuoteRouter(): Router {
         total_cents: quote.total_cents,
         // The snapshot keeps every Component beneath the Line that carried it, charged or not;
         // the document prints the tree it stored (ADR-0006).
-        items: items.map((row) => ({ ...row, component: row.parent_item_id !== null })),
+        items: productItems.map((row) => ({ ...row, component: row.parent_item_id !== null })),
       };
       void sendExport(res, 'application/pdf', `AdelCo-Quote-${quote.quote_number}.pdf`, () =>
         buildSingleQuotePdf(payload)

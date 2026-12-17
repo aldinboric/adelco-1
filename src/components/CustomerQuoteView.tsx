@@ -6,7 +6,7 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { DOWN_PAYMENT_PCTS, formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { lineTotalCents } from '../../shared/lineTotal.ts';
 import { soleMaterialTypeName } from '../../shared/materialType.ts';
@@ -23,7 +23,13 @@ import {
   repeatedComponentRowIndex,
   withComponentMaterialType,
 } from '../../shared/quoteComponents.ts';
-import { DEFAULT_QUOTE_KIND } from '../../shared/quoteKind.ts';
+import { DEFAULT_QUOTE_KIND, QUOTE_KIND_WORDS } from '../../shared/quoteKind.ts';
+import {
+  isQuotableEachService,
+  serviceAmountLabel,
+  serviceTypeLabel,
+} from '../../shared/service.ts';
+import { serviceLineTotalCents } from '../../shared/serviceLine.ts';
 import {
   SENIOR_DISCOUNT_PCTS,
   formatSeniorDiscountPct,
@@ -45,11 +51,13 @@ import type {
   ProductMaterial,
   ProductMaterialSize,
   QuoteDraftComponent,
-  QuoteDraftLine,
+  QuoteDraftProductLine,
+  QuoteDraftServiceLine,
   QuoteDraftState,
   QuoteKind,
   QuotePayload,
   QuotePayloadLine,
+  Service,
 } from '../types';
 import { apiFetch } from '../utils/api';
 import {
@@ -60,6 +68,10 @@ import {
 } from '../utils/components';
 import { downloadBlobResponse, formatCAD, splitCAD } from '../utils/format';
 import { pickerWidthFloors, productPickerLabel } from '../utils/quotePickerWidths';
+import {
+  SERVICE_TABLE_COLUMNS,
+  serviceColumnShown,
+} from '../utils/serviceTableColumns';
 import { ProductThumbnail } from './ProductThumbnail';
 import { QuoteComponentsModal } from './QuoteComponentsModal';
 
@@ -122,6 +134,17 @@ function componentRowStatus(
   return colorsAllUnavailable || recordedIssue === 'no-colors' ? 'no-colors' : 'available';
 }
 
+/** How a Service table column states its figures: left for words, right for money and counts. */
+const COLUMN_ALIGN = { left: 'text-left', right: 'text-right', center: 'text-center' } as const;
+
+/**
+ * A Service's line in its picker: its name and the amount the catalog holds for it, read in
+ * Each, so a seller picks the work by what it costs rather than by its name alone.
+ */
+function servicePickerLabel(service: Service): string {
+  return `${service.name} (${serviceAmountLabel(service)})`;
+}
+
 /**
  * Where a row's second line begins: the line is as tall as the Product's 36px thumbnail, so
  * every chosen value on the row shares one line. The Product and Color cells lead with a
@@ -152,14 +175,70 @@ function PickerWidthFloor({ label }: { label: string }) {
   );
 }
 
+/**
+ * What the Product table asks of the seller, said once: the empty state offers it beside
+ * `Quote products`, and again over the table once the kind is chosen.
+ */
+const PRODUCT_TABLE_INSTRUCTIONS =
+  "Add one or more products from your catalog. For each line, choose the product, material type, size, components, and color, then enter the quantity in the product's own unit - linear feet, square feet, pieces, or pounds - to calculate the total price. Fixed-price products have no quantity.";
+
+/**
+ * What the Service table asks, which is not what the Product table asks: a Service carries no
+ * Material Type, Size or Color, and its amount is the catalog's, so there is no rate to type.
+ */
+const SERVICE_TABLE_INSTRUCTIONS =
+  'Add one or more services from your catalog. For each line, choose the service and enter how many times the work is done - a wall washed twice is 2 ea - and the row bills the price the catalog states for it in Each, that many times. A note tells the customer what the work is.';
+
+/**
+ * One of the two tables the empty state offers: the button that starts it, and the instructions
+ * the seller reads before choosing, so the rules arrive with the choice rather than after it.
+ */
+function KindChoice({
+  label,
+  instructions,
+  disabled,
+  emptyHint,
+  onChoose,
+}: {
+  label: string;
+  instructions: string;
+  disabled: boolean;
+  emptyHint: string;
+  onChoose: () => void;
+}) {
+  return (
+    <div className="flex flex-col rounded-xl border border-slate-200 bg-white p-4">
+      <button
+        type="button"
+        onClick={onChoose}
+        disabled={disabled}
+        className="ui-btn-primary w-fit px-4 py-2 text-sm"
+      >
+        <Plus className="h-4 w-4" />
+        {label}
+      </button>
+      <p className="mt-3 text-xs leading-relaxed text-slate-500">{instructions}</p>
+      {disabled && <p className="mt-2 text-xs font-medium text-red-600">{emptyHint}</p>}
+    </div>
+  );
+}
+
 interface CustomerQuoteViewProps {
   draft: QuoteDraftState;
   onChangeDraft: (next: QuoteDraftState) => void;
   products: MetalProduct[];
   colors: MetalColor[];
+  /**
+   * The Services the card quotes from. A screen mounted without them — a product-only harness,
+   * or a reader who cannot see the Services catalog — offers no Service to pick, which is the
+   * one thing the switch below is for.
+   */
+  services?: Service[];
   canExport?: boolean;
   onQuoteIssued: (detail: IssuedQuoteDetail) => void;
   onClearDraftConfirmed: () => void;
+  /** Asks for another kind of quote, which clears the rows behind a confirmation. */
+  onRequestKindChange?: (kind: QuoteKind) => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
@@ -168,9 +247,11 @@ export function CustomerQuoteView({
   onChangeDraft,
   products,
   colors,
+  services = [],
   canExport = true,
   onQuoteIssued,
   onClearDraftConfirmed,
+  onRequestKindChange,
   onNotify,
 }: CustomerQuoteViewProps) {
   const [issuing, setIssuing] = useState(false);
@@ -207,6 +288,18 @@ export function CustomerQuoteView({
   // The kind this draft is: the one it records, or the product kind — the table a draft holding
   // none starts — so neither the draft nor a payload travels without one (ADR-0021).
   const quoteKind: QuoteKind = draft.kind ?? DEFAULT_QUOTE_KIND;
+  const isServiceQuote = quoteKind === 'service';
+
+  // The Services the Service table can price: in stock, not a Preview, and charged in Each by a
+  // Price of their own — which is the one shape this build's Price column states (ADR-0019).
+  const availableServices = useMemo(
+    () => services.filter((service) => isQuotableEachService(service, service.is_available === 1)),
+    [services]
+  );
+  const serviceById = useMemo(
+    () => new Map(availableServices.map((service) => [service.id, service])),
+    [availableServices]
+  );
 
   // What issuing and exporting both send: the kind, the header as the card holds it, and the
   // Lines the table priced. Only the draft export records the switch, so only it passes one.
@@ -230,7 +323,7 @@ export function CustomerQuoteView({
 
   const addProductRow = () => {
     setValidationError(null);
-    const nextItem: QuoteDraftLine = {
+    const nextItem: QuoteDraftProductLine = {
       kind: 'product',
       rowKey: `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       product_id: null,
@@ -250,11 +343,41 @@ export function CustomerQuoteView({
     });
   };
 
-  const updateRow = (rowKey: string, patch: Partial<QuoteDraftLine>) => {
+  /** The first Line of the kind the seller chose, on the table the empty state starts. */
+  const addServiceRow = () => {
+    setValidationError(null);
+    const nextItem: QuoteDraftServiceLine = {
+      kind: 'service',
+      rowKey: `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      service_id: null,
+      quantity_input: '',
+      note_input: '',
+    };
+    onChangeDraft({
+      ...draft,
+      kind: draft.kind ?? nextItem.kind,
+      items: [...draft.items, nextItem],
+    });
+  };
+
+  const updateRow = (rowKey: string, patch: Partial<QuoteDraftProductLine>) => {
     setValidationError(null);
     onChangeDraft({
       ...draft,
-      items: draft.items.map((item) => (item.rowKey === rowKey ? { ...item, ...patch } : item)),
+      items: draft.items.map((item) =>
+        item.rowKey === rowKey && item.kind === 'product' ? { ...item, ...patch } : item
+      ),
+    });
+  };
+
+  /** One Service row's own columns: the Service it names, its count of work and its note. */
+  const updateServiceRow = (rowKey: string, patch: Partial<QuoteDraftServiceLine>) => {
+    setValidationError(null);
+    onChangeDraft({
+      ...draft,
+      items: draft.items.map((item) =>
+        item.rowKey === rowKey && item.kind === 'service' ? { ...item, ...patch } : item
+      ),
     });
   };
 
@@ -270,7 +393,7 @@ export function CustomerQuoteView({
     onChangeDraft({
       ...draft,
       items: draft.items.map((item) =>
-        item.rowKey === rowKey
+        item.rowKey === rowKey && item.kind === 'product'
           ? {
               ...item,
               components: item.components.map((component, position) =>
@@ -290,8 +413,19 @@ export function CustomerQuoteView({
     });
   };
 
+  // The rows this card's two tables draw: a draft holds one kind of Line, but a draft whose kind
+  // was just changed holds none of the other, so each table reads its own arm alone.
+  const productLines = useMemo(
+    () => draft.items.filter((item): item is QuoteDraftProductLine => item.kind === 'product'),
+    [draft.items]
+  );
+  const serviceLines = useMemo(
+    () => draft.items.filter((item): item is QuoteDraftServiceLine => item.kind === 'service'),
+    [draft.items]
+  );
+
   // Compute live line metrics (memoized — only recompute when draft or catalogs change)
-  const computedRows = useMemo(() => draft.items.map((item) => {
+  const computedRows = useMemo(() => productLines.map((item) => {
     const product = item.product_id ? productById.get(item.product_id) ?? null : null;
     const color = item.color_id ? colorById.get(item.color_id) ?? null : null;
 
@@ -483,12 +617,44 @@ export function CustomerQuoteView({
       components,
       componentsTotalCents,
     };
-  }), [draft.items, productById, colorById, colors, availableColors]);
+  }), [productLines, productById, colorById, colors, availableColors]);
 
-  const grandTotalCents = computedRows.reduce(
-    (acc, r) => acc + r.lineTotalCents + r.componentsTotalCents,
-    0
+  // A Service row priced from the catalog as it stands: the Service it names, the amount that
+  // Service charges in Each, the count of work the seller typed, and what the row bills. The
+  // arithmetic is the shared module's, so the figure watched and the figure issued agree.
+  const serviceComputedRows = useMemo(
+    () =>
+      serviceLines.map((item) => {
+        const service = item.service_id === null ? null : serviceById.get(item.service_id) ?? null;
+        const typed = Number(item.quantity_input);
+        const quantity =
+          item.quantity_input.trim() === '' || !Number.isFinite(typed) || typed <= 0 ? 0 : typed;
+        // A count of work is a whole one: half a wash is a figure typed into the wrong column, and
+        // the row says so before the server does.
+        const wholeNumber = Number.isInteger(quantity);
+        const lineTotal = service
+          ? serviceLineTotalCents({
+              unit: service.unit,
+              pricePerUnitCents: service.price_cents,
+              quantity: quantity > 0 ? quantity : null,
+            })
+          : null;
+        return {
+          item,
+          service,
+          quantity,
+          wholeNumber,
+          lineTotalCents: lineTotal ?? 0,
+          // What the Price column states: the Service's one Price in Each, `$250.00/ea`.
+          priceLabel: service ? serviceAmountLabel(service) : '',
+        };
+      }),
+    [serviceLines, serviceById]
   );
+
+  const grandTotalCents = isServiceQuote
+    ? serviceComputedRows.reduce((acc, row) => acc + row.lineTotalCents, 0)
+    : computedRows.reduce((acc, r) => acc + r.lineTotalCents + r.componentsTotalCents, 0);
   // The green block's lines, from the module the PDF and the print sheet also read: the
   // Grand Total alone, or followed by the Senior Discount percentage and the reduced amount.
   const grandTotalLines = seniorDiscountLines(grandTotalCents, draft.senior_discount_pct ?? null);
@@ -498,12 +664,15 @@ export function CustomerQuoteView({
   // measure, so it is left out of the figures while still counting as an item.
   // The measures the quote's Lines add up to. A quote that records no quantity bills in none,
   // so the bar states its item count alone.
+  const footerRows = isServiceQuote
+    ? serviceComputedRows.map((row) => ({ quantity: row.quantity, unit: 'ea' as const }))
+    : computedRows;
   const quantityTotals = withoutQuantityAndNotes
     ? ''
-    : formatQuantityTotals(footerQuantityLines(computedRows));
-  const hasAnySelectionError = computedRows.some(
-    (r) => r.hasProductIssue || r.hasSizeIssue || r.hasColorIssue
-  );
+    : formatQuantityTotals(footerQuantityLines(footerRows));
+  const hasAnySelectionError = isServiceQuote
+    ? serviceComputedRows.some((row) => row.item.service_id !== null && row.service === null)
+    : computedRows.some((r) => r.hasProductIssue || r.hasSizeIssue || r.hasColorIssue);
 
   // The Quantity and Total Price columns belong to rows that have reached pricing — which a
   // row whose Product offers no Colors reaches without choosing one. A quote that records no
@@ -522,8 +691,60 @@ export function CustomerQuoteView({
   const controlsSpan = withoutQuantityAndNotes ? (anyRowReachedPricing ? 5 : 6) : 7;
   const totalsSpan = withoutQuantityAndNotes ? 1 : 2;
 
-  const validateBeforeSubmit = (): QuotePayloadLine[] | null => {
-    if (draft.items.length === 0) {
+  // The Service table's own arithmetic: the columns the footer's switch leaves, and the columns
+  // its controls have to hold so the spans still add up to the header's count.
+  const serviceShownColumns = SERVICE_TABLE_COLUMNS.filter((column) =>
+    serviceColumnShown(column.key, withoutQuantityAndNotes)
+  );
+  const serviceControlsSpan = serviceShownColumns.length - 2;
+
+  /**
+   * The Service rows, read the way the server reads them: each names a Service the catalog still
+   * sells, and states a whole count of work — asked for only while the quote records one.
+   */
+  const validateServiceRows = (): QuotePayloadLine[] | null => {
+    if (serviceComputedRows.length === 0) {
+      setValidationError('Add at least one service before issuing.');
+      return null;
+    }
+
+    const payloadItems: QuotePayloadLine[] = [];
+    for (let i = 0; i < serviceComputedRows.length; i++) {
+      const row = serviceComputedRows[i];
+      if (row.item.service_id === null || row.service === null) {
+        setValidationError(`Line #${i + 1}: Please select an available service.`);
+        return null;
+      }
+      // A quote that records no quantity asks for no count, and bills nothing.
+      if (!withoutQuantityAndNotes) {
+        if (row.quantity <= 0) {
+          setValidationError(`Line #${i + 1}: Please enter a count of work greater than 0.`);
+          return null;
+        }
+        // The server refuses half a job too; asking here saves the round trip.
+        if (!row.wholeNumber) {
+          setValidationError(`Line #${i + 1}: Please enter a whole count of work.`);
+          return null;
+        }
+      }
+      payloadItems.push({
+        kind: 'service',
+        service_id: row.item.service_id,
+        quantity: withoutQuantityAndNotes ? null : row.quantity,
+        note:
+          withoutQuantityAndNotes || !row.item.note_input.trim()
+            ? null
+            : row.item.note_input.trim().slice(0, 500),
+      });
+    }
+    return payloadItems;
+  };
+
+  const validateBeforeSubmit = (): QuotePayloadLine[] | null =>
+    isServiceQuote ? validateServiceRows() : validateProductRows();
+
+  const validateProductRows = (): QuotePayloadLine[] | null => {
+    if (productLines.length === 0) {
       setValidationError('Add at least one product before issuing or exporting.');
       return null;
     }
@@ -762,6 +983,169 @@ export function CustomerQuoteView({
     };
   }, [componentsRowKey, computedRows, productById]);
 
+  /**
+   * The footer both tables close with: the control that adds a Line, the switch that turns the
+   * quantity and notes off, the two shares of the Grand Total, the measures the rows add up to,
+   * and the green block itself. Only three things change with the kind of table above it — how
+   * many columns it spans, the button that adds a Line, and whether a figure is drawn — and
+   * everything else is the quote's own, which is why it is written once (ADR-0015).
+   */
+  const renderQuoteFooter = (
+    spans: { controls: number; totals: number },
+    addLine: ReactNode,
+    showsTotals: boolean
+  ) => (
+                <tfoot>
+          <tr className="border-t border-slate-200 bg-slate-50/90">
+            {/* The controls hold the table's opening columns: # through Quantity while
+                the money columns are shown, # through Notes while they are not, and #
+                through Color when the switch leaves the table seven wide. The totals take
+                the figures' own columns beside them — Notes and Total Price, or the one
+                the switch leaves — so the Grand Total ends on the right edge the figures
+                end on, and the remove column stays last. The spans always add up to the
+                header's column count. */}
+            <td colSpan={spans.controls} className="px-4 py-3.5 text-left">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-3">
+                      {addLine}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  {/* The switch that turns the quote's quantity and notes off: leftmost of
+                      the footer's controls, ahead of the two shares of a Grand Total. */}
+                  <label
+                    className="flex shrink-0 cursor-pointer items-center gap-2 text-xs text-slate-600"
+                    title="Hide Quantity, Notes and Total Price on this quote, and export its PDF without them. An issued quote always bills, so this switch closes the Issue Quote button."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={withoutQuantityAndNotes}
+                      onChange={(e) => {
+                        setValidationError(null);
+                        onChangeDraft({
+                          ...draft,
+                          without_quantity_and_notes: e.target.checked,
+                        });
+                      }}
+                      className="h-3.5 w-3.5 accent-[#084091]"
+                    />
+                    <span className="font-semibold">Without quantity and notes</span>
+                  </label>
+
+                  {/* A short rule parts the switch that hides two of the table's
+                      columns from the two shares of a Grand Total after it. */}
+                  <span
+                    className="hidden h-6 w-px shrink-0 bg-slate-200 sm:block"
+                    aria-hidden="true"
+                  />
+
+                  <label className="flex shrink-0 items-center gap-2 text-xs text-slate-600">
+                    <span className="font-semibold">Down Payment</span>
+                    <select
+                      value={draft.down_payment_pct ?? ''}
+                      onChange={(e) =>
+                        onChangeDraft({
+                          ...draft,
+                          down_payment_pct: e.target.value === '' ? null : Number(e.target.value),
+                        })
+                      }
+                      className="h-9 rounded-lg border border-slate-300/90 bg-white px-2 text-xs font-medium text-slate-900 transition-colors focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12"
+                    >
+                      <option value="">None</option>
+                      {DOWN_PAYMENT_PCTS.map((pct) => (
+                        <option key={pct} value={pct}>
+                          {formatDownPaymentPct(pct)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex shrink-0 items-center gap-2 text-xs text-slate-600">
+                    <span className="font-semibold">Senior Discount</span>
+                    <select
+                      value={draft.senior_discount_pct ?? ''}
+                      onChange={(e) =>
+                        onChangeDraft({
+                          ...draft,
+                          senior_discount_pct: e.target.value === '' ? null : Number(e.target.value),
+                        })
+                      }
+                      className="h-9 rounded-lg border border-slate-300/90 bg-white px-2 text-xs font-medium text-slate-900 transition-colors focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12"
+                    >
+                      <option value="">None</option>
+                      {SENIOR_DISCOUNT_PCTS.map((pct) => (
+                        <option key={pct} value={pct}>
+                          {formatSeniorDiscountPct(pct)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {/* The same short rule closes the shares off from the count: the
+                      line and its two gaps hold the 25px the margin alone kept. */}
+                  <span
+                    className="hidden h-6 w-px shrink-0 bg-slate-200 sm:block"
+                    aria-hidden="true"
+                  />
+
+                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                    <span>{draft.items.length} item(s)</span>
+                    {quantityTotals && (
+                      <>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">{quantityTotals}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </td>
+
+            {showsTotals && (
+              <td colSpan={spans.totals} className="px-4 py-3.5 text-right">
+                {/* One row per printed line, four columns shared by both rows — the
+                    labels right-aligned, the colon, the currency symbol and the digits —
+                    so the two colons and the two amounts line up, as they do in the PDF.
+                    Both lines print at the same size, so the discount reads as part of
+                    the total rather than as a footnote under it. A quote that records no
+                    quantity bills nothing, so the labels stand and the amounts are left
+                    empty, in the table as on the page. */}
+                <div
+                  className={`inline-grid items-baseline gap-x-1.5 gap-y-1 ${
+                    withoutQuantityAndNotes
+                      ? 'grid-cols-[auto_auto]'
+                      : 'grid-cols-[auto_auto_auto_auto]'
+                  }`}
+                >
+                  {grandTotalLines.map((line) => {
+                    const { symbol, digits } = splitCAD(formatCAD(line.amountCents));
+                    return (
+                      <Fragment key={line.label}>
+                        <span className="text-right text-xs font-bold uppercase tracking-wide text-slate-600">
+                          {line.label}
+                        </span>
+                        <span className="text-xs text-slate-600">:</span>
+                        {!withoutQuantityAndNotes && (
+                          <>
+                            <span className="font-mono text-base font-bold tabular-nums text-[#2a6f3b]">
+                              {symbol}
+                            </span>
+                            <span className="font-mono text-base font-bold tabular-nums text-[#2a6f3b]">
+                              {digits}
+                            </span>
+                          </>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </div>
+              </td>
+            )}
+            <td />
+          </tr>
+        </tfoot>
+  );
+
   return (
     <div className="space-y-4">
       {/* Quote Header Metadata Bar */}
@@ -826,6 +1210,20 @@ export function CustomerQuoteView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {/* The kind this quote is, named on the card. Changing it is the act Clear Draft
+                performs, so it clears the rows behind a confirmation (ADR-0021). */}
+            {draft.kind !== null && (
+              <button
+                type="button"
+                onClick={() => onRequestKindChange?.(isServiceQuote ? 'product' : 'service')}
+                title={`This is a ${QUOTE_KIND_WORDS[quoteKind]}. Change it to a ${QUOTE_KIND_WORDS[isServiceQuote ? 'product' : 'service']} - the rows are cleared behind a confirmation.`}
+                aria-label={`Change the kind of quote: ${QUOTE_KIND_WORDS[quoteKind]}`}
+                className="inline-flex items-center gap-2 rounded-full border border-[#084091]/25 bg-[#eef4fc] px-3 py-1 text-[11px] font-semibold text-[#084091] transition-colors hover:border-[#084091]"
+              >
+                {QUOTE_KIND_WORDS[quoteKind]}
+                <span className="font-normal text-[#084091]/70 underline">Change</span>
+              </button>
+            )}
             {draft.items.length > 0 && (
               <>
                 <button
@@ -836,7 +1234,9 @@ export function CustomerQuoteView({
                   <RotateCcw className="h-3.5 w-3.5" />
                   Clear Draft
                 </button>
-                {canExport && (
+                {/* A Service Quote's document arrives with its own ticket, so the card does not
+                    offer one it cannot lay out. */}
+                {canExport && !isServiceQuote && (
                   <button
                     type="button"
                     disabled={exporting}
@@ -899,24 +1299,240 @@ export function CustomerQuoteView({
       <div className="ui-card overflow-hidden">
         {draft.items.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-            <h3 className="text-xl font-semibold text-slate-900">Start a Customer Quote</h3>
-            <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500">
-              Add one or more products from your catalog. For each line, choose the product, material type, size, components, and color, then enter the quantity in the product's own unit - linear feet, square feet, pieces, or pounds - to calculate the total price. Fixed-price products have no quantity.
-            </p>
-            <button
-              type="button"
-              onClick={addProductRow}
-              disabled={availableProducts.length === 0}
-              className="ui-btn-primary mt-5 px-5 py-2.5 text-sm"
-            >
-              <Plus className="h-4 w-4" />
-              Add product
-            </button>
-            {availableProducts.length === 0 && (
-              <p className="mt-3 text-xs font-medium text-red-600">
-                No available products found. Enable or add products in Products first.
-              </p>
+            {draft.kind === null ? (
+              <>
+                <h3 className="text-xl font-semibold text-slate-900">Start a Customer Quote</h3>
+                <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-slate-500">
+                  A quote is one kind: the goods a customer buys, or the work you do for them.
+                  Choose the table you are about to fill, and the instructions beside it are the
+                  rules of that table. Changing the kind later clears the rows behind a
+                  confirmation.
+                </p>
+                <div className="mt-6 grid w-full max-w-3xl gap-4 text-left sm:grid-cols-2">
+                  <KindChoice
+                    label="Quote products"
+                    instructions={PRODUCT_TABLE_INSTRUCTIONS}
+                    disabled={availableProducts.length === 0}
+                    emptyHint="No available products found. Enable or add products in Products first."
+                    onChoose={addProductRow}
+                  />
+                  <KindChoice
+                    label="Quote services"
+                    instructions={SERVICE_TABLE_INSTRUCTIONS}
+                    disabled={availableServices.length === 0}
+                    emptyHint="No service charged in Each is available. Add one in Services first."
+                    onChoose={addServiceRow}
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+                <h3 className="text-xl font-semibold text-slate-900">
+                  {QUOTE_KIND_WORDS[quoteKind]}
+                </h3>
+                <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-slate-500">
+                  {isServiceQuote ? SERVICE_TABLE_INSTRUCTIONS : PRODUCT_TABLE_INSTRUCTIONS}
+                </p>
+                <button
+                  type="button"
+                  onClick={isServiceQuote ? addServiceRow : addProductRow}
+                  disabled={isServiceQuote ? availableServices.length === 0 : availableProducts.length === 0}
+                  className="ui-btn-primary mt-5 px-5 py-2.5 text-sm"
+                >
+                  <Plus className="h-4 w-4" />
+                  {isServiceQuote ? 'Add service' : 'Add product'}
+                </button>
+                {isServiceQuote && availableServices.length === 0 && (
+                  <p className="mt-3 text-xs font-medium text-red-600">
+                    No service charged in Each is available. Add one in Services first.
+                  </p>
+                )}
+                {!isServiceQuote && availableProducts.length === 0 && (
+                  <p className="mt-3 text-xs font-medium text-red-600">
+                    No available products found. Enable or add products in Products first.
+                  </p>
+                )}
+              </>
             )}
+          </div>
+        ) : isServiceQuote ? (
+          <div className="overflow-x-auto">
+            <table className="ui-table-grid w-full min-w-max border-collapse text-left text-sm">
+              {/* Each width is declared in `serviceTableColumns` and stated here on the column
+                  itself, so the header and every cell beneath it take one width — and a row
+                  merged across the columns has an edge to align its figures to. */}
+              <colgroup>
+                {serviceShownColumns.map((column) => (
+                  <col key={column.key} className={column.width} />
+                ))}
+              </colgroup>
+              <thead>
+                <tr className="ui-table-head">
+                  {serviceShownColumns.map((column) => (
+                    <th
+                      key={column.key}
+                      className={`px-4 py-3 ${COLUMN_ALIGN[column.align]}`}
+                      // A header states its own name; the one with no figure over it is the
+                      // remove control, which says what it is for a reader who cannot see it.
+                      {...(column.label === null ? { 'aria-label': 'Remove row' } : {})}
+                    >
+                      {column.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {serviceComputedRows.map((row, idx) => {
+                  const { item, service } = row;
+                  const missingService = item.service_id !== null && service === null;
+                  return (
+                    <tr
+                      key={item.rowKey}
+                      className="bg-white transition-colors hover:bg-slate-50/60"
+                    >
+                      <td className="px-4 py-3 text-center align-middle font-mono text-xs text-slate-500">
+                        {idx + 1}
+                      </td>
+
+                      {/* The Service this Line quotes: a native picker over the Services that
+                          are sold, complete, and charged in Each. */}
+                      <td className={`px-4 py-3 align-top text-left ${missingService ? 'bg-red-50' : ''}`}>
+                        <div className="space-y-2">
+                          <select
+                            value={item.service_id ?? ''}
+                            onChange={(e) =>
+                              updateServiceRow(item.rowKey, {
+                                service_id: e.target.value ? Number(e.target.value) : null,
+                              })
+                            }
+                            aria-label="Service"
+                            className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors focus:outline-none ${
+                              missingService
+                                ? 'border-red-500 bg-white text-red-800'
+                                : 'border-slate-300/90 bg-white text-slate-900 focus:border-[#084091] focus:ring-3 focus:ring-[#084091]/12'
+                            }`}
+                          >
+                            <option value="">-- Select service --</option>
+                            {availableServices.map((option) => (
+                              <option key={option.id} value={option.id}>
+                                {servicePickerLabel(option)}
+                              </option>
+                            ))}
+                          </select>
+
+                          {missingService && (
+                            <div className="text-[11px] font-semibold text-red-700">
+                              Service &ldquo;#{item.service_id}&rdquo; is no longer available -
+                              please select a replacement.
+                            </div>
+                          )}
+
+                          {service && (
+                            <div className={`${SECOND_LINE} gap-2.5`}>
+                              <ProductThumbnail
+                                imagePath={service.image_path}
+                                alt={service.name}
+                                sizeClass="h-9 w-9"
+                              />
+                              <span className="text-xs font-medium text-slate-800">
+                                {service.name}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* The Type is read, never offered: a Service holds exactly one. */}
+                      <td className="px-4 py-3 align-top text-left text-xs font-medium text-slate-700">
+                        {service ? serviceTypeLabel(service.type) : '—'}
+                      </td>
+
+                      {/* The amount the catalog states for it, per Each. A quote that records no
+                          quantity states no figure, in this column as on the page. */}
+                      <td className="px-4 py-3 align-top text-right font-mono text-xs text-slate-700">
+                        {withoutQuantityAndNotes ? '' : row.priceLabel}
+                      </td>
+
+                      {serviceColumnShown('quantity', withoutQuantityAndNotes) && (
+                        <td className="px-4 py-3 align-top text-right">
+                          <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
+                            <span
+                              className="text-xs font-medium text-slate-600"
+                              title="The count of times the work is done"
+                            >
+                              {UNIT_WORDS.ea.quantityEntryLabel}
+                            </span>
+                            <input
+                              type="number"
+                              step="1"
+                              min="1"
+                              value={item.quantity_input}
+                              onChange={(e) =>
+                                updateServiceRow(item.rowKey, { quantity_input: e.target.value })
+                              }
+                              placeholder="0"
+                              aria-label="Quantity (ea)"
+                              className="block w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none"
+                            />
+                          </div>
+                        </td>
+                      )}
+
+                      {serviceColumnShown('notes', withoutQuantityAndNotes) && (
+                        <td className="px-4 py-3 align-top text-right">
+                          <textarea
+                            rows={2}
+                            maxLength={500}
+                            value={item.note_input}
+                            onChange={(e) =>
+                              updateServiceRow(item.rowKey, { note_input: e.target.value })
+                            }
+                            placeholder="What the work is (optional)"
+                            aria-label="Service note"
+                            className="ml-auto block w-[90%] resize-y rounded-md border border-slate-300 bg-white px-2 py-1.5 text-right text-xs leading-snug text-slate-800 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
+                          />
+                        </td>
+                      )}
+
+                      {serviceColumnShown('total', withoutQuantityAndNotes) && (
+                        <td className="px-4 py-3 align-top text-right font-mono text-sm font-semibold tabular-nums text-[#2a6f3b]">
+                          {row.lineTotalCents > 0 ? (
+                            <div>{formatCAD(row.lineTotalCents)}</div>
+                          ) : (
+                            <span className="block text-xs font-normal text-slate-300">$0.00</span>
+                          )}
+                        </td>
+                      )}
+
+                      <td className="px-4 py-3 align-top text-right">
+                        <button
+                          type="button"
+                          onClick={() => removeRow(item.rowKey)}
+                          className="inline-flex cursor-pointer items-center rounded-lg border border-red-200/80 bg-white p-1.5 text-red-600 hover:bg-red-50 transition-colors"
+                          title="Remove line item"
+                          aria-label="Remove line item"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+
+              {renderQuoteFooter(
+                { controls: serviceControlsSpan, totals: 1 },
+                <button
+                  type="button"
+                  onClick={addServiceRow}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#084091] bg-white px-3.5 py-2 text-xs font-semibold text-[#084091] hover:bg-[#084091] hover:text-white transition-colors"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add service
+                </button>,
+                true
+              )}
+            </table>
           </div>
         ) : (
           <>
@@ -1629,163 +2245,18 @@ export function CustomerQuoteView({
                   })}
                 </tbody>
 
-                {/* Bottom Action + Grand Total Row */}
-                <tfoot>
-                  <tr className="border-t border-slate-200 bg-slate-50/90">
-                    {/* The controls hold the table's opening columns: # through Quantity while
-                        the money columns are shown, # through Notes while they are not, and #
-                        through Color when the switch leaves the table seven wide. The totals take
-                        the figures' own columns beside them — Notes and Total Price, or the one
-                        the switch leaves — so the Grand Total ends on the right edge the figures
-                        end on, and the remove column stays last. The spans always add up to the
-                        header's column count. */}
-                    <td colSpan={controlsSpan} className="px-4 py-3.5 text-left">
-                      <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={addProductRow}
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#084091] bg-white px-3.5 py-2 text-xs font-semibold text-[#084091] hover:bg-[#084091] hover:text-white transition-colors"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            Add product
-                          </button>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-3">
-                          {/* The switch that turns the quote's quantity and notes off: leftmost of
-                              the footer's controls, ahead of the two shares of a Grand Total. */}
-                          <label
-                            className="flex shrink-0 cursor-pointer items-center gap-2 text-xs text-slate-600"
-                            title="Hide Quantity, Notes and Total Price on this quote, and export its PDF without them. An issued quote always bills, so this switch closes the Issue Quote button."
-                          >
-                            <input
-                              type="checkbox"
-                              checked={withoutQuantityAndNotes}
-                              onChange={(e) => {
-                                setValidationError(null);
-                                onChangeDraft({
-                                  ...draft,
-                                  without_quantity_and_notes: e.target.checked,
-                                });
-                              }}
-                              className="h-3.5 w-3.5 accent-[#084091]"
-                            />
-                            <span className="font-semibold">Without quantity and notes</span>
-                          </label>
-
-                          {/* A short rule parts the switch that hides two of the table's
-                              columns from the two shares of a Grand Total after it. */}
-                          <span
-                            className="hidden h-6 w-px shrink-0 bg-slate-200 sm:block"
-                            aria-hidden="true"
-                          />
-
-                          <label className="flex shrink-0 items-center gap-2 text-xs text-slate-600">
-                            <span className="font-semibold">Down Payment</span>
-                            <select
-                              value={draft.down_payment_pct ?? ''}
-                              onChange={(e) =>
-                                onChangeDraft({
-                                  ...draft,
-                                  down_payment_pct: e.target.value === '' ? null : Number(e.target.value),
-                                })
-                              }
-                              className="h-9 rounded-lg border border-slate-300/90 bg-white px-2 text-xs font-medium text-slate-900 transition-colors focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12"
-                            >
-                              <option value="">None</option>
-                              {DOWN_PAYMENT_PCTS.map((pct) => (
-                                <option key={pct} value={pct}>
-                                  {formatDownPaymentPct(pct)}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-
-                          <label className="flex shrink-0 items-center gap-2 text-xs text-slate-600">
-                            <span className="font-semibold">Senior Discount</span>
-                            <select
-                              value={draft.senior_discount_pct ?? ''}
-                              onChange={(e) =>
-                                onChangeDraft({
-                                  ...draft,
-                                  senior_discount_pct: e.target.value === '' ? null : Number(e.target.value),
-                                })
-                              }
-                              className="h-9 rounded-lg border border-slate-300/90 bg-white px-2 text-xs font-medium text-slate-900 transition-colors focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12"
-                            >
-                              <option value="">None</option>
-                              {SENIOR_DISCOUNT_PCTS.map((pct) => (
-                                <option key={pct} value={pct}>
-                                  {formatSeniorDiscountPct(pct)}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-
-                          {/* The same short rule closes the shares off from the count: the
-                              line and its two gaps hold the 25px the margin alone kept. */}
-                          <span
-                            className="hidden h-6 w-px shrink-0 bg-slate-200 sm:block"
-                            aria-hidden="true"
-                          />
-
-                          <div className="flex items-center gap-2 text-xs text-slate-500">
-                            <span>{draft.items.length} item(s)</span>
-                            {quantityTotals && (
-                              <>
-                                <span className="text-slate-300" aria-hidden="true">·</span>
-                                <span className="font-mono tabular-nums">{quantityTotals}</span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-
-                    {anyRowReachedPricing && (
-                      <td colSpan={totalsSpan} className="px-4 py-3.5 text-right">
-                        {/* One row per printed line, four columns shared by both rows — the
-                            labels right-aligned, the colon, the currency symbol and the digits —
-                            so the two colons and the two amounts line up, as they do in the PDF.
-                            Both lines print at the same size, so the discount reads as part of
-                            the total rather than as a footnote under it. A quote that records no
-                            quantity bills nothing, so the labels stand and the amounts are left
-                            empty, in the table as on the page. */}
-                        <div
-                          className={`inline-grid items-baseline gap-x-1.5 gap-y-1 ${
-                            withoutQuantityAndNotes
-                              ? 'grid-cols-[auto_auto]'
-                              : 'grid-cols-[auto_auto_auto_auto]'
-                          }`}
-                        >
-                          {grandTotalLines.map((line) => {
-                            const { symbol, digits } = splitCAD(formatCAD(line.amountCents));
-                            return (
-                              <Fragment key={line.label}>
-                                <span className="text-right text-xs font-bold uppercase tracking-wide text-slate-600">
-                                  {line.label}
-                                </span>
-                                <span className="text-xs text-slate-600">:</span>
-                                {!withoutQuantityAndNotes && (
-                                  <>
-                                    <span className="font-mono text-base font-bold tabular-nums text-[#2a6f3b]">
-                                      {symbol}
-                                    </span>
-                                    <span className="font-mono text-base font-bold tabular-nums text-[#2a6f3b]">
-                                      {digits}
-                                    </span>
-                                  </>
-                                )}
-                              </Fragment>
-                            );
-                          })}
-                        </div>
-                      </td>
-                    )}
-                    <td />
-                  </tr>
-                </tfoot>
+                {renderQuoteFooter(
+                  { controls: controlsSpan, totals: totalsSpan },
+                  <button
+                    type="button"
+                    onClick={addProductRow}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#084091] bg-white px-3.5 py-2 text-xs font-semibold text-[#084091] hover:bg-[#084091] hover:text-white transition-colors"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add product
+                  </button>,
+                  anyRowReachedPricing
+                )}
               </table>
             </div>
           </>

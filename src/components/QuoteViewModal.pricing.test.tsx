@@ -23,8 +23,12 @@ function archived(over: Partial<IssuedQuoteItem> & Pick<IssuedQuoteItem, 'produc
   return {
     id: nextId++,
     quote_id: 7,
+    kind: 'product',
     source_product_id: null,
     source_color_id: null,
+    source_service_id: null,
+    service_type: null,
+    service_price_cents: null,
     product_image_path: null,
     material_type: null,
     width_in: null,
@@ -253,5 +257,94 @@ describe('the Issued Quote window, priced', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the Issued Quote window, priced in Each', () => {
+  /** A Service Quote as the archive holds it: two washes of one wall, the second done twice. */
+  function issuedServiceQuote(): IssuedQuoteDetail {
+    return {
+      quote: {
+        id: 9,
+        quote_number: '2026-0011',
+        quote_date: '2026-03-15',
+        customer_name: 'Maple Ridge Contracting',
+        customer_address: null,
+        seller_name: 'Adel',
+        down_payment_pct: null,
+        senior_discount_pct: null,
+        total_cents: 75_000,
+        created_by: 'admin',
+        created_at: '2026-03-15T00:00:00.000Z',
+      },
+      items: [
+        archived({
+          kind: 'service',
+          source_service_id: 31,
+          service_type: 'inclusive',
+          product_name: 'Wall Washing',
+          service_price_cents: 25_000,
+          unit: 'ea',
+          quantity: 1,
+          note: 'Front wall, two storeys',
+          line_total_cents: 25_000,
+        }),
+        archived({
+          kind: 'service',
+          source_service_id: 31,
+          service_type: 'inclusive',
+          product_name: 'Wall Washing',
+          service_price_cents: 25_000,
+          unit: 'ea',
+          quantity: 2,
+          line_total_cents: 50_000,
+        }),
+      ],
+    };
+  }
+
+  it('reads back the name, Type, Unit, Price, quantity and note it was sold with', () => {
+    renderQuote(issuedServiceQuote());
+
+    const headers = Array.from(document.querySelectorAll('thead th')).map(
+      (cell) => cell.textContent
+    );
+    expect(headers).toEqual([
+      'Preview',
+      'Service',
+      'Type',
+      'Price',
+      'Quantity',
+      'Notes',
+      'Total Price',
+    ]);
+
+    const [once, twice] = screen.getAllByText('Wall Washing').map((name) => name.closest('tr')!);
+    expect(within(once).getByText('All-inclusive')).toBeInTheDocument();
+    expect(within(once).getByText('$250.00/ea')).toBeInTheDocument();
+    expect(within(once).getByText('1 ea')).toBeInTheDocument();
+    expect(within(once).getByText('Front wall, two storeys')).toBeInTheDocument();
+    expect(within(once).getByText('$250.00')).toBeInTheDocument();
+
+    expect(within(twice).getByText('2 ea')).toBeInTheDocument();
+    expect(within(twice).getByText('$500.00')).toBeInTheDocument();
+    // A Line nobody wrote a note on states the dash, not an empty cell.
+    expect(within(twice).getByText('—')).toBeInTheDocument();
+
+    // The bar is the stored total, and nothing on the window recomputes another one.
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).toContain('Grand Total');
+    expect(dialog.textContent).toContain('$750.00');
+    // No Senior Discount was agreed, so the bar states one figure alone.
+    expect(dialog.textContent).not.toContain('(-');
+  });
+
+  it('closes the doors a Service Quote cannot walk through yet', () => {
+    renderQuote(issuedServiceQuote());
+
+    // The Service document and the copy arrive with their own tickets, so the window does not
+    // offer a button that would be refused.
+    expect(screen.queryByRole('button', { name: /export pdf/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /copy to new quote/i })).toBeNull();
   });
 });

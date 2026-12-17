@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
+import type { QuoteKind } from '../shared/quoteKind.ts';
 import type { ServiceType } from '../shared/service.ts';
 import type { ProductUnit, ServiceUnit } from '../shared/unit.ts';
 
@@ -142,11 +143,26 @@ export interface IssuedQuoteRow {
   created_at: string;
 }
 
-export interface IssuedQuoteItemRow {
+/**
+ * One archived Line's columns, whichever kind of quote it belongs to: one table holds both, so
+ * a Product's row leaves the Service's columns null and a Service's row leaves the Product's
+ * (ADR-0023). `product_name` is the name the row is read by either way — a Product's, or a
+ * Service's — since one column names a line on both kinds of document.
+ */
+export interface IssuedQuoteItemBase {
   id: number;
   quote_id: number;
   source_product_id: number | null;
   source_color_id: number | null;
+  /** The Service this row was sold from, or null for a Product's Line. */
+  source_service_id: number | null;
+  /** What the Service's amount already contains, or null for a Product's Line. */
+  service_type: ServiceType | null;
+  /**
+   * The amount a Service's Line bills per unit, in cents, or null for a Product's Line — whose
+   * amount is the Product's price columns, held per the measure it was sold in.
+   */
+  service_price_cents: number | null;
   product_name: string;
   product_image_path: string | null;
   material_type: string | null;
@@ -158,19 +174,37 @@ export interface IssuedQuoteItemRow {
   product_price_per_lf_cents: number;
   color_price_per_lf_cents: number;
   combined_price_per_lf_cents: number;
-  /** The Unit the Line was sold in; null is Fixed Price, where `quantity` is null too. */
-  unit: ProductUnit;
   quantity: number | null;
   note: string | null;
   line_total_cents: number;
   /**
-   * The Product Line this row hangs off, or null when it is a Product's own Line: a quote's
-   * tree is two levels deep, so a Component never carries a parent of its own (ADR-0006).
+   * The Product Line this row hangs off, or null when it is the top row of its block: a
+   * quote's tree is two levels deep, so a Component never carries a parent of its own
+   * (ADR-0006).
    */
   parent_item_id: number | null;
-  /** Whether the Line counted toward the Grand Total: always true for a Product's. */
+  /** Whether the Line counted toward the Grand Total: always true for top rows. */
   in_total: number;
 }
+
+/**
+ * A Product's Line, billed in its Product's measure — or in none at all, for a Fixed Price
+ * Line. `kind` is the discriminant both readers branch on, so a document that prints one kind
+ * cannot be handed the other by accident.
+ */
+export interface IssuedQuoteProductItemRow extends IssuedQuoteItemBase {
+  kind: 'product';
+  unit: ProductUnit;
+}
+
+/** A Service's Line, billed in the measure its Service charges by, and never Fixed Price. */
+export interface IssuedQuoteServiceItemRow extends IssuedQuoteItemBase {
+  kind: 'service';
+  unit: ServiceUnit;
+}
+
+/** One archived Line: a Product's or a Service's, read by the kind that says which (ADR-0023). */
+export type IssuedQuoteItemRow = IssuedQuoteProductItemRow | IssuedQuoteServiceItemRow;
 
 export interface UserRow {
   id: number;
@@ -262,14 +296,27 @@ function createMetalProductsTable(table: string): string {
  * that bills in no Unit at all — a Fixed Price Line — and then holds no quantity either, and a
  * Line that says nothing about `in_total` starts out of the price, since a part is supplied
  * with its Product and charged only when the seller marks it (GLOSSARY: Include in Price).
+ *
+ * One table holds both kinds of quote, and `kind` says which a row is (ADR-0023): a Product's
+ * Line leaves the Service's columns null, and a Service's Line — named in `product_name` like
+ * any other row — leaves the Product's at zero, since the Product's price columns are NOT NULL
+ * and zero is what "none of this" is in them. A Service's amount stands in `service_price_cents`,
+ * which a Product's row leaves null. The Unit takes the measures a Product sells in and the two
+ * only a Service declares, since one column stores both and neither kind may bill in the
+ * other's. A Line that names no kind is a Product's: that is every row written before a Service
+ * Quote could be issued.
  */
 function createIssuedQuoteItemsTable(table: string): string {
   return `
     CREATE TABLE IF NOT EXISTS ${table} (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       quote_id INTEGER NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'product' CHECK (kind IN ('product', 'service')),
       source_product_id INTEGER,
       source_color_id INTEGER,
+      source_service_id INTEGER,
+      service_type TEXT,
+      service_price_cents INTEGER,
       product_name TEXT NOT NULL,
       product_image_path TEXT,
       material_type TEXT,
@@ -282,7 +329,7 @@ function createIssuedQuoteItemsTable(table: string): string {
       color_price_per_lf_cents INTEGER NOT NULL,
       combined_price_per_lf_cents INTEGER NOT NULL,
       quantity REAL,
-      unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'sf', 'qty', 'lbs')),
+      unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'sf', 'qty', 'lbs', 'ea', 'wh')),
       line_total_cents INTEGER NOT NULL,
       parent_item_id INTEGER,
       in_total INTEGER NOT NULL DEFAULT 0 CHECK (in_total IN (0, 1)),
@@ -299,8 +346,12 @@ function createIssuedQuoteItemsTable(table: string): string {
 const ISSUED_QUOTE_ITEM_COLUMNS = [
   'id',
   'quote_id',
+  'kind',
   'source_product_id',
   'source_color_id',
+  'source_service_id',
+  'service_type',
+  'service_price_cents',
   'product_name',
   'product_image_path',
   'material_type',
@@ -345,7 +396,25 @@ function rebuildIssuedQuoteItems(db: Database.Database): void {
   // A Unit CHECK written before square feet existed refuses one, so the table is rebuilt to
   // take it — the archive keeps what it was sold in, and a Copied Quote reads it back.
   const takesSquareFeet = stored.sql.includes("'sf'");
-  if (!callsQuantityFootage && !chargesByDefault && takesSquareFeet) return;
+  // A Service bills in Each or in the Worker-hour (ADR-0019), and one column stores both kinds
+  // of Line, so a table whose CHECK predates those measures refuses every Service Line.
+  const takesServiceUnits = stored.sql.includes("'ea'") && stored.sql.includes("'wh'");
+  // A table written before a Service Quote existed has no `kind`, so it could not say which
+  // shape of row it holds — and its rows are all Products', which is what the rebuild says. Nor
+  // has it a column for a Service's own amount: the Product's price columns are the wrong place
+  // for it, and they are NOT NULL besides.
+  const namesTheKind = stored.sql.includes('kind');
+  const holdsServicePrice = stored.sql.includes('service_price_cents');
+  if (
+    !callsQuantityFootage &&
+    !chargesByDefault &&
+    takesSquareFeet &&
+    takesServiceUnits &&
+    namesTheKind &&
+    holdsServicePrice
+  ) {
+    return;
+  }
 
   const columns = ISSUED_QUOTE_ITEM_COLUMNS.join(', ');
   const before = ISSUED_QUOTE_ITEM_COLUMNS.map((column) =>
@@ -614,6 +683,18 @@ export function initSchema(db: Database.Database): void {
     'in_total',
     'in_total INTEGER NOT NULL DEFAULT 1 CHECK (in_total IN (0, 1))'
   );
+  // A Service Quote archives a Service's Line beside a Product's in the one table (ADR-0023),
+  // so a row says which kind it is and, when it is a Service's, what its amount already
+  // contains. Every row written before this is a Product's, which is what the default says.
+  ensureColumn(
+    db,
+    'issued_quote_items',
+    'kind',
+    "kind TEXT NOT NULL DEFAULT 'product' CHECK (kind IN ('product', 'service'))"
+  );
+  ensureColumn(db, 'issued_quote_items', 'source_service_id', 'source_service_id INTEGER');
+  ensureColumn(db, 'issued_quote_items', 'service_type', 'service_type TEXT');
+  ensureColumn(db, 'issued_quote_items', 'service_price_cents', 'service_price_cents INTEGER');
   // The archive's Line table takes its final shape here, once every column a build added in
   // place is present to be carried across.
   rebuildIssuedQuoteItems(db);
@@ -1136,7 +1217,12 @@ export function resolveSafeImagePath(relPath: string | null | undefined): string
   return fs.existsSync(full) ? full : null;
 }
 
-export function copyProductImageToQuoteSnapshot(relPath: string | null): string | null {
+/**
+ * Copies a catalog Photo into the quote's own image store, so deleting the Product or the
+ * Service from the catalog leaves an issued quote looking as it did (ADR-0023). A Product's
+ * Photo and a Service's are both stored under `images/`, and both land in `images/quotes/`.
+ */
+export function copyCatalogImageToQuoteSnapshot(relPath: string | null): string | null {
   const srcFull = resolveSafeImagePath(relPath);
   if (!srcFull) return null;
   ensureDataDirs();

@@ -15,9 +15,16 @@ import {
   parseQuoteKind,
   type QuoteKind,
 } from '../shared/quoteKind.ts';
+import { serviceLineTotalCents } from '../shared/serviceLine.ts';
+import { eachOnlyRefusal, serviceStatus, type ServiceType } from '../shared/service.ts';
 import { resolvePricePerLfCents } from '../shared/size.ts';
-import { productUnit, type ProductUnit, UNIT_WORDS } from '../shared/unit.ts';
-import { getDb, type MetalColorRow, type MetalProductRow } from './db.ts';
+import {
+  productUnit,
+  type ProductUnit,
+  type QuoteLineUnit,
+  UNIT_WORDS,
+} from '../shared/unit.ts';
+import { getDb, type MetalColorRow, type MetalProductRow, type ServiceRow } from './db.ts';
 
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -155,6 +162,25 @@ export interface PricedQuoteLine {
 export interface ValidatedQuoteLine extends PricedQuoteLine {
   components: ValidatedComponentLine[];
 }
+
+/**
+ * A Service's Line: the Service it was sold from, the Type that says what its amount already
+ * contains, and the amount it bills per unit — an Each Service's own Price in this build, so a
+ * line of `quantity` such Prices (ADR-0019, ADR-0021).
+ */
+export interface ValidatedServiceLine {
+  source_service_id: number;
+  /** The name the Line reads by, which is the Service's own. */
+  service_name: string;
+  service_image_path: string | null;
+  service_type: ServiceType;
+  unit: QuoteLineUnit;
+  price_cents: number;
+  quantity: number | null;
+  note: string | null;
+  line_total_cents: number;
+}
+
 
 /** A Component's Line: priced exactly like a Product's, and counted only when it is Include in Price. */
 export interface ValidatedComponentLine extends PricedQuoteLine {
@@ -403,27 +429,190 @@ function createLinePricer(options: {
   };
 }
 
-export function validateAndBuildQuoteLines(
-  rawItemsInput: unknown,
-  options: {
-    requireAvailable: boolean;
-    withoutQuantityAndNotes?: boolean;
-    /**
-     * The kind of quote the payload is, which every Line must belong to. A caller that names
-     * none is building a Product Quote, which is every quote this build has made.
-     */
-    kind?: QuoteKind;
-  }
-): { items: ValidatedQuoteLine[]; totalCents: number } {
-  const kind = options.kind ?? DEFAULT_QUOTE_KIND;
+/**
+ * The options every Line of a payload is read under: whether the catalog must still sell what
+ * the Line names, and whether the quote records a quantity and a note at all.
+ */
+interface LineReadingOptions {
+  requireAvailable: boolean;
+  withoutQuantityAndNotes?: boolean;
+  /**
+   * The kind of quote the payload is, which every Line must belong to. A caller that names
+   * none is building a Product Quote, which is every quote this build has made.
+   */
+  kind?: QuoteKind;
+}
+
+/**
+ * The Lines a payload carries as a list, refusing one that holds none or holds more than a
+ * document can print. Both builders read their Lines through here, so the two kinds stop at the
+ * same bounds (ADR-0021: the limit bounds the document).
+ */
+function readPayloadLines(rawItemsInput: unknown, kind: QuoteKind): unknown[] {
   const rawItems = Array.isArray(rawItemsInput) ? rawItemsInput : [];
   if (rawItems.length === 0) {
-    throw new ValidationError('Add at least one complete product line.');
+    throw new ValidationError(
+      kind === 'service'
+        ? 'Add at least one complete service line.'
+        : 'Add at least one complete product line.'
+    );
   }
   if (rawItems.length > MAX_QUOTE_ITEMS) {
     throw new ValidationError(`A single quote cannot exceed ${MAX_QUOTE_ITEMS} line items.`);
   }
+  return rawItems;
+}
 
+export function validateAndBuildQuoteLines(
+  rawItemsInput: unknown,
+  options: LineReadingOptions
+): { items: ValidatedQuoteLine[]; totalCents: number } {
+  const kind = options.kind ?? DEFAULT_QUOTE_KIND;
+  const rawItems = readPayloadLines(rawItemsInput, kind);
+  return validateAndBuildProductLines(rawItems, options);
+}
+
+/**
+ * Prices one Service Line from the catalog as it stands at the moment of quoting: the Service
+ * exists and is still sold, it has something to bill with, and its count of work is a whole one.
+ * A Service's amount is never carried by the payload — the catalog holds it and is re-read here,
+ * as a Product's Price is (ADR-0003).
+ */
+function createServiceLinePricer(options: {
+  requireAvailable: boolean;
+  withoutQuantityAndNotes: boolean;
+}): (payload: unknown) => ValidatedServiceLine {
+  const { requireAvailable, withoutQuantityAndNotes } = options;
+  const db = getDb();
+  const getService = db.prepare('SELECT * FROM services WHERE id = ?');
+  const getCharges = db.prepare(
+    'SELECT ceiling_qty, price_cents FROM service_charges WHERE service_id = ? ORDER BY sort_order ASC, id ASC'
+  );
+
+  return (payload: unknown): ValidatedServiceLine => {
+    const item = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
+    const serviceId = parsePositiveInt(item.service_id);
+    if (!serviceId) {
+      throw new ValidationError('Every quote line must have a service selected.');
+    }
+
+    const service = getService.get(serviceId) as ServiceRow | undefined;
+    if (!service) {
+      throw new ValidationError('One or more selected services are unavailable or deleted.');
+    }
+
+    const charges = getCharges.all(service.id) as Array<{ ceiling_qty: number; price_cents: number }>;
+    // The Status the Services card prints is the rule the quote quotes by: a Service with
+    // nothing to bill with is a Preview and is refused first, because Preview outranks being
+    // withheld (GLOSSARY).
+    const status = serviceStatus(
+      { unit: service.unit, price_cents: service.price_cents, charges },
+      service.is_available === 1
+    );
+    if (status === 'preview') {
+      throw new ValidationError(
+        `Service "${service.name}" has no price yet, so it cannot be quoted.`
+      );
+    }
+    if (requireAvailable && status !== 'available') {
+      throw new ValidationError('One or more selected services are unavailable or deleted.');
+    }
+    // A Service charged by a measure bills the Charge the seller picks, and this build's table
+    // has no column to pick one in: the row is refused in the words that say so, rather than
+    // billed at a rate the catalog never stated.
+    if (service.unit !== 'ea' || service.price_cents === null) {
+      throw new ValidationError(eachOnlyRefusal(service.name));
+    }
+
+    // A quote that records no note carries none, whatever a payload still holds.
+    const note =
+      !withoutQuantityAndNotes && typeof item.note === 'string' && item.note.trim()
+        ? item.note.trim().slice(0, 500)
+        : null;
+
+    // An Each Service bills its count of work, and a piece of work is not done one and a half
+    // times: the count is a whole one, and at least one.
+    let quantity: number | null = null;
+    if (!withoutQuantityAndNotes) {
+      const typed = Number(item.quantity);
+      if (!Number.isFinite(typed) || typed <= 0 || typed > MAX_LINE_QUANTITY) {
+        throw new ValidationError(
+          `Every quote line must have ${UNIT_WORDS.ea.quantityLabel} between 0 and ${MAX_LINE_QUANTITY}.`
+        );
+      }
+      if (!Number.isInteger(typed)) {
+        throw new ValidationError('Every quote line billed in Each must be a whole count of work.');
+      }
+      quantity = typed;
+    }
+
+    // The Line's money comes from the shared module the quote screen reads, so the figure the
+    // seller watched and the figure issued are the same expression. A quote that records no
+    // quantity bills nothing at all.
+    const lineTotal = withoutQuantityAndNotes
+      ? 0
+      : (serviceLineTotalCents({
+          unit: service.unit,
+          pricePerUnitCents: service.price_cents,
+          quantity,
+        }) ?? 0);
+
+    return {
+      source_service_id: service.id,
+      service_name: service.name,
+      service_image_path: service.image_path,
+      service_type: service.type,
+      unit: service.unit,
+      price_cents: service.price_cents,
+      quantity,
+      note,
+      line_total_cents: lineTotal,
+    };
+  };
+}
+
+/**
+ * The Lines of a Service Quote: one kind of row, priced per Each, and nothing nested yet. It is
+ * the Service side of `validateAndBuildQuoteLines`, and the two are never asked for one payload:
+ * a quote holds one kind of Line (ADR-0021).
+ */
+export function validateAndBuildServiceQuoteLines(
+  rawItemsInput: unknown,
+  options: LineReadingOptions
+): { items: ValidatedServiceLine[]; totalCents: number } {
+  const rawItems = readPayloadLines(rawItemsInput, 'service');
+  const priceLine = createServiceLinePricer({
+    requireAvailable: options.requireAvailable,
+    withoutQuantityAndNotes: options.withoutQuantityAndNotes === true,
+  });
+
+  const items: ValidatedServiceLine[] = [];
+  let totalCents = 0;
+  for (const [index, row] of rawItems.entries()) {
+    // One kind of line per quote: a Service Quote holds no Product's Line of its own, the goods
+    // a job uses arriving beneath the Service with the ticket that nests them.
+    const wrongKind = lineKindRefusal(
+      row && typeof row === 'object' ? (row as Record<string, unknown>).kind : undefined,
+      index + 1,
+      'service'
+    );
+    if (wrongKind !== null) throw new ValidationError(wrongKind);
+    const line = priceLine(row);
+    totalCents += line.line_total_cents;
+    items.push(line);
+  }
+  return { items, totalCents };
+}
+
+/**
+ * The Lines of a Product Quote: each a Product priced from the catalog, with the Components it
+ * declares supplied beneath it (ADR-0005, ADR-0006).
+ */
+function validateAndBuildProductLines(
+  rawItems: unknown[],
+  options: LineReadingOptions
+): { items: ValidatedQuoteLine[]; totalCents: number } {
+  const kind: QuoteKind = 'product';
   const db = getDb();
   const getProd = db.prepare('SELECT * FROM metal_products WHERE id = ?');
   const priceLine = createLinePricer({

@@ -2,17 +2,20 @@ import { describe, expect, it } from 'vitest';
 import {
   isQuoteKind,
   lineKindRefusal,
+  parsePrintedQuoteKind,
   parseQuoteKind,
+  PRINTED_QUOTE_KINDS,
   QUOTE_KINDS,
   SUPPORTED_QUOTE_KINDS,
 } from './quoteKind.ts';
 
 describe('the kind of a Customer Quote', () => {
-  it('is one of two, and this build makes the product one alone', () => {
-    // The two kinds are the two buttons in the empty state; only the product table exists yet,
-    // so only the product kind can be issued.
+  it('is one of two, and this build makes both while it prints the product one alone', () => {
+    // The two kinds are the two buttons in the empty state, and both tables exist. The Service
+    // document is the ticket after this one, so the doors that print stay closed to it.
     expect(QUOTE_KINDS).toEqual(['product', 'service']);
-    expect(SUPPORTED_QUOTE_KINDS).toEqual(['product']);
+    expect(SUPPORTED_QUOTE_KINDS).toEqual(['product', 'service']);
+    expect(PRINTED_QUOTE_KINDS).toEqual(['product']);
     expect(isQuoteKind('product')).toBe(true);
     expect(isQuoteKind('service')).toBe(true);
     expect(isQuoteKind('both')).toBe(false);
@@ -29,17 +32,23 @@ describe('the kind of a Customer Quote', () => {
     expect(parseQuoteKind('product')).toEqual({ ok: true, kind: 'product' });
   });
 
-  it('refuses the service kind, saying which kind the build makes', () => {
-    const refused = parseQuoteKind('service');
+  it('reads the service kind, which the Service table now makes and issues', () => {
+    expect(parseQuoteKind('service')).toEqual({ ok: true, kind: 'service' });
+    expect(parseQuoteKind(' service ')).toEqual({ ok: true, kind: 'service' });
+  });
 
+  it('refuses to print a Service Quote, saying which kind the build prints', () => {
+    // Nothing is inferred from a blank: a door that prints reads the kind it was given.
+    expect(parsePrintedQuoteKind('product')).toEqual({ ok: true, kind: 'product' });
+    expect(parsePrintedQuoteKind(undefined)).toEqual({ ok: true, kind: 'product' });
+
+    const refused = parsePrintedQuoteKind('service');
     expect(refused.ok).toBe(false);
     if (refused.ok) return;
     // A seller is told what the build can do, not merely that it said no.
     expect(refused.error).toBe(
-      'This build makes Product Quotes only, so a quote cannot be a Service Quote.'
+      'This build prints Product Quotes only, so a Service Quote has no document yet.'
     );
-    expect(refused.error).toContain('Product Quote');
-    expect(refused.error).toContain('only');
   });
 
   it('refuses a kind that is neither, naming both that exist', () => {

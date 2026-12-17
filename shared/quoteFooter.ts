@@ -5,12 +5,13 @@
 // so a half-filled draft never trails a "0 pcs", and a Fixed Price Line has no measure to be
 // filed under (ADR-0011).
 
-import type { ProductUnit } from './unit.ts';
+import type { QuoteLineUnit } from './unit.ts';
 
 /** A Line as the footer reads it: how much of it there is, and the measure that is in. */
 export interface FooterLineQuantity {
   quantity: number | null;
-  unit: ProductUnit;
+  /** A Product's measure, or the Each a Service bills in; null for a Fixed Price Line. */
+  unit: QuoteLineUnit;
 }
 
 /** A Product Line with the Components supplied beneath it, in the order the table draws them. */

@@ -21,6 +21,13 @@ export type ProductUnit = LineUnit | null;
 export type ServiceUnit = 'lf' | 'sf' | 'ea' | 'wh';
 
 /**
+ * The measure a Line of a Customer Quote bills in: a Product's own, or one a Service declares.
+ * A Line never chooses one — its offering does (ADR-0011, ADR-0019) — so this names what a
+ * reader of the archive may meet in one column, and never offers a choice.
+ */
+export type QuoteLineUnit = ProductUnit | ServiceUnit;
+
+/**
  * The measures a Service declares and a Product does not, in the order the Service panel
  * offers them once the Service Type allows: the count of work, then the hour of it.
  */
@@ -240,7 +247,7 @@ export const NO_QUANTITY = '—';
  * which has no quantity and no measure to read one in. One of a measure is written in the
  * singular, so a single pound never reads as `1 lbs`.
  */
-export function formatLineQuantity(quantity: number | null, unit: ProductUnit): string {
+export function formatLineQuantity(quantity: number | null, unit: QuoteLineUnit): string {
   if (unit === null || quantity === null) return NO_QUANTITY;
   const { one, other } = UNIT_WORDS[unit].quantitySuffixes;
   return `${formatQuantity(quantity)} ${quantity === 1 ? one : other}`;
@@ -249,13 +256,24 @@ export function formatLineQuantity(quantity: number | null, unit: ProductUnit): 
 /** A quantity a Line bills in, whatever its Unit — or none at all, for a Fixed Price Line. */
 export interface UnitQuantity {
   quantity: number | null;
-  unit: ProductUnit;
+  unit: QuoteLineUnit;
 }
+
+/**
+ * The measures the totals bar adds up: every measure a Product sells in, then the Each a
+ * Service bills in (ADR-0021). The Worker-hour is missing on purpose — a Labor Line's quantity
+ * is the number of workers who take the job, and a crew is a composition of the work rather
+ * than an amount of it, so the bar never counts one.
+ */
+export type TotalledUnit = LineUnit | 'ea';
+
+/** Those measures, in the order the bar states them: the products' own, then Each. */
+export const QUOTE_TOTAL_UNITS: readonly TotalledUnit[] = [...LINE_UNITS, 'ea'];
 
 /** One figure in the footer: a quantity amassed in the Unit it was billed in. */
 interface UnitTotal {
   quantity: number;
-  unit: LineUnit;
+  unit: TotalledUnit;
 }
 
 /**
@@ -265,7 +283,7 @@ interface UnitTotal {
  * is not a positive number counts as nothing, so a half-typed Line never breaks the footer.
  */
 export function unitTotals(lines: readonly UnitQuantity[]): UnitTotal[] {
-  return LINE_UNITS.flatMap((unit) => {
+  return QUOTE_TOTAL_UNITS.flatMap((unit) => {
     const billed = lines.filter((line) => line.unit === unit);
     if (billed.length === 0) return [];
     const quantity = billed.reduce((total, line) => {

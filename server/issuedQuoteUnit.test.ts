@@ -521,3 +521,215 @@ describe('a database whose quotes say nothing of the Customer’s address', () =
     oldDb.close();
   });
 });
+
+describe('the Line table a Service Quote is archived in', () => {
+  /** One Service Line as the issue route writes it: a name, a Type, a Unit and its amount. */
+  function insertServiceLine(
+    database: Database.Database,
+    quoteId: number,
+    fields: { name: string; type: string; unit: string; quantity: number; price: number }
+  ): number {
+    const info = database
+      .prepare(
+        `INSERT INTO issued_quote_items (
+           quote_id, kind, source_service_id, service_type, service_price_cents,
+           product_name, color_name, color_hex,
+           product_price_per_lf_cents, color_price_per_lf_cents, combined_price_per_lf_cents,
+           unit, quantity, line_total_cents
+         ) VALUES (?, 'service', 7, ?, ?, ?, '', '', 0, 0, 0, ?, ?, ?)`
+      )
+      .run(
+        quoteId,
+        fields.type,
+        fields.price,
+        fields.name,
+        fields.unit,
+        fields.quantity,
+        Math.round(fields.quantity * fields.price)
+      );
+    return Number(info.lastInsertRowid);
+  }
+
+  it('takes a Line billed in Each, beside the Products the same job carries', () => {
+    const quoteId = insertQuote(db, '2026-0094', '2026-12-17');
+    insertServiceLine(db, quoteId, {
+      name: 'Wall Washing',
+      type: 'inclusive',
+      unit: 'ea',
+      quantity: 2,
+      price: 25_000,
+    });
+    insertLine(db, quoteId, { product_name: 'Fascia', unit: 'lf', quantity: 10, price: 500, lineTotal: 5_000 });
+
+    const rows = db
+      .prepare(
+        'SELECT kind, product_name, service_type, source_service_id, service_price_cents, product_price_per_lf_cents, unit, quantity, line_total_cents FROM issued_quote_items WHERE quote_id = ? ORDER BY id ASC'
+      )
+      .all(quoteId);
+    expect(rows).toEqual([
+      {
+        kind: 'service',
+        product_name: 'Wall Washing',
+        service_type: 'inclusive',
+        source_service_id: 7,
+        service_price_cents: 25_000,
+        // A Service's amount is its own: the Product's price columns hold none of it.
+        product_price_per_lf_cents: 0,
+        unit: 'ea',
+        quantity: 2,
+        line_total_cents: 50_000,
+      },
+      {
+        kind: 'product',
+        product_name: 'Fascia',
+        service_type: null,
+        source_service_id: null,
+        service_price_cents: null,
+        product_price_per_lf_cents: 500,
+        unit: 'lf',
+        quantity: 10,
+        line_total_cents: 5_000,
+      },
+    ]);
+  });
+
+  it('reads a Line that names no kind as a Product’s, so an older archive reads as it always did', () => {
+    // Every row written before kinds existed is a Product's Line, which is what the default says.
+    const quoteId = insertQuote(db, '2026-0095', '2026-12-17');
+    const id = insertLine(db, quoteId, {
+      product_name: 'Fascia',
+      unit: 'lf',
+      quantity: 10,
+      price: 500,
+      lineTotal: 5_000,
+    });
+    const row = db.prepare('SELECT kind, service_type FROM issued_quote_items WHERE id = ?').get(id);
+    expect(row).toEqual({ kind: 'product', service_type: null });
+  });
+
+  it('takes a Line billed in the Worker-hour, which a Service charges in', () => {
+    const quoteId = insertQuote(db, '2026-0096', '2026-12-17');
+    insertServiceLine(db, quoteId, {
+      name: 'Crew Time',
+      type: 'labor',
+      unit: 'wh',
+      quantity: 2,
+      price: 34_000,
+    });
+    const row = db
+      .prepare('SELECT unit, quantity FROM issued_quote_items WHERE quote_id = ?')
+      .get(quoteId);
+    expect(row).toEqual({ unit: 'wh', quantity: 2 });
+  });
+});
+
+describe('a database whose Line table predates the measures a Service bills in', () => {
+  it('is rebuilt on open, keeps every row, and takes a Service Line from then on', () => {
+    // The table exactly as the build before this one created it: the Unit takes a Product's four
+    // measures, and nothing says which kind of Line a row is.
+    const oldDb = new Database(':memory:');
+    oldDb.exec(`
+      CREATE TABLE issued_quotes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        quote_number TEXT UNIQUE NOT NULL,
+        quote_date TEXT NOT NULL,
+        customer_name TEXT,
+        customer_address TEXT,
+        seller_name TEXT,
+        down_payment_pct INTEGER,
+        senior_discount_pct INTEGER,
+        total_cents INTEGER NOT NULL,
+        created_by TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE issued_quote_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        quote_id INTEGER NOT NULL,
+        source_product_id INTEGER,
+        source_color_id INTEGER,
+        product_name TEXT NOT NULL,
+        product_image_path TEXT,
+        material_type TEXT,
+        width_in REAL,
+        gauge TEXT,
+        length_ft REAL,
+        color_name TEXT NOT NULL,
+        color_hex TEXT NOT NULL,
+        product_price_per_lf_cents INTEGER NOT NULL,
+        color_price_per_lf_cents INTEGER NOT NULL,
+        combined_price_per_lf_cents INTEGER NOT NULL,
+        quantity REAL,
+        unit TEXT DEFAULT 'lf' CHECK (unit IN ('lf', 'sf', 'qty', 'lbs')),
+        line_total_cents INTEGER NOT NULL,
+        parent_item_id INTEGER,
+        in_total INTEGER NOT NULL DEFAULT 0 CHECK (in_total IN (0, 1)),
+        note TEXT,
+        FOREIGN KEY (quote_id) REFERENCES issued_quotes(id) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_quote_items_quote ON issued_quote_items(quote_id);
+      INSERT INTO issued_quotes (quote_number, quote_date, customer_name, total_cents, created_at)
+        VALUES ('2026-0097', '2026-12-01', 'Sold Customer', 6750, '2026-12-01T00:00:00.000Z');
+      INSERT INTO issued_quote_items (
+        quote_id, product_name, color_name, color_hex, product_price_per_lf_cents,
+        color_price_per_lf_cents, combined_price_per_lf_cents, quantity, unit,
+        line_total_cents, parent_item_id, in_total, note
+      ) VALUES (1, 'Fascia', 'Charcoal', '#333333', 500, 0, 500, 10, 'lf', 5000, NULL, 1, 'Match the shed');
+      INSERT INTO issued_quote_items (
+        quote_id, product_name, color_name, color_hex, product_price_per_lf_cents,
+        color_price_per_lf_cents, combined_price_per_lf_cents, quantity, unit,
+        line_total_cents, parent_item_id, in_total
+      ) VALUES (1, 'Bracket', 'Charcoal', '#333333', 350, 0, 350, 5, 'qty', 1750, 1, 1);
+    `);
+
+    initSchema(oldDb);
+
+    // Every row keeps its id, its tree and its figures, and reads back as the Product's it was.
+    const rows = oldDb
+      .prepare(
+        'SELECT id, kind, product_name, unit, quantity, line_total_cents, parent_item_id, note FROM issued_quote_items ORDER BY id ASC'
+      )
+      .all();
+    expect(rows).toEqual([
+      {
+        id: 1,
+        kind: 'product',
+        product_name: 'Fascia',
+        unit: 'lf',
+        quantity: 10,
+        line_total_cents: 5000,
+        parent_item_id: null,
+        note: 'Match the shed',
+      },
+      {
+        id: 2,
+        kind: 'product',
+        product_name: 'Bracket',
+        unit: 'qty',
+        quantity: 5,
+        line_total_cents: 1750,
+        parent_item_id: 1,
+        note: null,
+      },
+    ]);
+
+    // The rebuilt table takes the measures a Service bills in, and records the kind of row.
+    const serviceInfo = oldDb
+      .prepare(
+        `INSERT INTO issued_quote_items (
+           quote_id, kind, source_service_id, service_type, service_price_cents,
+           product_name, color_name, color_hex,
+           product_price_per_lf_cents, color_price_per_lf_cents, combined_price_per_lf_cents,
+           unit, quantity, line_total_cents
+         ) VALUES (1, 'service', 3, 'inclusive', 25000, 'Wall Washing', '', '', 0, 0, 0, 'ea', 2, 50000)`
+      )
+      .run();
+    expect(Number(serviceInfo.lastInsertRowid)).toBe(3);
+
+    // And it is rebuilt once: the shape is the one every build since reads.
+    const reshaped = tableSql(oldDb, 'issued_quote_items');
+    initSchema(oldDb);
+    expect(tableSql(oldDb, 'issued_quote_items')).toBe(reshaped);
+
+    oldDb.close();
+  });
+});

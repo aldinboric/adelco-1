@@ -394,14 +394,30 @@ describe('who may reach the Services card', () => {
     expect((await saveService(cookie, gardenCleanup)).status).toBe(201);
   });
 
-  it('shows nothing to a user without services_view, and lets them nothing else either', async () => {
+  it('shows nothing to a user who may neither see the card nor quote, and lets them nothing else either', async () => {
     const cookie = await userGranted('no-services-staff', {
       services_view: false,
       services_manage: false,
+      customer_quote: false,
       products_view: true,
     });
 
     expect((await api('/services', { cookie })).status).toBe(403);
+    expect((await saveService(cookie, gardenCleanup)).status).toBe(403);
+  });
+
+  it('lets a seller who may quote read the list, as the products list does', async () => {
+    // The quote's Service picker reads this list, so `customer_quote` opens it — the same pair
+    // of permissions `GET /products` answers to. Reading the work is not managing it.
+    const cookie = await userGranted('quoter-services', {
+      customer_quote: true,
+      services_view: false,
+      services_manage: false,
+    });
+
+    const listed = await api('/services', { cookie });
+    expect(listed.status).toBe(200);
+    expect(Array.isArray(listed.body)).toBe(true);
     expect((await saveService(cookie, gardenCleanup)).status).toBe(403);
   });
 

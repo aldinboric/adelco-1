@@ -1820,7 +1820,9 @@ describe('the kind of quote a payload names', () => {
     expect(unnamed.body.quote.total_cents).toBe(5000);
   });
 
-  it('refuses a payload naming the service kind, saying which kind the build makes', async () => {
+  it('reads a payload naming the service kind as a table of Services', async () => {
+    // The Service table exists now, so the kind is read: a Line of it must name a Service, and a
+    // Product's Line has no Service to name.
     const cookie = await login('admin', 'admin');
     const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Service Kind');
     const body = {
@@ -1833,15 +1835,26 @@ describe('the kind of quote a payload names', () => {
 
     const refused = await api('/quotes', { method: 'POST', cookie, body });
     expect(refused.status).toBe(400);
-    expect(refused.body).toEqual({
-      error: 'This build makes Product Quotes only, so a quote cannot be a Service Quote.',
-    });
+    expect(refused.body).toEqual({ error: 'Every quote line must have a service selected.' });
+  });
 
-    // The draft export is closed to it too: no document is built from a kind there is no table for.
+  it('refuses to print a payload naming the service kind, saying which kind the build prints', async () => {
+    // The Service document arrives with its own ticket, so the door that prints one names the
+    // kind this build lays out rather than printing a Service Quote's rows as a Product's.
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Unprinted Kind');
+    const body = {
+      kind: 'service',
+      quote_date: '2026-03-15',
+      items: [
+        { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 10 },
+      ],
+    };
+
     const exported = await api('/quotes/draft/export/pdf', { method: 'POST', cookie, body });
     expect(exported.status).toBe(400);
     expect(exported.body).toEqual({
-      error: 'This build makes Product Quotes only, so a quote cannot be a Service Quote.',
+      error: 'This build prints Product Quotes only, so a Service Quote has no document yet.',
     });
   });
 

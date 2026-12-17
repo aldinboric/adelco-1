@@ -10,16 +10,21 @@
 // change that makes the app disagree with the arithmetic fails here rather than agreeing with
 // itself. All amounts are cents.
 
+import fs from 'fs';
+import path from 'path';
+import sharp from 'sharp';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { lineTotalCents } from '../../shared/lineTotal.ts';
+import { serviceLineTotalCents } from '../../shared/serviceLine.ts';
 import { startTestApp } from './testServer.ts';
 
-const { api, apiBuffer, login, baseUrl } = await startTestApp({
+const { api, apiBuffer, login, baseUrl, dataDir } = await startTestApp({
   label: 'adelco-pricing-journey-',
   routers: async () => {
     const { createCatalogRouter } = await import('./catalogRoutes.ts');
     const { createQuoteRouter } = await import('./quoteRoutes.ts');
-    return [createCatalogRouter(), createQuoteRouter()];
+    const { createServicesRouter } = await import('./servicesRoutes.ts');
+    return [createCatalogRouter(), createQuoteRouter(), createServicesRouter()];
   },
 });
 
@@ -70,6 +75,15 @@ interface IssuedItemRow {
   id: number;
   parent_item_id: number | null;
   in_total: number;
+  /** The kind of Line the row is: a Product's, or a Service's (ADR-0023). */
+  kind: 'product' | 'service';
+  /** The Service the row was sold from, or null for a Product's Line. */
+  source_service_id: number | null;
+  /** What the Service's amount already contains, or null for a Product's Line. */
+  service_type: string | null;
+  /** The amount a Service's Line bills per unit, or null for a Product's Line. */
+  service_price_cents: number | null;
+  product_image_path: string | null;
   source_product_id: number | null;
   source_color_id: number | null;
   product_name: string;
@@ -1222,5 +1236,259 @@ describe('pricing, end to end', () => {
         }
       }
     }
+  });
+});
+
+// A Service Quote is the second kind of quote (ADR-0021), and this is the same journey through
+// it: build Services in the catalog, quote the work, read the invoice back, and check that the
+// money on it is the money the catalog states.
+describe('a Service Quote, priced end to end', () => {
+  /** A Service as the Services card saves one: a name, a Type, a measure and its amount. */
+  interface ServiceRow {
+    id: number;
+    name: string;
+    type: string;
+    unit: string;
+    price_cents: number | null;
+    image_path: string | null;
+  }
+
+  /** Saves a Service through the multipart endpoint the Services card uses. */
+  async function saveService(
+    fields: Record<string, string>,
+    photo?: Buffer
+  ): Promise<ServiceRow> {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) form.append(key, value);
+    if (photo) {
+      form.append('image', new Blob([Uint8Array.from(photo)], { type: 'image/png' }), 'photo.png');
+    }
+    const res = await api('/services', { method: 'POST', form, cookie: adminCookie });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    return res.body as ServiceRow;
+  }
+
+  /** A Service as the quote form picks it: an Each Service's one Price, in cents. */
+  function eachService(name: string, priceCents: number, type = 'inclusive') {
+    return saveService({ name, type, unit: 'ea', price_cents: String(priceCents) });
+  }
+
+  function issueServiceQuote(body: Record<string, unknown>) {
+    return api('/quotes', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: { kind: 'service', quote_date: QUOTE_DATE, ...body },
+    });
+  }
+
+  /** A PNG the panel accepts, since the stored Photo is a thumbnail of it. */
+  async function pngBytes(): Promise<Buffer> {
+    return sharp({ create: { width: 600, height: 400, channels: 3, background: { r: 8, g: 64, b: 145 } } })
+      .png()
+      .toBuffer();
+  }
+
+  it('bills one Each at the Price and two more, and reads the invoice back as it was sold', async () => {
+    const wallWashing = await eachService('Wall Washing', 25_000);
+    const issued = await issueServiceQuote({
+      customer_name: 'Maple Ridge Contracting',
+      senior_discount_pct: 20,
+      items: [
+        { service_id: wallWashing.id, quantity: 1, note: 'Front wall, two storeys' },
+        { service_id: wallWashing.id, quantity: 2 },
+      ],
+    });
+
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+    // $250.00 to wash the wall once, $500.00 to wash it twice; nothing else on the quote.
+    expect(issued.body.quote.total_cents).toBe(75_000);
+    // The shares of the Grand Total are stored exactly as a Product Quote stores them.
+    expect(issued.body.quote).toMatchObject({
+      customer_name: 'Maple Ridge Contracting',
+      senior_discount_pct: 20,
+      down_payment_pct: null,
+      total_cents: 75_000,
+    });
+
+    const [once, twice] = issued.body.items as IssuedItemRow[];
+    expect(once).toMatchObject({
+      kind: 'service',
+      source_service_id: wallWashing.id,
+      source_product_id: null,
+      source_color_id: null,
+      product_name: 'Wall Washing',
+      service_type: 'inclusive',
+      unit: 'ea',
+      quantity: 1,
+      note: 'Front wall, two storeys',
+      service_price_cents: 25_000,
+      // The Product's price columns hold none of a Service's amount (ADR-0023).
+      product_price_per_lf_cents: 0,
+      combined_price_per_lf_cents: 0,
+      line_total_cents: 25_000,
+      parent_item_id: null,
+      in_total: 1,
+    });
+    expect(twice).toMatchObject({ quantity: 2, line_total_cents: 50_000, note: null });
+
+    // What the archive read back is the invoice the seller built: the same names, Type, Unit,
+    // Price, quantity and note, and the same money.
+    const detail = await quoteDetail(issued.body.quote.id);
+    expect(detail.items.map((item) => [item.kind, item.product_name, item.quantity])).toEqual([
+      ['service', 'Wall Washing', 1],
+      ['service', 'Wall Washing', 2],
+    ]);
+    const counted = detail.items.reduce((sum, item) => sum + item.line_total_cents, 0);
+    expect(counted).toBe(detail.quote.total_cents);
+
+    // Every row agrees with the shared arithmetic, read by hand from the catalog it was sold at.
+    for (const item of detail.items) {
+      expect(
+        item.line_total_cents,
+        `${detail.quote.quote_number} / ${item.product_name}`
+      ).toBe(
+        serviceLineTotalCents({
+          unit: 'ea',
+          pricePerUnitCents: item.service_price_cents,
+          quantity: item.quantity,
+        })
+      );
+    }
+  });
+
+  it("keeps the Service's Photo with the quote, in the quote's own image store", async () => {
+    const pressureWashing = await saveService(
+      { name: 'Pressure Washing', type: 'inclusive', unit: 'ea', price_cents: '18000' },
+      await pngBytes()
+    );
+    expect(pressureWashing.image_path).toBeTruthy();
+
+    const issued = await issueServiceQuote({
+      items: [{ service_id: pressureWashing.id, quantity: 1 }],
+    });
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+
+    const [line] = issued.body.items as IssuedItemRow[];
+    // The row points at the quote's own copy, not at the catalog's file, so deleting the
+    // Service afterwards leaves the invoice looking as it did (ADR-0023).
+    expect(line.product_image_path).toMatch(/^quotes\//);
+    expect(line.product_image_path).not.toBe(pressureWashing.image_path);
+    expect(fs.existsSync(path.join(dataDir, 'images', line.product_image_path!))).toBe(true);
+  });
+
+  it('refuses a Service charged by a measure, until a Charge can be picked', async () => {
+    // A Labor Service charges by the Worker-hour, and this build's Price column prices Each: a
+    // row for one is refused in the words that say so, rather than billed at a rate it never
+    // stated. The ticket that picks a Charge opens this door.
+    const crew = await saveService({ name: 'Crew Time', type: 'labor', unit: 'wh', charges: JSON.stringify([{ ceiling_qty: 8, price_cents: 34000 }]) });
+
+    const refused = await issueServiceQuote({ items: [{ service_id: crew.id, quantity: 2 }] });
+    expect(refused.status).toBe(400);
+    expect(refused.body).toEqual({
+      error:
+        'Service "Crew Time" is charged by a measure, and this build quotes a Service charged in Each only.',
+    });
+  });
+
+  it('refuses a count of work that is not a whole one', async () => {
+    const wallWashing = await eachService('Wall Washing Half', 25_000);
+
+    for (const quantity of [1.5, 0.5, 2.25]) {
+      const refused = await issueServiceQuote({
+        items: [{ service_id: wallWashing.id, quantity }],
+      });
+      expect(refused.status, `quantity ${quantity}`).toBe(400);
+      expect(refused.body.error, `quantity ${quantity}`).toBe(
+        'Every quote line billed in Each must be a whole count of work.'
+      );
+    }
+
+    // A count of none at all is refused before the whole-number rule: a row nobody filled in is
+    // not a row of half a job.
+    const empty = await issueServiceQuote({ items: [{ service_id: wallWashing.id }] });
+    expect(empty.status).toBe(400);
+    expect(empty.body.error).toBe('Every quote line must have a count of work between 0 and 1000000.');
+  });
+
+  it('refuses a Service that is withheld, a Preview, or gone from the catalog', async () => {
+    const withheld = await eachService('Withheld Washing', 25_000);
+    const hidden = await api(`/services/${withheld.id}/availability`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { is_available: false },
+    });
+    expect(hidden.status, JSON.stringify(hidden.body)).toBe(200);
+
+    const refusedWithheld = await issueServiceQuote({
+      items: [{ service_id: withheld.id, quantity: 1 }],
+    });
+    expect(refusedWithheld.status).toBe(400);
+    expect(refusedWithheld.body.error).toBe(
+      'One or more selected services are unavailable or deleted.'
+    );
+
+    // A Service saved for completion later has nothing to bill with, and a Preview is never quoted.
+    const preview = await saveService({
+      name: 'Unpriced Washing',
+      type: 'inclusive',
+      unit: 'ea',
+      saveAsPreview: 'true',
+    });
+    const refusedPreview = await issueServiceQuote({
+      items: [{ service_id: preview.id, quantity: 1 }],
+    });
+    expect(refusedPreview.status).toBe(400);
+    expect(refusedPreview.body.error).toBe(
+      'Service "Unpriced Washing" has no price yet, so it cannot be quoted.'
+    );
+
+    const refusedGone = await issueServiceQuote({ items: [{ service_id: 999_999, quantity: 1 }] });
+    expect(refusedGone.status).toBe(400);
+    expect(refusedGone.body.error).toBe(
+      'One or more selected services are unavailable or deleted.'
+    );
+  });
+
+  it('keeps the Service document closed until the ticket that prints one', async () => {
+    const wallWashing = await eachService('Wall Washing Print', 25_000);
+    const issued = await issueServiceQuote({
+      items: [{ service_id: wallWashing.id, quantity: 1 }],
+    });
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+
+    // Neither the issued quote's document nor a draft's is laid out for a Service Quote yet.
+    const printed = await apiBuffer(`/quotes/${issued.body.quote.id}/export/pdf`, adminCookie);
+    expect(printed.status).toBe(400);
+
+    const draft = await api('/quotes/draft/export/pdf', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: {
+        kind: 'service',
+        quote_date: QUOTE_DATE,
+        items: [{ service_id: wallWashing.id, quantity: 1 }],
+      },
+    });
+    expect(draft.status).toBe(400);
+    expect(draft.body).toEqual({
+      error: 'This build prints Product Quotes only, so a Service Quote has no document yet.',
+    });
+  });
+
+  it('refuses to copy a Service Quote until the ticket that re-resolves a Service', async () => {
+    const wallWashing = await eachService('Wall Washing Copy', 25_000);
+    const issued = await issueServiceQuote({
+      items: [{ service_id: wallWashing.id, quantity: 1 }],
+    });
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+
+    const copied = await api(`/quotes/${issued.body.quote.id}/copy`, {
+      method: 'POST',
+      cookie: adminCookie,
+    });
+    expect(copied.status).toBe(400);
+    expect(copied.body).toEqual({
+      error: 'This build copies Product Quotes only, so a Service Quote cannot be copied yet.',
+    });
   });
 });

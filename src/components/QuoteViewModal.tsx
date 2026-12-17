@@ -2,11 +2,12 @@ import { Copy, FileText, X } from 'lucide-react';
 import { Fragment } from 'react';
 import { formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
+import { serviceTypeLabel } from '../../shared/service.ts';
 import { seniorDiscountLines } from '../../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../../shared/size.ts';
-import { formatLineQuantity } from '../../shared/unit.ts';
+import { formatLineQuantity, type QuoteLineUnit, UNIT_WORDS } from '../../shared/unit.ts';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
-import type { IssuedQuoteDetail } from '../types';
+import type { IssuedQuoteDetail, IssuedQuoteItem } from '../types';
 import { downloadProtectedFile } from '../utils/api';
 import { inTotalPillLabel } from '../utils/components';
 import { formatCAD, splitCAD } from '../utils/format';
@@ -38,6 +39,18 @@ export function QuoteViewModal({
   // The archive reads as a tree: each Component beneath the Product that carried it, in the
   // order it was built (ADR-0006). The detail line under a name is the same one the quote PDF
   // prints — the Material Type with the Size's shared label beside it.
+  // What kind of quote this is: every row of one quote is one kind (ADR-0021), so one reading of
+  // any row says which columns the window draws.
+  const isServiceQuote = items.some((item) => item.kind === 'service');
+
+  /** A Service Line's amount as it was sold: per Each, the measure the Service charges by. */
+  const servicePriceText = (item: IssuedQuoteItem, unit: QuoteLineUnit): string => {
+    const cents = item.service_price_cents ?? 0;
+    return unit === null
+      ? formatCAD(cents)
+      : `${formatCAD(cents)}/${UNIT_WORDS[unit].symbol}`;
+  };
+
   const lines = issuedQuoteLines(items).map(({ item, components }) => ({
     item,
     detailLine: formatMaterialSizeLine(item.material_type, item),
@@ -95,7 +108,7 @@ export function QuoteViewModal({
             </h3>
 
             <div className="flex flex-wrap items-center gap-2">
-              {canExport && (
+              {canExport && !isServiceQuote && (
                 <button
                   type="button"
                   onClick={() =>
@@ -109,7 +122,7 @@ export function QuoteViewModal({
                   Export PDF
                 </button>
               )}
-              {canCopy && (
+              {canCopy && !isServiceQuote && (
                 <button
                   type="button"
                   onClick={() => onCopyToNewQuote(quote.id)}
@@ -178,15 +191,57 @@ export function QuoteViewModal({
               <thead>
                 <tr className="ui-table-head">
                   <th className="px-4 py-3 w-14 text-left">Preview</th>
-                  <th className="px-4 py-3 text-left">Product</th>
-                  <th className="px-4 py-3 text-left">Color</th>
-                  <th className="px-4 py-3 text-right">Price</th>
-                  <th className="px-4 py-3 text-right">Quantity</th>
+                  <th className="px-4 py-3 text-left">{isServiceQuote ? 'Service' : 'Product'}</th>
+                  {isServiceQuote ? (
+                    <>
+                      <th className="px-4 py-3 text-left">Type</th>
+                      <th className="px-4 py-3 text-right">Price</th>
+                      <th className="px-4 py-3 text-right">Quantity</th>
+                      <th className="px-4 py-3 text-right">Notes</th>
+                    </>
+                  ) : (
+                    <>
+                      <th className="px-4 py-3 text-left">Color</th>
+                      <th className="px-4 py-3 text-right">Price</th>
+                      <th className="px-4 py-3 text-right">Quantity</th>
+                    </>
+                  )}
                   <th className="px-4 py-3 text-right">Total Price</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {lines.map(({ item, detailLine, components }) => (
+                {lines.map(({ item, detailLine, components }) =>
+                  item.kind === 'service' ? (
+                    <tr key={item.id}>
+                      <td className="px-4 py-3 text-left">
+                        <div className="flex items-center">
+                          <ProductThumbnail
+                            imagePath={item.product_image_path}
+                            alt={item.product_name}
+                            sizeClass="h-9 w-9"
+                          />
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-left font-medium text-slate-900">
+                        {item.product_name}
+                      </td>
+                      <td className="px-4 py-3 text-left text-slate-800">
+                        {item.service_type ? serviceTypeLabel(item.service_type) : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
+                        {servicePriceText(item, item.unit)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
+                        {formatLineQuantity(item.quantity, item.unit)}
+                      </td>
+                      <td className="px-4 py-3 text-left text-xs text-slate-600">
+                        {item.note || '—'}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-[#2a6f3b]">
+                        {formatCAD(item.line_total_cents)}
+                      </td>
+                    </tr>
+                  ) : (
                   <Fragment key={item.id}>
                     <tr>
                       <td className="px-4 py-3 text-left">
@@ -279,7 +334,8 @@ export function QuoteViewModal({
                       </tr>
                     ))}
                   </Fragment>
-                ))}
+                  )
+                )}
               </tbody>
             </table>
           </div>

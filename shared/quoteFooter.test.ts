@@ -51,4 +51,14 @@ describe("the quantities a quote's footer counts", () => {
   it('counts a Line that declares no Components exactly as it always did', () => {
     expect(bar([{ quantity: 4, unit: 'qty' }])).toBe('4 pcs');
   });
+
+  it('counts the Each a Service bills in, beside the measures its products state', () => {
+    // A wall washed twice is 2 ea, and the fascia the job hangs is still 120 lf (ADR-0021).
+    expect(
+      bar([
+        { quantity: 120, unit: 'lf' },
+        { quantity: 2, unit: 'ea' },
+      ])
+    ).toBe('120 lf · 2 ea');
+  });
 });

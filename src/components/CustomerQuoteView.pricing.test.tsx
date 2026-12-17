@@ -1008,6 +1008,45 @@ describe('the Customer Quote screen, priced', () => {
     // An unresolved Size is not priced by guesswork, so the quote cannot be issued.
     expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
   });
+
+  it('marks a Copied Line whose Material Type was renamed, and asks for a replacement by its old name', () => {
+    // The quote was issued on Aluminum, and the catalog has since renamed that Material Type:
+    // the copy carries the name it was sold under, which matches none of the Product's own.
+    renderQuote(
+      draft({
+        copiedFromQuoteNumber: '2026-0004',
+        items: [
+          line({
+            rowKey: 'a',
+            material_type: 'Galvanized',
+            sizeResolution: { size_id: null, sizeIssue: null, fallbackSizeLabel: null },
+            quantity_input: '10',
+          }),
+        ],
+      })
+    );
+
+    // No option matches the name it was sold under, so the picker offers none of them — and the
+    // cell is marked rather than reading as a choice nobody has made yet.
+    const [row] = productRows();
+    const materialPicker = within(row)
+      .getAllByRole('combobox')
+      .find(
+        (picker) =>
+          within(picker).queryByRole('option', { name: '-- Select material type --' }) !== null
+      )!;
+    expect(materialPicker.className).toContain('border-red-500');
+
+    // Nothing about the row is silently worth nothing: pressing Issue names the Material Type
+    // the catalog lost, instead of letting the seller hear it from the server afterwards.
+    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    expect(
+      screen.getByText(
+        'Line #1: Material Type "Galvanized" is no longer offered - please select a replacement.'
+      )
+    ).toBeInTheDocument();
+    expect(apiFetchMock).not.toHaveBeenCalled();
+  });
 });
 
 describe('a quote that records no quantity and no note', () => {

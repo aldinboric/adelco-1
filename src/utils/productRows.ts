@@ -90,9 +90,6 @@ export function computeProductRows<T extends QuoteDraftProductLine = QuoteDraftP
     const color = item.color_id ? colorById.get(item.color_id) ?? null : null;
 
     const productMaterials = product?.materials ?? [];
-    const hasMaterialIssue = Boolean(
-      product && productMaterials.length > 0 && !item.material_type.trim()
-    );
     // The Size list is exactly the selected Material Type's saved Sizes; a Size deleted
     // from the catalog after selection is flagged, the way a deleted Color already is.
     const {
@@ -100,6 +97,13 @@ export function computeProductRows<T extends QuoteDraftProductLine = QuoteDraftP
       size: selectedSize,
       sizes: materialSizes,
     } = resolveChosenSize(product, item.material_type, item.sizeResolution.size_id);
+    // The one walk above answers the Material Type too, so the flag is asked of it rather than
+    // of the name alone: a row is flagged when it names a Material Type its Product does not
+    // offer — nothing chosen yet, or a name the catalog has since renamed under it (ADR-0003).
+    // A Product that declares no Material Types has none to choose, so it is never flagged.
+    const hasMaterialIssue = Boolean(
+      product && productMaterials.length > 0 && selectedMaterial === null
+    );
     const hasSizeIssue =
       Boolean(item.sizeResolution.sizeIssue) ||
       (item.sizeResolution.size_id !== null && selectedMaterial !== null && selectedSize === null);
@@ -319,7 +323,14 @@ export function productRowRefusal(
     return 'Please select an available product.';
   }
   if (row.hasMaterialIssue) {
-    return 'Please select a Material Type.';
+    // A row that names no Material Type asks for one. One that names a Material Type its
+    // Product no longer offers — the catalog renamed it after the quote was issued — is told
+    // back by the name it was sold under, the way a lost Size is, so the seller knows what
+    // changed instead of hunting an option that is gone (ADR-0003).
+    const chosenMaterialType = row.item.material_type.trim();
+    return chosenMaterialType
+      ? `Material Type "${chosenMaterialType}" is no longer offered - please select a replacement.`
+      : 'Please select a Material Type.';
   }
   if (row.hasSizeIssue) {
     return `Size "${row.item.sizeResolution.fallbackSizeLabel ?? `#${row.item.sizeResolution.size_id}`}" is no longer available - please select a replacement.`;

@@ -243,6 +243,49 @@ describe('copying an issued quote re-resolves Sizes (#6)', () => {
       fallbackSizeLabel: `24 ga 6" x 8'`,
     });
   });
+
+  it('keeps a copy’s Material Type name it can no longer resolve, and leaves the Size layer silent', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Renamed Material');
+
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        quote_date: new Date().toISOString().slice(0, 10),
+        customer_name: 'Renamed Material Customer',
+        items: [
+          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 10 },
+        ],
+      },
+    });
+    expect(issued.status).toBe(201);
+
+    // The catalog renames the Material Type the quote was issued on, and moves nothing else.
+    const form = new FormData();
+    form.append('name', 'Fascia Renamed Material');
+    form.append(
+      'materials',
+      JSON.stringify([
+        { name: 'Steel', sizes: [{ price_per_lf_cents: 500, gauge: '26', width_in: 5, length_ft: 5 }] },
+      ])
+    );
+    const renamed = await api(`/products/${productId}`, { method: 'PUT', form, cookie });
+    expect(renamed.status).toBe(200);
+
+    const copy = await api(`/quotes/${issued.body.quote.id}/copy`, { method: 'POST', cookie });
+    expect(copy.status).toBe(200);
+    // The name the Line was sold under travels, so the draft can name the Material Type the
+    // catalog has lost back to the seller (ADR-0003).
+    expect(copy.body.items[0].material_type).toBe('Aluminum');
+    // The Size layer says nothing, because the Size is not what went missing: flagging it there
+    // would print `Size "#null"` and blame the wrong choice (shared/size.test.ts).
+    expect(copy.body.items[0].sizeResolution).toEqual({
+      size_id: null,
+      sizeIssue: null,
+      fallbackSizeLabel: null,
+    });
+  });
 });
 
 describe('Down Payment on a Customer Quote', () => {

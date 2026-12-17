@@ -23,6 +23,7 @@ import {
   repeatedComponentRowIndex,
   withComponentMaterialType,
 } from '../../shared/quoteComponents.ts';
+import { DEFAULT_QUOTE_KIND } from '../../shared/quoteKind.ts';
 import {
   SENIOR_DISCOUNT_PCTS,
   formatSeniorDiscountPct,
@@ -44,9 +45,11 @@ import type {
   ProductMaterial,
   ProductMaterialSize,
   QuoteDraftComponent,
-  QuoteDraftItem,
+  QuoteDraftLine,
   QuoteDraftState,
-  QuotePayloadItem,
+  QuoteKind,
+  QuotePayload,
+  QuotePayloadLine,
 } from '../types';
 import { apiFetch } from '../utils/api';
 import {
@@ -201,12 +204,34 @@ export function CustomerQuoteView({
   // issued Line is one that bills.
   const withoutQuantityAndNotes = draft.without_quantity_and_notes === true;
 
+  // The kind this draft is: the one it records, or the product kind — the table a draft holding
+  // none starts — so neither the draft nor a payload travels without one (ADR-0021).
+  const quoteKind: QuoteKind = draft.kind ?? DEFAULT_QUOTE_KIND;
+
+  // What issuing and exporting both send: the kind, the header as the card holds it, and the
+  // Lines the table priced. Only the draft export records the switch, so only it passes one.
+  const quotePayload = (
+    items: QuotePayloadLine[],
+    withoutQuantityAndNotesOnPayload = false
+  ): QuotePayload => ({
+    kind: quoteKind,
+    quote_date: draft.quote_date,
+    customer_name: draft.customer_name.trim() || null,
+    customer_address: draft.customer_address.trim() || null,
+    seller_name: draft.seller_name.trim() || null,
+    down_payment_pct: draft.down_payment_pct,
+    senior_discount_pct: draft.senior_discount_pct,
+    ...(withoutQuantityAndNotesOnPayload ? { without_quantity_and_notes: true } : {}),
+    items,
+  });
+
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const colorById = useMemo(() => new Map(colors.map((c) => [c.id, c])), [colors]);
 
   const addProductRow = () => {
     setValidationError(null);
-    const nextItem: QuoteDraftItem = {
+    const nextItem: QuoteDraftLine = {
+      kind: 'product',
       rowKey: `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       product_id: null,
       material_type: '',
@@ -218,11 +243,14 @@ export function CustomerQuoteView({
     };
     onChangeDraft({
       ...draft,
+      // A draft holding no kind records the one its first Line belongs to: the seller is
+      // building a Product Quote, and the kind travels from here (ADR-0021).
+      kind: draft.kind ?? nextItem.kind,
       items: [...draft.items, nextItem],
     });
   };
 
-  const updateRow = (rowKey: string, patch: Partial<QuoteDraftItem>) => {
+  const updateRow = (rowKey: string, patch: Partial<QuoteDraftLine>) => {
     setValidationError(null);
     onChangeDraft({
       ...draft,
@@ -494,13 +522,13 @@ export function CustomerQuoteView({
   const controlsSpan = withoutQuantityAndNotes ? (anyRowReachedPricing ? 5 : 6) : 7;
   const totalsSpan = withoutQuantityAndNotes ? 1 : 2;
 
-  const validateBeforeSubmit = (): QuotePayloadItem[] | null => {
+  const validateBeforeSubmit = (): QuotePayloadLine[] | null => {
     if (draft.items.length === 0) {
       setValidationError('Add at least one product before issuing or exporting.');
       return null;
     }
 
-    const payloadItems: QuotePayloadItem[] = [];
+    const payloadItems: QuotePayloadLine[] = [];
     for (let i = 0; i < computedRows.length; i++) {
       const r = computedRows[i];
       // A Product with offered Colors and none Available has one reason and one sentence, the
@@ -621,6 +649,7 @@ export function CustomerQuoteView({
       }
 
       payloadItems.push({
+        kind: r.item.kind,
         product_id: r.item.product_id,
         material_type: r.item.material_type.trim() || null,
         size_id: r.item.sizeResolution.size_id,
@@ -669,15 +698,7 @@ export function CustomerQuoteView({
       const res = await apiFetch('/api/quotes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          quote_date: draft.quote_date,
-          customer_name: draft.customer_name.trim() || null,
-          customer_address: draft.customer_address.trim() || null,
-          seller_name: draft.seller_name.trim() || null,
-          down_payment_pct: draft.down_payment_pct,
-          senior_discount_pct: draft.senior_discount_pct,
-          items,
-        }),
+        body: JSON.stringify(quotePayload(items)),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -704,18 +725,9 @@ export function CustomerQuoteView({
       const res = await apiFetch('/api/quotes/draft/export/pdf', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          quote_date: draft.quote_date,
-          customer_name: draft.customer_name.trim() || null,
-          customer_address: draft.customer_address.trim() || null,
-          seller_name: draft.seller_name.trim() || null,
-          down_payment_pct: draft.down_payment_pct,
-          senior_discount_pct: draft.senior_discount_pct,
-          // The draft export prints its Quantity, Notes and Total Price columns empty when the
-          // quote records neither, so the switch travels with the payload.
-          without_quantity_and_notes: withoutQuantityAndNotes,
-          items,
-        }),
+        // The draft export prints its Quantity, Notes and Total Price columns empty when the
+        // quote records neither, so the switch travels with the payload.
+        body: JSON.stringify(quotePayload(items, withoutQuantityAndNotes)),
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));

@@ -19,7 +19,7 @@ import type {
   MetalColor,
   MetalProduct,
   QuoteDraftComponent,
-  QuoteDraftItem,
+  QuoteDraftLine,
   QuoteDraftState,
 } from '../types';
 import { CustomerQuoteView } from './CustomerQuoteView';
@@ -214,8 +214,9 @@ const products = [
 ];
 
 /** One Product Line as the quote form holds it. */
-function line(over: Partial<QuoteDraftItem> & Pick<QuoteDraftItem, 'rowKey'>): QuoteDraftItem {
+function line(over: Partial<QuoteDraftLine> & Pick<QuoteDraftLine, 'rowKey'>): QuoteDraftLine {
   return {
+    kind: 'product',
     product_id: 1,
     material_type: 'Aluminum',
     sizeResolution: { size_id: 111, sizeIssue: null, fallbackSizeLabel: null },
@@ -242,6 +243,8 @@ function component(over: Partial<QuoteDraftComponent> = {}): QuoteDraftComponent
 
 function draft(over: Partial<QuoteDraftState> = {}): QuoteDraftState {
   return {
+    // A draft the seller is building is a Product Quote (ADR-0021); one just cleared is neither.
+    kind: 'product',
     customer_name: '',
     customer_address: '',
     seller_name: '',
@@ -587,6 +590,7 @@ describe('the Customer Quote screen, priced', () => {
     expect(url).toBe('/api/quotes');
     expect(init.method).toBe('POST');
     expect(JSON.parse(String(init.body))).toEqual({
+      kind: 'product',
       quote_date: '2026-03-15',
       customer_name: 'Maple Ridge Contracting',
       customer_address: '12 Ridge Rd, Maple Ridge, BC',
@@ -595,6 +599,7 @@ describe('the Customer Quote screen, priced', () => {
       senior_discount_pct: 20,
       items: [
         {
+          kind: 'product',
           product_id: 1,
           material_type: 'Aluminum',
           size_id: 112,
@@ -615,6 +620,22 @@ describe('the Customer Quote screen, priced', () => {
       ],
     });
     expect(onNotify).toHaveBeenCalledWith('success', 'Quote 2026-0042 issued and saved.');
+  });
+
+  it('begins holding no kind, and records the product kind as soon as the seller builds one', () => {
+    // A draft starts with no table at all: the kind is what the seller picks, and until they
+    // pick one nothing is being quoted (ADR-0021). Today the one table there is quotes products,
+    // so the first Line is what records the kind.
+    const onChangeDraft = vi.fn();
+    renderQuote(draft({ kind: null }), { onChangeDraft });
+
+    fireEvent.click(screen.getByRole('button', { name: /add product/i }));
+
+    const recorded = onChangeDraft.mock.calls.at(-1)?.[0] as QuoteDraftState;
+    expect(recorded.kind).toBe('product');
+    expect(recorded.items).toHaveLength(1);
+    // Both the draft and its Line carry the kind, so one reading of a row says which arm it is.
+    expect(recorded.items[0].kind).toBe('product');
   });
 
   it('prices a Line whose Product offers no Colors, without asking for one', () => {
@@ -927,6 +948,7 @@ describe('a quote that records no quantity and no note', () => {
     const [url, init] = apiFetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/quotes/draft/export/pdf');
     expect(JSON.parse(String(init.body))).toEqual({
+      kind: 'product',
       quote_date: '2026-03-15',
       customer_name: null,
       customer_address: null,
@@ -936,6 +958,7 @@ describe('a quote that records no quantity and no note', () => {
       without_quantity_and_notes: true,
       items: [
         {
+          kind: 'product',
           product_id: 1,
           material_type: 'Aluminum',
           size_id: 111,

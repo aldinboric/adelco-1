@@ -1786,3 +1786,107 @@ describe('a draft quote exported without quantity and notes', () => {
     });
   });
 });
+
+describe('the kind of quote a payload names', () => {
+  it('issues a quote that names the product kind as it issues one that names none', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Kind');
+    const line = {
+      kind: 'product',
+      product_id: productId,
+      material_type: 'Aluminum',
+      size_id: sizeId,
+      color_id: colorId,
+      quantity: 10,
+    };
+
+    const named = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: { kind: 'product', quote_date: '2026-03-15', items: [line] },
+    });
+    expect(named.status).toBe(201);
+    // 10 lf at $5.00: the kind says which table made the Line, and changes no figure.
+    expect(named.body.quote.total_cents).toBe(5000);
+    expect(named.body.items).toHaveLength(1);
+
+    // A payload naming no kind is the product kind, which is every quote made before this.
+    const unnamed = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: { quote_date: '2026-03-15', items: [{ ...line, kind: undefined }] },
+    });
+    expect(unnamed.status).toBe(201);
+    expect(unnamed.body.quote.total_cents).toBe(5000);
+  });
+
+  it('refuses a payload naming the service kind, saying which kind the build makes', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Service Kind');
+    const body = {
+      kind: 'service',
+      quote_date: '2026-03-15',
+      items: [
+        { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 10 },
+      ],
+    };
+
+    const refused = await api('/quotes', { method: 'POST', cookie, body });
+    expect(refused.status).toBe(400);
+    expect(refused.body).toEqual({
+      error: 'This build makes Product Quotes only, so a quote cannot be a Service Quote.',
+    });
+
+    // The draft export is closed to it too: no document is built from a kind there is no table for.
+    const exported = await api('/quotes/draft/export/pdf', { method: 'POST', cookie, body });
+    expect(exported.status).toBe(400);
+    expect(exported.body).toEqual({
+      error: 'This build makes Product Quotes only, so a quote cannot be a Service Quote.',
+    });
+  });
+
+  it('refuses a kind that is neither, naming both the app has', async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Odd Kind');
+
+    const refused = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        kind: 'goods',
+        quote_date: '2026-03-15',
+        items: [
+          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 10 },
+        ],
+      },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body).toEqual({
+      error: 'A quote is a Product Quote or a Service Quote, and "goods" is neither.',
+    });
+  });
+
+  it("refuses a payload whose lines are not all the quote's kind", async () => {
+    const cookie = await login('admin', 'admin');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Mixed Kind');
+
+    const refused = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        kind: 'product',
+        quote_date: '2026-03-15',
+        items: [
+          { product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 10 },
+          { kind: 'service', product_id: productId, material_type: 'Aluminum', size_id: sizeId, color_id: colorId, quantity: 4 },
+        ],
+      },
+    });
+    expect(refused.status).toBe(400);
+    // The document prints one shape of row, so a payload of two shapes is refused before pricing.
+    expect(refused.body).toEqual({
+      error:
+        'Line #2 states a Service Line, and this is a Product Quote: a quote holds one kind of line only.',
+    });
+  });
+});

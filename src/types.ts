@@ -2,10 +2,12 @@ export type AppTab = 'quote' | 'issued' | 'products' | 'services' | 'colors' | '
 
 // Role & permission types come from the shared module (single source of truth with the backend).
 import type { UserPermissions, UserRole } from '../shared/permissions.ts';
+import type { QuoteKind } from '../shared/quoteKind.ts';
 import type { ServiceType } from '../shared/service.ts';
 import type { CopiedSizeResolution } from '../shared/size.ts';
 import type { ProductUnit, ServiceUnit } from '../shared/unit.ts';
 export type { PermissionKey, UserPermissions, UserRole } from '../shared/permissions.ts';
+export type { QuoteKind } from '../shared/quoteKind.ts';
 
 export interface AuthUser {
   id: number;
@@ -128,7 +130,12 @@ export interface SizeFormInput {
   length: string;
 }
 
-export interface QuoteDraftItem {
+/**
+ * One Line of a Product Quote: a Product with the Material Type, Size and Color it is sold by,
+ * the Components it comes with, and the quantity its Unit asks for.
+ */
+export interface QuoteDraftProductLine {
+  kind: 'product';
   rowKey: string;
   product_id: number | null;
   material_type: string;
@@ -153,6 +160,13 @@ export interface QuoteDraftItem {
   fallbackColorName?: string;
   fallbackColorHex?: string;
 }
+
+/**
+ * One Line of a Customer Quote: an arm per kind of quote, and the product line is the only one
+ * this build makes. The kind is the discriminant, so every reader of the table knows which
+ * shape of row it has before it reads a column (ADR-0021).
+ */
+export type QuoteDraftLine = QuoteDraftProductLine;
 
 /** One Component row on a Customer Quote: its own Product, priced from its own choices. */
 export interface QuoteDraftComponent {
@@ -179,6 +193,11 @@ export interface QuoteDraftComponent {
 }
 
 export interface QuoteDraftState {
+  /**
+   * The kind of quote being built, or null while the seller has chosen none — the empty state's
+   * two buttons are what start a table, and a draft cleared is neither kind again (ADR-0021).
+   */
+  kind: QuoteKind | null;
   customer_name: string;
   /** Where the Customer is reached, printed under the name in the quote's document. */
   customer_address: string;
@@ -194,12 +213,30 @@ export interface QuoteDraftState {
    * those columns empty. Every other rule of the quote still holds.
    */
   without_quantity_and_notes: boolean;
-  items: QuoteDraftItem[];
+  items: QuoteDraftLine[];
   copiedFromQuoteNumber?: string | null;
 }
 
-/** Payload item sent to POST /api/quotes and the draft export endpoints. */
-export interface QuotePayloadItem {
+/**
+ * Everything a quote sends to be issued or exported: the kind it is, the header, and one list of
+ * Lines. The kind is sent once, on the payload, and every Line must belong to it.
+ */
+export interface QuotePayload {
+  kind: QuoteKind;
+  quote_date: string;
+  customer_name: string | null;
+  customer_address: string | null;
+  seller_name: string | null;
+  down_payment_pct: number | null;
+  senior_discount_pct: number | null;
+  /** Sent by the draft export alone: an issued Line is one that bills, so it is never set there. */
+  without_quantity_and_notes?: boolean;
+  items: QuotePayloadLine[];
+}
+
+/** One Line of a Product Quote as the payload carries it. */
+export interface QuotePayloadProductLine {
+  kind: 'product';
   product_id: number;
   material_type: string | null;
   size_id: number | null;
@@ -214,6 +251,13 @@ export interface QuotePayloadItem {
   /** The Components supplied under this Product, priced and counted on their own. */
   components: QuotePayloadComponent[];
 }
+
+/**
+ * One Line as POST /api/quotes and the draft export endpoints receive it: an arm per kind, of
+ * which the product line is the only one the build makes. A Line is refused when it names a kind
+ * other than its payload's.
+ */
+export type QuotePayloadLine = QuotePayloadProductLine;
 
 /** Payload item for one Component of a Line: its own choices, and whether it is charged. */
 interface QuotePayloadComponent {

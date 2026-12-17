@@ -50,7 +50,7 @@ import type {
   IssuedQuoteDetail,
   MetalColor,
   MetalProduct,
-  QuoteDraftItem,
+  QuoteDraftLine,
   QuoteDraftState,
   Service,
   ToastMessage,
@@ -62,6 +62,9 @@ import { reorderByIds } from './utils/reorder';
 
 function createEmptyDraft(): QuoteDraftState {
   return {
+    // A cleared draft is neither kind: the empty state's two buttons are what start a table
+    // (ADR-0021). Recording the kind on the first Line is what makes it a quote of one kind.
+    kind: null,
     customer_name: '',
     customer_address: '',
     seller_name: '',
@@ -479,7 +482,8 @@ export default function App() {
         throw new Error(data.error || 'Failed to copy quote.');
       }
 
-      const mappedItems: QuoteDraftItem[] = data.items.map((item, idx) => ({
+      const mappedItems: QuoteDraftLine[] = data.items.map((item, idx) => ({
+        kind: 'product',
         rowKey: `copied-${Date.now()}-${idx}`,
         product_id: item.product_id,
         material_type: item.material_type ?? '',
@@ -513,6 +517,8 @@ export default function App() {
       }));
 
       setDraft({
+        // An archived Line is a Product's, so the draft it builds is a Product Quote.
+        kind: 'product',
         customer_name: data.customer_name,
         customer_address: data.customer_address ?? '',
         seller_name: data.seller_name,

@@ -28,6 +28,7 @@ import {
   parseOptionalPct,
   parseOptionalSellerName,
   parsePositiveInt,
+  quoteKindFromPayload,
   sendBufferDownload,
   validateAndBuildQuoteLines,
   type ValidatedComponentLine,
@@ -98,6 +99,7 @@ function queryIssuedQuotes(query: Request['query']): IssuedQuoteRow[] {
 }
 
 function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuotePayload {
+  const kind = quoteKindFromPayload(body.kind);
   const quoteDate = parseIsoDate(body.quote_date);
   const customerName = parseOptionalCustomerName(body.customer_name);
   const customerAddress = parseOptionalCustomerAddress(body.customer_address);
@@ -115,6 +117,7 @@ function buildDraftPayloadForExport(body: Record<string, unknown>): ExportQuoteP
   const { items, totalCents } = validateAndBuildQuoteLines(body.items, {
     requireAvailable: false,
     withoutQuantityAndNotes,
+    kind,
   });
 
   // The draft document prints the same two-level table the issued one does: each Line's
@@ -188,6 +191,7 @@ export function createQuoteRouter(): Router {
     requirePermission('customer_quote'),
     (req: AuthenticatedRequest, res: Response) => {
       try {
+        const kind = quoteKindFromPayload(req.body?.kind);
         const quoteDate = parseIsoDate(req.body?.quote_date);
         const customerName = parseOptionalCustomerName(req.body?.customer_name);
         const customerAddress = parseOptionalCustomerAddress(req.body?.customer_address);
@@ -204,6 +208,7 @@ export function createQuoteRouter(): Router {
         );
         const { items: validatedItems, totalCents } = validateAndBuildQuoteLines(req.body?.items, {
           requireAvailable: true,
+          kind,
         });
 
         const db = getDb();

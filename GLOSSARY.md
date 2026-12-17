@@ -146,6 +146,11 @@ _Avoid_: Billing address, Shipping address, Contact, Location
 A quote under construction from the catalog, of one of two kinds: a **Product Quote** or a **Service Quote**. Becomes an **Issued Quote** once issued.
 _Avoid_: Draft order, Basket
 
+**Kind**:
+Which of the two a **Customer Quote** is: a **Product Quote** or a **Service Quote**. Taken once, in the empty state that already carries the instructions, and changed only by clearing the rows behind a confirmation; the card's badge names it, and every payload carries it, so no document is built from a guess (ADR-0021).
+Not a **Service Type**: a **Service** holds exactly one of those, and a **Service Line** states its **Type** rather than offering it.
+_Avoid_: Mode, Type, Category
+
 **Product Quote**:
 The **Customer Quote** assembled from **Products**, each **Line** a **Product** with its **Material Type**, **Size**, **Color** and **Components**.
 _Avoid_: Quote with products, Material quote, Goods quote

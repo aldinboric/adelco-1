@@ -174,7 +174,8 @@ function issueQuote(body: Record<string, unknown>) {
   return api('/quotes', {
     method: 'POST',
     cookie: adminCookie,
-    body: { quote_date: QUOTE_DATE, ...body },
+    // The payload names the one kind it is, as the quote form sends it (ADR-0021).
+    body: { kind: 'product', quote_date: QUOTE_DATE, ...body },
   });
 }
 
@@ -225,7 +226,8 @@ async function draftPdfText(body: Record<string, unknown>): Promise<string> {
   const res = await fetch(`${baseUrl}/api/quotes/draft/export/pdf`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
-    body: JSON.stringify(body),
+    // A draft document is built from the same payload the form sends, kind and all.
+    body: JSON.stringify({ kind: 'product', ...body }),
   });
   expect(res.status).toBe(200);
   expect(res.headers.get('content-type')).toContain('application/pdf');

@@ -9,6 +9,12 @@ import {
   repeatedComponentMessage,
   repeatedComponentRowIndex,
 } from '../shared/quoteComponents.ts';
+import {
+  DEFAULT_QUOTE_KIND,
+  lineKindRefusal,
+  parseQuoteKind,
+  type QuoteKind,
+} from '../shared/quoteKind.ts';
 import { resolvePricePerLfCents } from '../shared/size.ts';
 import { productUnit, type ProductUnit, UNIT_WORDS } from '../shared/unit.ts';
 import { getDb, type MetalColorRow, type MetalProductRow } from './db.ts';
@@ -20,6 +26,17 @@ export class ValidationError extends Error {}
 
 const MAX_LINE_QUANTITY = 1_000_000;
 const MAX_QUOTE_ITEMS = 200;
+
+/**
+ * The kind of quote a payload is building. A payload naming none is the product kind (see
+ * `shared/quoteKind.ts`); another kind the build does not make is refused, in the words that name
+ * the kind it does (ADR-0021).
+ */
+export function quoteKindFromPayload(raw: unknown): QuoteKind {
+  const parsed = parseQuoteKind(raw);
+  if (!parsed.ok) throw new ValidationError(parsed.error);
+  return parsed.kind;
+}
 
 export function paramAsString(raw: string | string[] | undefined): string {
   if (Array.isArray(raw)) return raw[0] ?? '';
@@ -388,8 +405,17 @@ function createLinePricer(options: {
 
 export function validateAndBuildQuoteLines(
   rawItemsInput: unknown,
-  options: { requireAvailable: boolean; withoutQuantityAndNotes?: boolean }
+  options: {
+    requireAvailable: boolean;
+    withoutQuantityAndNotes?: boolean;
+    /**
+     * The kind of quote the payload is, which every Line must belong to. A caller that names
+     * none is building a Product Quote, which is every quote this build has made.
+     */
+    kind?: QuoteKind;
+  }
 ): { items: ValidatedQuoteLine[]; totalCents: number } {
+  const kind = options.kind ?? DEFAULT_QUOTE_KIND;
   const rawItems = Array.isArray(rawItemsInput) ? rawItemsInput : [];
   if (rawItems.length === 0) {
     throw new ValidationError('Add at least one complete product line.');
@@ -411,8 +437,12 @@ export function validateAndBuildQuoteLines(
   const items: ValidatedQuoteLine[] = [];
   let totalCents = 0;
 
-  for (const row of rawItems) {
+  for (const [index, row] of rawItems.entries()) {
     const item = row && typeof row === 'object' ? (row as Record<string, unknown>) : {};
+    // One kind of line per quote: a Line of the other kind would print a row the document has no
+    // columns for, so it is refused before anything is priced (ADR-0021).
+    const wrongKind = lineKindRefusal(item.kind, index + 1, kind);
+    if (wrongKind !== null) throw new ValidationError(wrongKind);
     const line = priceLine(item, { asComponent: false });
     totalCents += line.line_total_cents;
 

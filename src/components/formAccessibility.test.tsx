@@ -51,6 +51,7 @@ const products = [
 ] as unknown as MetalProduct[];
 
 const draft: QuoteDraftState = {
+  kind: 'product',
   customer_name: '', customer_address: '', seller_name: '', quote_date: '2026-03-15',
   down_payment_pct: null, senior_discount_pct: null, without_quantity_and_notes: false,
   items: [], copiedFromQuoteNumber: null,
@@ -110,6 +111,7 @@ describe('every field is named by its label', () => {
           ...draft,
           items: [
             {
+              kind: 'product',
               rowKey: 'row-1',
               product_id: 1,
               material_type: 'Aluminum',

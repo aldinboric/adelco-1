@@ -103,6 +103,46 @@ function safelyExtractBackupArchive(zipBuffer: Buffer, destDir: string): string 
   return dbTargetPath;
 }
 
+/**
+ * An archive this catalog cannot restore, in the archive's own words. A refusal is the seller's
+ * instruction — what is wrong with the file they chose — so it is answered with the sentence that
+ * names it, and only after the live files are known to be untouched.
+ */
+class RestoreRefusal extends Error {}
+
+/**
+ * The one sentence a server fault answers with. A failed restore may have been nowhere near the
+ * live database — and the message it failed with would name an absolute path, an errno and the
+ * workstation's own folders — so the seller is told the one thing they need to know.
+ */
+const RESTORE_FAILED = 'Restore failed; the catalog was left exactly as it was.';
+
+/**
+ * Removes files and folders a restore is finished with, best-effort, and says nothing when it
+ * cannot: every caller has already settled that the path is spent, and a path left behind is one
+ * the next boot can sweep.
+ */
+function discard(paths: readonly string[]): void {
+  for (const target of paths) {
+    try {
+      fs.rmSync(target, { recursive: true, force: true });
+    } catch {
+      // Best-effort by contract; the caller has already decided the path is spent.
+    }
+  }
+}
+
+/**
+ * Removes the write-ahead files of the live database, best-effort. They describe the file that
+ * held them: left beside a file that replaced it, SQLite would read them as its own and replay
+ * another database's pages into it. The checkpoint taken before the copy emptied them, so
+ * removing them is housekeeping rather than a step of the swap — and a failure here is no reason
+ * to undo a restore.
+ */
+function clearWriteAheadFiles(): void {
+  discard([`${DB_PATH}-wal`, `${DB_PATH}-shm`]);
+}
+
 /** The settings the surface reads back, as the app's settings screen shows them. */
 interface SettingsPayload {
   quote_prefix: string;
@@ -132,6 +172,80 @@ async function removeBackupCopy(dir: string): Promise<void> {
       fs.rmSync(dir, { recursive: true, force: true });
     }, 5000);
   }
+}
+
+/**
+ * Judges a backup archive before anything live is touched, and answers with the path of the
+ * database it carries. Every refusal names what is wrong with the archive in terms the seller can
+ * act on, and none of them names a path on the server; each is thrown as a `RestoreRefusal`, so
+ * the caller never has to ask itself which failures were the archive's and which were the disk's.
+ */
+function validateRestoredArchive(zipBuffer: Buffer, stagingDir: string): string {
+  let restoredDbPath: string;
+  try {
+    restoredDbPath = safelyExtractBackupArchive(zipBuffer, stagingDir);
+  } catch (err) {
+    // A fault the filesystem raised while unpacking — a full disk in the staging folder — carries
+    // an errno and is the workstation's, not the archive's: it must not read as "your backup is
+    // invalid", nor put the path it failed on into the sentence the seller is shown.
+    if (err && typeof err === 'object' && 'code' in err) throw err;
+    throw new RestoreRefusal(err instanceof Error ? err.message : 'Invalid backup archive.');
+  }
+
+  // Validate SQLite integrity and required tables before replacing live DB
+  const testDb = new Database(restoredDbPath, { readonly: true });
+  const integrity = testDb.prepare('PRAGMA integrity_check').get() as { integrity_check: string };
+  if (integrity.integrity_check !== 'ok') {
+    testDb.close();
+    throw new RestoreRefusal('Invalid backup database: integrity check failed.');
+  }
+  const tables = testDb
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+    .all() as Array<{ name: string }>;
+  // Who could still sign in after the swap. A users table without the columns an administrator
+  // row needs cannot name one, so it counts as none.
+  let activeAdmins = 0;
+  try {
+    activeAdmins = (
+      testDb
+        .prepare("SELECT COUNT(*) as cnt FROM users WHERE role = 'admin' AND is_active = 1")
+        .get() as { cnt: number }
+    ).cnt;
+  } catch {
+    activeAdmins = 0;
+  }
+  testDb.close();
+
+  const tableNames = new Set(tables.map((t) => t.name));
+  // The tables no catalog is empty of: every Color, Product, Service, issued quote and account is
+  // written in one of them, so an archive missing one holds no catalog to restore. It is refused,
+  // and the refusal names the table. The tables a catalog may legitimately hold nothing in — the
+  // material ones, the Charges — are carried when present and not named here: an archive taken
+  // before a catalog held any of them is early rather than corrupt, and the schema that opens the
+  // restored file puts back whatever table it does not find.
+  const required = [
+    'metal_colors',
+    'metal_products',
+    'services',
+    'issued_quotes',
+    'issued_quote_items',
+    'quote_sequences',
+    'app_settings',
+    'users',
+    'user_sessions',
+  ];
+  for (const reqTable of required) {
+    if (!tableNames.has(reqTable)) {
+      throw new RestoreRefusal(`Invalid backup database: missing table ${reqTable}.`);
+    }
+  }
+  // A restore that leaves nobody able to sign in locks the workstation out, and the seed that runs
+  // afterwards would plant an administrator whose password nobody was shown.
+  if (activeAdmins === 0) {
+    throw new RestoreRefusal('Invalid backup database: no active administrator account.');
+  }
+
+  return restoredDbPath;
 }
 
 export function createBackupRouter(): Router {
@@ -213,120 +327,148 @@ export function createBackupRouter(): Router {
       }
 
       const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adelco-restore-'));
-      // Staging paths live next to the live files (same filesystem) so the final
-      // swap is a rename — a crash mid-copy can no longer leave a half-written DB.
+      // The four names a restore works through. Staging and the copy it sets aside live beside
+      // the live files — same filesystem — so every swap is one rename, and no step deletes the
+      // half it is supposed to bring back: what it replaces is moved aside and put back if
+      // anything fails.
       const stagedDbPath = `${DB_PATH}.restore-new`;
       const stagedImagesDir = `${IMAGES_DIR}.restore-new`;
+      const oldDbPath = `${DB_PATH}.restore-old`;
+      const oldImagesDir = `${IMAGES_DIR}.restore-old`;
+      // What each half currently is, so a failed restore puts back exactly what it took and
+      // touches nothing it did not. For the photos, `set-aside` is the window between the two
+      // renames, when `IMAGES_DIR` is absent and the seller's folder sits in `.restore-old`.
+      let livePhotos: 'live' | 'set-aside' | 'swapped' = 'live';
+      let databaseSwapStarted = false;
       try {
-        const restoredDbPath = safelyExtractBackupArchive(req.file.buffer, tempDir);
+        // Debris of an attempt that never finished. Left in place, the copy below would merge
+        // into it and the rename onto `.restore-old` would find a destination already there.
+        discard([stagedDbPath, stagedImagesDir, oldDbPath, oldImagesDir]);
 
-        // Validate SQLite integrity and required tables before replacing live DB
-        const testDb = new Database(restoredDbPath, { readonly: true });
-        const integrity = testDb.prepare('PRAGMA integrity_check').get() as { integrity_check: string };
-        if (integrity.integrity_check !== 'ok') {
-          testDb.close();
-          throw new Error('Invalid backup database: integrity check failed.');
-        }
-        const tables = testDb
-          .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-          .all() as Array<{ name: string }>;
-        // Who could still sign in after the swap. A users table without the columns an
-        // administrator row needs cannot name one, so it counts as none.
-        let activeAdmins = 0;
+        // The archive is judged while the live path is still untouched, so a refusal is answered
+        // with nothing moved and nothing to put back.
+        const restoredDbPath = validateRestoredArchive(req.file.buffer, tempDir);
+
+        // The checkpoint folds the write-ahead log into the database file, so the copy taken
+        // below is the whole catalog: put back later, it needs no sidecar beside it. Best-effort,
+        // because a database this process cannot open is one of the states a restore exists to
+        // get out of.
         try {
-          activeAdmins = (
-            testDb
-              .prepare("SELECT COUNT(*) as cnt FROM users WHERE role = 'admin' AND is_active = 1")
-              .get() as { cnt: number }
-          ).cnt;
-        } catch {
-          activeAdmins = 0;
+          getDb().pragma('wal_checkpoint(TRUNCATE)');
+        } catch (err) {
+          console.error('restore: the live database did not checkpoint', err);
         }
-        testDb.close();
-
-        const tableNames = new Set(tables.map((t) => t.name));
-        // The tables no catalog is empty of: every Color, Product, Service, issued quote and
-        // account is written in one of them, so an archive missing one holds no catalog to
-        // restore. It is refused, and the refusal names the table. The tables a catalog may
-        // legitimately hold nothing in — the material ones, the Charges — are carried when
-        // present and not named here: an archive taken before a catalog held any of them is
-        // early rather than corrupt, and the schema that opens the restored file puts back
-        // whatever table it does not find.
-        const required = [
-          'metal_colors',
-          'metal_products',
-          'services',
-          'issued_quotes',
-          'issued_quote_items',
-          'quote_sequences',
-          'app_settings',
-          'users',
-          'user_sessions',
-        ];
-        for (const reqTable of required) {
-          if (!tableNames.has(reqTable)) {
-            throw new Error(`Invalid backup database: missing table ${reqTable}.`);
-          }
-        }
-        // A restore that leaves nobody able to sign in locks the workstation out, and the seed
-        // that runs afterwards would plant an administrator whose password nobody was shown.
-        if (activeAdmins === 0) {
-          throw new Error('Invalid backup database: no active administrator account.');
-        }
-
         closeDb();
-        ensureDataDirs();
 
-        // Stage the restored DB next to the live one, then swap: the live DB is
-        // only replaced once the restored copy is fully written and validated.
+        // Stage both halves first. Nothing live has moved yet, so a failure here is a restore
+        // that simply did not happen.
         fs.copyFileSync(restoredDbPath, stagedDbPath);
 
-        // The rename replaces the live file in one step, so there is never a moment with no
-        // database on disk. Removing the live file first would leave one, and a failure in that
-        // window would reopen an empty schema instead of the data the seller still has.
+        // The archive is the truth about the photos too: one carrying no `images/` stages an
+        // *empty* folder rather than leaving the seller's photos beside the archive's rows. A
+        // catalog half of one snapshot and half of another is what this route must never leave.
+        const archivedImagesDir = path.join(tempDir, 'images');
+        if (fs.existsSync(archivedImagesDir)) {
+          fs.cpSync(archivedImagesDir, stagedImagesDir, { recursive: true });
+        } else {
+          fs.mkdirSync(stagedImagesDir, { recursive: true });
+        }
+
+        // Keep the live database without moving it: a copy, not a rename. `DB_PATH` has to exist
+        // at every instant — removing it first would leave a moment with no database, and a
+        // failure in that window would reopen an empty schema instead of the data the seller
+        // still has. This copy is what the failure path puts back.
+        fs.copyFileSync(DB_PATH, oldDbPath);
+
+        // Swap the photos, moving the live folder aside rather than deleting it. The two renames
+        // are not atomic with respect to each other: a process killed between them leaves the
+        // archive's photos beside the seller's database — the window a boot-time settle closes
+        // (ticket 005), not one this route can. Nothing here deletes what the restore brings
+        // back, and a failure in either rename is undone by one more rename in the catch.
+        fs.mkdirSync(IMAGES_DIR, { recursive: true });
+        fs.renameSync(IMAGES_DIR, oldImagesDir);
+        livePhotos = 'set-aside';
+        fs.renameSync(stagedImagesDir, IMAGES_DIR);
+        livePhotos = 'swapped';
+
+        // Swap the database with one rename, so there is never a moment with no database on disk.
+        // The flag is raised first, on purpose: a rename whose reply is lost — a network share
+        // that carried it out but never answered — throws with the file already replaced, and the
+        // copy set aside is the only way back from that.
+        databaseSwapStarted = true;
         fs.renameSync(stagedDbPath, DB_PATH);
 
-        // The write-ahead files still on disk describe the database that was just replaced. They
-        // are removed now, not before the swap: left beside the restored file, SQLite would read
-        // them as its own and replay another database's pages into it.
-        for (const suffix of ['-wal', '-shm']) {
-          const target = `${DB_PATH}${suffix}`;
-          if (fs.existsSync(target)) {
-            fs.unlinkSync(target);
-          }
-        }
-
-        const restoredImagesDir = path.join(tempDir, 'images');
-        if (fs.existsSync(restoredImagesDir)) {
-          fs.cpSync(restoredImagesDir, stagedImagesDir, { recursive: true });
-          fs.rmSync(IMAGES_DIR, { recursive: true, force: true });
-          fs.renameSync(stagedImagesDir, IMAGES_DIR);
-        }
-        // Every folder the catalog keeps photos in is put back — from the one list that names
-        // them — so a photo uploaded after the backup lands in a folder that exists rather than
-        // in one the archive never held.
-        ensureDataDirs();
-
-        reloadDb();
-        ensureInitialAdminUser();
-        res.json({ restored: true });
+        // The write-ahead files still on disk describe the database that has just been replaced:
+        // left beside the archived file, SQLite would read them as its own and replay another
+        // database's pages into it.
+        clearWriteAheadFiles();
       } catch (err) {
-        // Never leave staging leftovers behind. The swap is one rename, so a failure before it
-        // leaves the live database exactly as it was; a failure after it leaves the restored one
-        // in place, and reopening either is what puts the app back on its feet.
-        for (const p of [stagedDbPath, stagedImagesDir]) {
+        // Put back exactly what the swap took, newest first, and touch nothing it did not: a
+        // restore that failed before a half moved leaves that half alone.
+        if (databaseSwapStarted) {
           try {
-            fs.rmSync(p, { recursive: true, force: true });
-          } catch {
-            // ignore cleanup errors
+            // The copy set aside takes the live name back with one rename, so there is still no
+            // moment with no database on disk.
+            fs.renameSync(oldDbPath, DB_PATH);
+            databaseSwapStarted = false;
+          } catch (undoErr) {
+            console.error('restore: could not put the database back', undoErr);
+          }
+          clearWriteAheadFiles();
+        }
+        if (livePhotos === 'swapped') {
+          try {
+            // The archive's photos come out of the way by the same kind of rename that put them
+            // there — never a deletion — so the seller's have a name to take back.
+            fs.renameSync(IMAGES_DIR, stagedImagesDir);
+            livePhotos = 'set-aside';
+          } catch (undoErr) {
+            console.error('restore: could not move the archived photos aside', undoErr);
           }
         }
+        if (livePhotos === 'set-aside') {
+          try {
+            fs.renameSync(oldImagesDir, IMAGES_DIR);
+            livePhotos = 'live';
+          } catch (undoErr) {
+            console.error('restore: could not put the photos back', undoErr);
+          }
+        }
+
+        // Never leave staging leftovers behind — but a half that could not be put back is not
+        // debris: it is the seller's own catalog, and it stays where the log says it is until a
+        // boot finds it and returns it (ticket 005). Deleting it would delete the last copy.
+        const debris = [stagedDbPath, stagedImagesDir];
+        if (!databaseSwapStarted) debris.push(oldDbPath);
+        if (livePhotos === 'live') debris.push(oldImagesDir);
+        discard(debris);
+
         reloadDb();
         ensureInitialAdminUser();
-        res.status(400).json({ error: err instanceof Error ? err.message : 'Restore failed.' });
+        // A refusal is the archive's, and says what to do about it. Everything else is the
+        // workstation's own fault: it goes to the log with its path, and to the seller as one
+        // fixed sentence that names no path at all — the dialog is no place to read a filesystem.
+        const refused = err instanceof RestoreRefusal;
+        if (!refused) console.error('restore failed', err);
+        res.status(refused ? 400 : 500).json({ error: refused ? err.message : RESTORE_FAILED });
+        return;
       } finally {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
+
+      // The restore has landed, so nothing below undoes it: the database and the photos are the
+      // archive's either way. What is left is clearing away the copies set aside — spent the
+      // moment the archived halves took their names — and putting the app back on its feet.
+      discard([oldDbPath, oldImagesDir]);
+
+      // Every folder the catalog keeps photos in is put back — from the one list that names them
+      // — so a photo uploaded after the backup lands in a folder that exists rather than in one
+      // the archive never held.
+      ensureDataDirs();
+
+      reloadDb();
+      ensureInitialAdminUser();
+      res.json({ restored: true });
     }
   );
 

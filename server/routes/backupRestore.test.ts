@@ -52,14 +52,23 @@ describe('POST /api/backup/restore', () => {
     const zip = await backupZip(cookie);
 
     // The swap is the rename of the staged copy over the live file. Make it fail and check what
-    // the seller is left with. The unlinks are watched too: a swap that removes the live file
-    // before it replaces it would pass a "the app still answers" check only by luck, and would
-    // lose the catalog whenever the rename then failed.
+    // the seller is left with. The removals are watched too, by every call that could take the
+    // live file away (unlink, rm): a swap that removes it before it replaces it would pass a "the
+    // app still answers" check only by luck, and would lose the catalog whenever the rename then
+    // failed.
     const liveDb = path.join(dataDir, 'adelco.db');
-    const unlinked: string[] = [];
+    const removed: string[] = [];
     const unlink = vi.spyOn(fs, 'unlinkSync').mockImplementation(((target: fs.PathLike) => {
-      unlinked.push(String(target));
+      removed.push(String(target));
     }) as never);
+    const realRmSync = fs.rmSync;
+    const rm = vi.spyOn(fs, 'rmSync').mockImplementation(((
+      target: fs.PathLike,
+      options?: fs.RmOptions
+    ) => {
+      removed.push(String(target));
+      realRmSync(target, options);
+    }) as typeof fs.rmSync);
     const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => {
       throw new Error('disk full');
     });
@@ -68,12 +77,16 @@ describe('POST /api/backup/restore', () => {
       failed = await restore(cookie, zip);
     } finally {
       rename.mockRestore();
+      rm.mockRestore();
       unlink.mockRestore();
     }
 
-    expect(failed.status).toBe(400);
-    expect(failed.body.error).toContain('disk full');
-    expect(unlinked).not.toContain(liveDb);
+    expect(failed.status).toBe(500);
+    // The answer is the one fixed sentence, not the errno and the folder the swap failed in: the
+    // seller's dialog is no place to read a filesystem from.
+    expect(failed.body.error).toBe('Restore failed; the catalog was left exactly as it was.');
+    expect(failed.body.error).not.toContain(dataDir);
+    expect(removed).not.toContain(liveDb);
 
     // The app is still answering from the database it had, mine included.
     expect(await colorNames(cookie)).toContain('Restore Guard Blue');

@@ -8,7 +8,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { IssuedQuote, IssuedQuoteDetail } from '../types';
 import { apiFetch, downloadProtectedFile } from '../utils/api';
 import { formatCAD } from '../utils/format';
@@ -40,6 +40,8 @@ export function IssuedQuotesView({
 }: IssuedQuotesViewProps) {
   const [quotes, setQuotes] = useState<IssuedQuote[]>([]);
   const [loading, setLoading] = useState(true);
+  // Which read is newest. Every answer compares against it before writing anything.
+  const readRef = useRef(0);
 
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -68,17 +70,23 @@ export function IssuedQuotesView({
   };
 
   const fetchQuotes = async () => {
+    // Only the newest read may write state, so a slow answer cannot land on top of a newer one.
+    const read = ++readRef.current;
     setLoading(true);
     try {
       const qs = buildQueryString();
       const res = await apiFetch(`/api/quotes?${qs}`);
       if (!res.ok) throw new Error('Failed to load issued quotes.');
       const data = (await res.json()) as IssuedQuote[];
+      // Checked after the body too: a read can be outrun between its response and its rows.
+      if (read !== readRef.current) return;
       setQuotes(data);
     } catch (err) {
+      if (read !== readRef.current) return;
       onNotify('error', err instanceof Error ? err.message : 'Failed to load issued quotes.');
     } finally {
-      setLoading(false);
+      // The spinner belongs to the newest read; a stale one must not clear it from under it.
+      if (read === readRef.current) setLoading(false);
     }
   };
 

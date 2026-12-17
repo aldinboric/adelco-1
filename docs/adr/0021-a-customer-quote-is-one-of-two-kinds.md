@@ -1,0 +1,28 @@
+# A Customer Quote is one of two kinds, and a Service Quote carries its goods beneath the Service
+
+A **Customer Quote** has held **Products** and nothing else, and the table that holds them asks every row for a **Material Type**, a **Size** and a **Color**. A **Service** has none of the three, and where a **Product** states a **Price** per unit a **Service** either states one in **Each** or offers a **Charge Schedule** to choose from. That is not the products table with a few columns left empty, any more than it was in the catalog (ADR-0018). So the quote is one of two kinds — a **Product Quote** or a **Service Quote** — and the kind is taken once, in the empty state that already carries the instructions, by the two buttons that replace the single one: `Quote products` and `Quote services`. The instructions change with the kind, because the two tables ask the seller for different things, and the card keeps its one name.
+
+The kind is exclusive. One table holding both shapes would need fourteen columns, of which the two agree on five; one card holding both tables would need a rule for which of them `Issue Quote` sends, and would print a document with two shapes of row that the totals bar has to reconcile. A job that needs goods and work at once is not left out. A **Service Quote** carries **Products & Components** beneath each **Service**, so the goods a job uses are quoted inside the job itself, which is where a customer reads them and where the money that buys them already is.
+
+Those goods are chosen from the catalog rather than declared by the **Service**, and that is the one place this departs from the **Components** a **Product** declares (ADR-0005). The departure is the point. What a **Product** comes with is a fact about the product, settled once and the same for every customer; what a job uses is a fact about the job, and the same installation takes fifty hangers on one house and ninety on the next. Declaring them would also close the only door goods have into a **Service Quote**: a job needing a product the catalog never declared could not be quoted at all until someone widened the declaration for everybody, and this quote has no **Product** row of its own for the seller to reach for instead.
+
+The rows stand three deep — the **Service**, the **Product** beneath it, the **Component** beneath that — and no level below the first has a column of its own. A **Product**'s name begins in the **Service** column and its figures run to the right edge of the table, each level indented and set smaller than the one it hangs from, lined up under the headers they answer to rather than under a caption of their own. A caption would be the header said again on every row, and a word repeated on every sub-row of a block is a word the reader stops seeing. What is billed follows the **Service Type**, which is the catalog's own statement of what an amount already contains: beneath an **All-inclusive** amount the products are inside it and start out of the price, and beneath a **Labor** one they are not and start in it.
+
+## Considered Options
+
+- **One quote holding both kinds in one table** — rejected: fourteen columns, five of them shared, in exchange for a case the **Products & Components** column already covers.
+- **Two tables stacked in one quote under one footer** — rejected: it owes a rule for which table `Issue Quote` sends, and a printed document with two shapes of row for one totals bar.
+- **Two cards, "Customer Quote (Product)" and "Customer Quote (Service)"** — rejected: a parenthetical is not a name, and it reads as two documents rather than one quote of two kinds.
+- **Letting the kind change freely, keeping both drafts** — rejected: two half-filled quotes inside one draft, and `Issue` and `Export` left deciding which one they send. A draft clears behind a confirmation instead.
+- **A Service declaring its Products, as a Product declares its Components (ADR-0005)** — rejected: it states as a fact about the offering what is a fact about one job, and it shuts the only route goods have into a **Service Quote**.
+- **A caption above every figure in a nested row** — rejected: the table's headers already name the columns those figures fall under, and repeating them per row turns one line item into a form to be filled in.
+- **Billing a Product under an All-inclusive Service by default** — rejected: that amount already covers the products, so the default charges the customer for them twice; which way the default falls is a property of the **Service Type**, not of the seller's memory.
+
+## Consequences
+
+- `QuoteDraftState` carries the kind, and a draft begins holding none, so the empty state's two buttons are what start one. A badge in the card names the kind, and changing it clears the rows behind a confirmation — the act `Clear Draft` already performs, never a silent loss.
+- A **Service Line**'s `Type` column states rather than offers: a **Service** holds exactly one **Service Type** (ADR-0019), so there is nothing on the row to choose.
+- `Include in Price` reaches a second level: a **Product** under a **Service** carries it, and a **Component** of a **Product** that is out of the price is locked out of it, since a cost can be inside only one amount at a time.
+- `MAX_QUOTE_ITEMS` counts every row the document prints, nested ones included: the limit bounds the document, and a nested row prints like any other.
+- The totals bar gains **Each**, which no **Product** can be sold in, so a wall washed twice reads `2 ea` beside the measures its products state.
+- Under **Without Quantity and Notes** a **Service Line** keeps the range of its **Charge** and loses the amount: the **Price** column is where a service's money stands, so it is where the figure goes missing.

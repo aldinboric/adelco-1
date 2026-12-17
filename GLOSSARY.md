@@ -1,6 +1,6 @@
 # AdelCo Catalog & Quotes
 
-A catalog of **Products** — metal or otherwise — sold by the foot, by the piece, by the pound, or at a **Fixed Price**, of **Services** charged by the range of work or of hours they cover, and the customer quotes assembled from the **Products**.
+A catalog of **Products** — metal or otherwise — sold by the foot, by the piece, by the pound, or at a **Fixed Price**, of **Services** charged by the range of work or of hours they cover, and the customer quotes assembled from them: one kind from the **Products**, one from the **Services**.
 
 ## Language
 
@@ -38,7 +38,7 @@ _Avoid_: Kit, Assembly, BOM, Bundle
 **Unit**:
 The measure an offering is sold in.
 The app knows six — linear feet, square feet, pieces, pounds, **Each** and **Worker-hour** — and what an offering may declare is narrower. A **Product** declares linear feet, square feet, pieces or pounds, or none at all and is **Fixed Price**; a **Service** declares linear feet, square feet, **Each** or **Worker-hour**, and never none.
-Chosen on the offering when it is added; every **Line** that quotes it counts in it and no **Line** may choose another.
+Chosen on the offering when it is added; every **Line** that quotes it counts in it and no **Line** may choose another — save that a **Labor** **Service Line** counts its workers, since a crew is not a measure of the work.
 Spelled out where it is offered as a choice — Linear feet, Square feet, Pieces, Pounds, Each, Worker-hour — and written as a symbol where a row states it or a figure reads in it: lf, sf, pc, lb, ea, wh. A quantity of exactly one takes the singular, as in 1 pc or 1 lb; a measure of a surface or of work keeps one form either way, as in 1 sf and 1 ea.
 _Avoid_: Measure, Mode, Basis, Quantity type, Sold by
 
@@ -49,7 +49,7 @@ _Avoid_: Visit, Trip, Time, Hour
 
 **Worker-hour**:
 A **Unit** counting one worker's hour of work: 2 wh is two hours, or two workers for one.
-Only a **Labor** **Service** declares it, and an amount stated per **Worker-hour** is per worker.
+Only a **Labor** **Service** declares it: a **Charge**'s ceiling counts the hours of one worker's work and its amount is per worker, and a **Service Line**'s quantity is the number of workers who take the job.
 _Avoid_: Man-hour, Labour hour, Hour
 
 **Fixed Price**:
@@ -104,7 +104,7 @@ _Avoid_: Image, Picture, Icon, Avatar
 **Service**:
 A named piece of work a customer can be charged for, such as Garden Cleanup.
 Carries a **Service Type** and one **Unit**, and either a **Price** or a **Charge Schedule**; no **Material Types**, **Sizes** or **Colors**.
-A **Service** is not quoted yet: it is priced and kept in the catalog, and no **Line** carries one.
+A **Service** is quoted on a **Service Quote** and never on a **Product Quote**, and the **Products** a job uses are added beneath its **Line** there.
 _Avoid_: Job, Task, Labour, Work item
 
 **Service Type**:
@@ -122,7 +122,7 @@ _Avoid_: Labour, Labour-only, Hourly, Time and materials
 
 **Charge**:
 An amount that covers a range of work rather than a unit of it: `1000 – 1500 sf`, $280.00.
-The first runs from zero and so sets the **Service**'s minimum; the last is its ceiling, and the **Service** charges nothing beyond it.
+The first runs from zero and so sets the **Service**'s minimum, and the last closes the schedule. A **Service Line** takes one as its **Price**, so a range names the work its amount was chosen for rather than being sought out by a quantity.
 _Avoid_: Tier, Band, Bracket, Slab, Step, Rate
 
 **Charge Schedule**:
@@ -143,16 +143,25 @@ Like the name, it belongs to the quote rather than to a customer record: the sam
 _Avoid_: Billing address, Shipping address, Contact, Location
 
 **Customer Quote**:
-A quote under construction from the catalog. Becomes an **Issued Quote** once issued.
+A quote under construction from the catalog, of one of two kinds: a **Product Quote** or a **Service Quote**. Becomes an **Issued Quote** once issued.
 _Avoid_: Draft order, Basket
+
+**Product Quote**:
+The **Customer Quote** assembled from **Products**, each **Line** a **Product** with its **Material Type**, **Size**, **Color** and **Components**.
+_Avoid_: Quote with products, Material quote, Goods quote
+
+**Service Quote**:
+The **Customer Quote** assembled from **Services**, each of its **Lines** a **Service**, with the goods the work uses hanging beneath it.
+No **Product** stands as a **Line** of its own here: goods join this quote only as **Products & Components** under a **Service**.
+_Avoid_: Quote with services, Job quote, Work quote
 
 **Copied Quote**:
 A **Customer Quote** started from an **Issued Quote** by copying it: its **Lines** carry over, but each **Size** is re-resolved and each **Price** and **Unit** read from today's catalog, so a **Copied Quote** may cost more or less than the quote it came from, or stop charging a quantity the catalog no longer sells that way.
-**Components** carry over with their **Product**, re-resolved the same way, even when the catalog no longer declares them.
+**Components** carry over with their **Product**, re-resolved the same way, even when the catalog no longer declares them. A **Charge** is re-resolved by its ceiling: one the catalog still holds lends its amount, one it has dropped keeps the amount the quote carries and is flagged, and one whose **Service** changed **Unit** is dropped and named.
 _Avoid_: Duplicate, Clone, Re-issue
 
 **Issued Quote**:
-A numbered quote that snapshots what was chosen at issue time: for each **Line** its **Product**, **Material Type**, **Size**, **Color** when one was offered, **Price**, and — unless the **Product** is **Fixed Price** — its **Unit** and quantity, with its **Components** beneath it.
+A numbered quote that snapshots what was chosen at issue time, row by row: a **Product**'s **Material Type**, **Size**, **Color** when one was offered, **Price**, and — unless the **Product** is **Fixed Price** — its **Unit** and quantity; a **Service**'s **Type**, the **Price** or **Charge** it was given, and the workers that took the job; and beneath each row the **Components** or **Products & Components** it carried.
 Also called an **Invoice** on the printed document.
 _Avoid_: Order
 
@@ -162,23 +171,34 @@ A **Customer Quote** has none; its documents print `DRAFT` in its place.
 _Avoid_: Reference, Quote ID, Ticket
 
 **Line**:
-One row of a **Customer Quote**: a **Product**, **Material Type**, a **Size** when the type has any, a **Color** when the **Product** offers one, a quantity in its **Product**'s **Unit** — or none at all when the **Product** is **Fixed Price** — and an optional free-text note printed beside it.
+One row of a **Customer Quote**: on a **Product Quote** a **Product**, **Material Type**, a **Size** when the type has any, a **Color** when the **Product** offers one, a quantity in its **Product**'s **Unit** — or none at all when the **Product** is **Fixed Price** — and an optional free-text note printed beside it.
 A **Component**'s **Line** sits beneath its **Product**'s and carries no note.
 _Avoid_: Item, Row, Entry
 
+**Service Line**:
+A **Line** of a **Service Quote**: a **Service**, its **Type**, the amount the seller picks for it — its **Price** in **Each**, one of its **Charges** otherwise — a quantity, which is a count of work done in **Each**, a number of workers in **Worker-hour**, or nothing at all by the foot or the square foot, and an optional free-text note.
+The goods the work uses hang beneath it and are no **Lines** of their own.
+_Avoid_: Service row, Job line, Work line
+
+**Products & Components**:
+The goods a **Service Line** carries: the **Products** the work uses, each with the **Components** its **Product** declares.
+They are listed beneath their **Service** and are no **Lines** of their own; only those marked **Include in Price** are billed.
+_Avoid_: Materials, Supplies, Kit, Add-ons
+
 **Without Quantity and Notes**:
 The state of a **Customer Quote** whose **Lines** record neither a quantity nor a note: the table shows no Quantity, Notes or Total Price column, nothing is billed, and the quote's document prints those three columns empty.
-Every other column is filled by the same rules as always, and the **Line** still names its **Product**, **Material Type**, **Size** and **Color**.
+Every other column is filled by the same rules as always: the **Line** still names its **Product**, **Material Type**, **Size** and **Color**, and a **Service Line** still states the range of its **Charge**, with the amount left off, the **Price** column being where a figure would stand.
 Such a quote is exported, never issued: an **Issued Quote**'s **Line** is one that bills.
 _Avoid_: Unpriced quote, Price on request, Quote without prices
 
 **Include in Price**:
-A **Component**'s billing state: when set, its **Line** total counts toward the **Grand Total**; when clear, the **Component** is listed and not charged, its cost already inside the **Price** of the **Product** it comes with.
-Every **Component** starts out of the price.
+A row's billing state: when set, its total counts toward the **Grand Total**; when clear, the row is listed and not charged, its cost already inside the amount above it in the quote.
+A **Component** starts out of the price, its cost inside the **Price** of the **Product** it comes with; a **Product** under a **Service** starts out of it beneath an **All-inclusive** amount, which covers the workers and the products, and in it beneath a **Labor** one, which covers a worker's time alone.
+Nothing inside a row that is out of the price may be in it: a **Component** whose **Product** is not billed cannot be billed either.
 _Avoid_: Free, Billable, Chargeable
 
 **Grand Total**:
-The sum of the **Line** totals that count: every **Product**'s, and only those **Components** marked **Include in Price**. The figure a **Senior Discount** reduces.
+The sum of the totals that count: every **Line**'s, and only those **Components** and **Products** marked **Include in Price**. The figure a **Senior Discount** reduces.
 _Avoid_: Total, Subtotal, Sum
 
 **Down Payment**:

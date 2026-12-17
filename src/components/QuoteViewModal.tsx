@@ -278,6 +278,10 @@ export function QuoteViewModal({
                       <th className="px-4 py-3 text-left">Color</th>
                       <th className="px-4 py-3 text-right">Price</th>
                       <th className="px-4 py-3 text-right">Quantity</th>
+                      {/* The document prints a Line's note between its quantity and its
+                          figure (Col 4: Notes), and this window reads the same way left to
+                          right, so the seller sees the note the customer was handed. */}
+                      <th className="px-4 py-3 text-right">Notes</th>
                     </>
                   )}
                   <th className="px-4 py-3 text-right">Total Price</th>
@@ -370,6 +374,10 @@ export function QuoteViewModal({
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
                         {formatLineQuantity(item.quantity, item.unit)}
                       </td>
+                      {/* The note as it was written at issue, in the column the document
+                          prints it in. A Line nobody wrote a note on keeps the cell empty:
+                          the archive states the note it holds and adds no mark of its own. */}
+                      <td className="px-4 py-3 text-left text-xs text-slate-600">{item.note}</td>
                       {/* The Product's figure in the brand green, as on the Customer Quote
                           table and in the PDF: the one number a row adds to the Grand Total. */}
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-[#2a6f3b]">
@@ -420,6 +428,10 @@ export function QuoteViewModal({
                         <td className="px-4 py-2 text-right font-mono text-xs tabular-nums text-slate-900">
                           {formatLineQuantity(component.quantity, component.unit)}
                         </td>
+                        {/* A Component carries no note, and the Product's columns are drawn
+                            once each per row: the cell stands empty so the figures beneath
+                            stay in their own columns. */}
+                        <td className="px-4 py-2" />
                         <td
                           className={`px-4 py-2 text-right font-mono text-xs tabular-nums ${
                             component.in_total === 1 ? 'text-[#2a6f3b]' : 'text-slate-400'

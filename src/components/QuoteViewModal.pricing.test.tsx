@@ -262,6 +262,78 @@ describe('the Issued Quote window, priced', () => {
   });
 });
 
+describe('the Issued Quote window, a Product Line and its note', () => {
+  /** The Product Quote, with the note its Fascia Line was issued with. */
+  function fasciaQuotedWith(note: string): IssuedQuoteDetail {
+    const detail = issuedQuote();
+    return {
+      ...detail,
+      items: detail.items.map((item) => (item.id === 101 ? { ...item, note } : item)),
+    };
+  }
+
+  /** The window's columns, left to right, as the head of its table states them. */
+  function columnTitles(): string[] {
+    return Array.from(document.querySelectorAll('thead th')).map((cell) => cell.textContent ?? '');
+  }
+
+  /** Where a named column stands, so a cell is read under its own header rather than by number. */
+  function columnOf(title: string): number {
+    const index = columnTitles().indexOf(title);
+    expect(index, `no column titled ${title}`).toBeGreaterThanOrEqual(0);
+    return index;
+  }
+
+  /** The cells of the row whose name reads `name`, one per column. */
+  function cellsOf(name: string): string[] {
+    const row = screen.getByText(name).closest('tr')!;
+    return Array.from(row.querySelectorAll('td')).map((cell) => cell.textContent ?? '');
+  }
+
+  it('reads back the note a Product Line was issued with, beside the quantity it was sold at', () => {
+    renderQuote(fasciaQuotedWith('Pre-bent corners, 4" returns'));
+
+    // The window and the document read the same left to right: the note follows the quantity
+    // and stands before the figure the Line adds (the PDF's Col 4: Notes).
+    expect(columnTitles()).toEqual([
+      'Preview',
+      'Product',
+      'Color',
+      'Price',
+      'Quantity',
+      'Notes',
+      'Total Price',
+    ]);
+
+    const fascia = cellsOf('Fascia');
+    expect(fascia[columnOf('Notes')]).toBe('Pre-bent corners, 4" returns');
+    // The note is a cell of its own: the row's own figures keep their columns.
+    expect(fascia[columnOf('Quantity')]).toBe('12.5 lf');
+    expect(fascia[columnOf('Total Price')]).toBe('$87.50');
+  });
+
+  it('leaves a Line nobody wrote a note on empty, and keeps each Component under its own header', () => {
+    renderQuote();
+
+    // A Line with no note prints nothing at all — not a dash, and never the word `undefined`.
+    expect(cellsOf('Downpipes')[columnOf('Notes')]).toBe('');
+    expect(cellsOf('Steel Plate')[columnOf('Notes')]).toBe('');
+
+    // A Component carries no note, and draws the same number of cells as its Product so its
+    // Color, Price, Quantity and Total still stand under their own headers.
+    const [, freeBrackets] = screen.getAllByText('Brackets');
+    const componentCells = Array.from(freeBrackets.closest('tr')!.querySelectorAll('td')).map(
+      (cell) => cell.textContent ?? ''
+    );
+    expect(componentCells).toHaveLength(columnTitles().length);
+    expect(componentCells[columnOf('Color')]).toBe('Galvalume Silver');
+    expect(componentCells[columnOf('Price')]).toBe('$1.25');
+    expect(componentCells[columnOf('Quantity')]).toBe('12 pcs');
+    expect(componentCells[columnOf('Notes')]).toBe('');
+    expect(componentCells[columnOf('Total Price')]).toBe('$15.00');
+  });
+});
+
 describe('the Issued Quote window, priced in Each', () => {
   /** A Service Quote as the archive holds it: two washes of one wall, the second done twice. */
   function issuedServiceQuote(): IssuedQuoteDetail {

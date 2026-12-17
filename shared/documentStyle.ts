@@ -265,6 +265,14 @@ export const documentTable = {
 } as const;
 
 /**
+ * Where a page's table opens once the head is stamped on it: the line a continuation page's
+ * first row stands on. The first page's table opens lower, under the metadata card; every page
+ * after it opens here, and so does a block that continues on the next page. The head is what
+ * `drawHead` draws and returns, so this is also the line a row is measured against.
+ */
+export const documentContinuationTop = documentContentTop + documentTable.headHeight;
+
+/**
  * How much air a currency symbol keeps off the digits it marks, wherever an amount is set. One
  * value, so a column of figures and the totals beneath it share one grid: the symbol and then
  * the digits start on the same two x positions on every line of the column.
@@ -370,24 +378,16 @@ export function nestedRowHeight(level: number, lines: number): number {
   );
 }
 
-/** The block's height for the rows beneath a Service, each row at its own level's height. */
-export function nestedBlockHeight(rowHeights: readonly number[]): number {
-  return rowHeights.length === 0
-    ? 0
-    : documentNestedLevels.padY * 2 + rowHeights.reduce((sum, height) => sum + height, 0);
-}
-
 /**
- * The tallest a row can be on a fresh page: from the content top — the header every page
- * carries is stamped above it — to the page-break guard, less the table head a continuation
- * page repeats above it. A row that would grow past this cannot fit on any page, so its
- * content is capped to it rather than drawn off the bottom of the page.
+ * The tallest a row can be on a fresh page: from the table's top — the header every page
+ * carries is stamped above it — to the page-break guard. A row that would grow past this cannot
+ * fit on any page, so its content is capped to it rather than drawn off the bottom of the page.
  *
  * `bottom` is where the page's content has to stop: the break guard, unless the document
  * keeps a block of its own above the footer rule — the quote's note — and hands it down.
  */
 function maxRowHeight(bottom: number = tableBreakGuardY): number {
-  return bottom - documentContentTop - documentTable.headHeight;
+  return bottom - documentContinuationTop;
 }
 
 /** A row's height from what it holds: never below `minHeight`, never taller than a page. */

@@ -32,11 +32,11 @@ import {
 } from '../shared/unit.ts';
 import {
   cellPadX,
-  componentBlockHeight,
   contentWidth,
   documentColours,
   documentComponentBlock,
   documentContentTop,
+  documentContinuationTop,
   documentFonts,
   documentInsets,
   documentMoney,
@@ -58,6 +58,7 @@ import {
   type TotalsBarLine,
   IN_TOTAL_ABSENT,
   NO_COLOR,
+  blockReservation,
   createDocument,
   centredTileColumn,
   drawCellText,
@@ -78,6 +79,7 @@ import {
   measureCellHeight,
   noteLayout,
   rowFitsOnPage,
+  sliceBlock,
   totalsBarHeight,
   widestFigureWidth,
   wrapTextToWidth,
@@ -910,7 +912,10 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     for (let j = i + 1; j < quote.items.length && isComponent(quote.items[j]); j++) {
       componentIndexes.push(j);
     }
-    const blockH = componentBlockHeight(componentIndexes.length);
+    // One line per part, each the block's own height: the same list feeds the block's break and
+    // the lines drawn inside it, so the shape and the words cannot disagree.
+    const lineHeights = componentIndexes.map(() => documentComponentBlock.rowHeight);
+    const blockPadY = documentComponentBlock.padY;
 
     // A row whose note wraps onto more lines grows so the full note fits. The Notes column
     // width is fitted from a capped prefix, so only the row height adapts. A quote that records
@@ -925,10 +930,18 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     const rowH = rowHeightFor(Math.ceil(noteH) + NOTE_ROW_PADDING, MIN_ROW_H, contentBottom);
 
     // The last Product carries the bar below it, and every Product carries the block of its
-    // Components: all three stay on one page. A part is never left on a page of its own above
-    // the Product it belongs to, nor the total on a page away from the table it sums.
+    // Components: the row and the block's first piece share a page, so a part is never left on a
+    // page of its own above the Product it belongs to. The block's own breaks, and the room the
+    // bar keeps on the page it ends on, are `sliceBlock`'s to place.
     const isLastLine = quote.items.slice(i + 1).every(isComponent);
-    if (!rowFitsOnPage(y, rowH + blockH + (isLastLine ? barHeight : 0), contentBottom)) {
+    const blockReserved = blockReservation(
+      lineHeights,
+      y + rowH,
+      contentBottom,
+      blockPadY,
+      isLastLine ? barHeight : 0
+    );
+    if (!rowFitsOnPage(y, rowH + blockReserved, contentBottom)) {
       doc.addPage();
       y = drawHead(documentContentTop);
     }
@@ -1059,15 +1072,33 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     // The block of Components this Product came with, directly under its row: the tint, the
     // brand accent down its left edge and one line per part, so the parts read as one piece of
     // equipment with the Product rather than as rows of the table (see documentComponentBlock).
-    if (blockH > 0) {
-      drawComponentBlock(doc, y, componentIndexes.length);
-      componentIndexes.forEach((index, line) =>
-        drawComponentLine(
-          index,
-          y + documentComponentBlock.padY + line * documentComponentBlock.rowHeight
-        )
+    // A block taller than a page continues under the head of the next one, whole lines only: the
+    // tint and the accent close and reopen, so the parts still read as belonging to the Product
+    // above them. Each page is opened as it is drawn, so the row above is already on it.
+    if (lineHeights.length > 0) {
+      const segments = sliceBlock(
+        lineHeights,
+        y,
+        documentContinuationTop,
+        contentBottom,
+        blockPadY,
+        isLastLine ? barHeight : 0
       );
-      y += blockH;
+      for (const segment of segments) {
+        if (segment.opensPage) {
+          doc.addPage();
+          y = drawHead(documentContentTop);
+        }
+        drawComponentBlock(doc, y, segment.count);
+        for (let line = 0; line < segment.count; line++) {
+          drawComponentLine(
+            componentIndexes[segment.first + line],
+            y + blockPadY + line * documentComponentBlock.rowHeight
+          );
+        }
+        // The block ends at the bottom of its last segment, wherever that segment landed.
+        y += segment.height;
+      }
     }
   }
 

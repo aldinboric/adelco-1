@@ -16,6 +16,7 @@ import {
   documentPage,
   documentSizes,
   documentTable,
+  documentTotalsBar,
   documentTracking,
 } from '../shared/documentStyle.ts';
 import {
@@ -75,6 +76,23 @@ function item(index: number, over: Partial<ExportQuotePayload['items'][number]> 
     line_total_cents: 7500,
     ...over,
   };
+}
+
+/**
+ * One Product with `components` Components under it, each named for the place it prints in — so
+ * a block that breaks can be followed down the pages it reaches.
+ */
+function productWithComponents(components: number): ExportQuotePayload['items'] {
+  return [
+    item(0, { product_name: 'Eavestrough' }),
+    ...Array.from({ length: components }, (_, index) =>
+      item(index + 1, {
+        product_name: `Part ${String(index + 1).padStart(2, '0')}`,
+        component: true,
+        in_total: 0,
+      })
+    ),
+  ];
 }
 
 function quote(over: Partial<ExportQuotePayload> = {}): ExportQuotePayload {
@@ -1119,6 +1137,78 @@ describe('the Customer Quote / Invoice', () => {
     // The bar counts Products, and its Grand Total is the quote's own: parts never inflate it.
     expect(page).toContain('1 item(s)');
     expect(page).toContain('GRAND TOTAL:$100.00');
+  });
+
+  it('breaks a block of Components across pages rather than off the paper', async () => {
+    // Fifty Components is what one Product may declare, and the block they make is taller than
+    // any page: it breaks the way the table does — whole lines, and nothing of it under the
+    // margin.
+    for (const components of [38, 50]) {
+      const pdf = await buildSingleQuotePdf(
+        quote({ items: productWithComponents(components), total_cents: 7500 })
+      );
+
+      expect(runsBelow(pdf, documentPage.margin), `${components} Components`).toEqual([]);
+      for (const rect of paintedRects(pdf).flat()) {
+        expect(rect.y + rect.h, `${components} Components`).toBeLessThanOrEqual(
+          documentPage.height - documentPage.margin
+        );
+      }
+
+      // The Product and the first Component of its block share a page, however long it runs.
+      const pages = printedText(pdf);
+      const productPage = pages.findIndex((page) => page.includes('Eavestrough'));
+      expect(pages[productPage], `${components} Components`).toContain('Part 01');
+    }
+  });
+
+  it('reopens a broken block’s tint and accent at every seam, whole lines only', async () => {
+    // The block continues under the head of each page it reaches: the tint and the accent close
+    // and reopen, one field and one rule per segment, each holding whole lines and nothing else.
+    // A segment is `padY` above and below and a whole number of lines between, so the heights
+    // add up to the Components the Product declared.
+    const parts = 50;
+    const pdf = await buildSingleQuotePdf(
+      quote({ items: productWithComponents(parts), total_cents: 7500 })
+    );
+
+    const { padY, rowHeight, accentWidth } = documentComponentBlock;
+    /** How many whole lines a rectangle of this height holds — or null if it holds a cut one. */
+    const linesIn = (height: number): number | null => {
+      const lines = (height - padY * 2) / rowHeight;
+      return lines >= 1 && Math.abs(lines - Math.round(lines)) < 0.01 ? Math.round(lines) : null;
+    };
+
+    const rectsByPage = paintedRects(pdf);
+    const segmentsByPage = rectsByPage.map((pageRects) =>
+      pageRects
+        .filter((rect) => Math.abs(rect.w - contentWidth()) < 0.01)
+        .map((rect) => ({ ...rect, lines: linesIn(rect.h) }))
+        .filter((rect): rect is typeof rect & { lines: number } => rect.lines !== null)
+    );
+    const segments = segmentsByPage.flat();
+    expect(segments.length).toBeGreaterThan(1);
+    expect(segments.reduce((sum, segment) => sum + segment.lines, 0)).toBe(parts);
+
+    // One brand rule down each segment's left edge, exactly as tall as the field it stands on.
+    const accents = rectsByPage
+      .flat()
+      .filter(
+        (rect) =>
+          Math.abs(rect.w - accentWidth) < 0.01 && Math.abs(rect.x - documentPage.margin) < 0.01
+      );
+    expect(accents.map((accent) => accent.h)).toEqual(segments.map((segment) => segment.h));
+
+    // The block ends on its last segment's bottom, and the bar opens exactly there.
+    const lastPage = segmentsByPage.reduce((last, page, index) => (page.length > 0 ? index : last), 0);
+    const lastSegment = segmentsByPage[lastPage].at(-1)!;
+    const bar = rectsByPage[lastPage].find(
+      (rect) =>
+        Math.abs(rect.w - contentWidth()) < 0.01 &&
+        Math.abs(rect.h - documentTotalsBar.height) < 0.01
+    );
+    expect(bar, 'the totals bar under the block').toBeDefined();
+    expect(bar!.y).toBeCloseTo(lastSegment.y + lastSegment.h, 2);
   });
 
   it('keeps a Product’s Components on the page its Product prints on', async () => {

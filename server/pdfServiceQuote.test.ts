@@ -10,8 +10,19 @@ import {
   type ExportServiceQuoteItem,
   type ExportServiceQuotePayload,
 } from './pdfServiceQuote.ts';
-import { documentColours, documentPage, documentSizes, documentTable } from '../shared/documentStyle.ts';
-import { paintedRects, printedText, runsBelow, textRuns } from './testPdfText.ts';
+import {
+  contentWidth,
+  documentColours,
+  documentComponentBlock,
+  documentNestedLevels,
+  documentPage,
+  documentSizes,
+  documentTable,
+  documentTotalsBar,
+  nestedRowHeight,
+} from '../shared/documentStyle.ts';
+import { createDocument } from './pdfDocument.ts';
+import { pageCount, paintedRects, printedText, runsBelow, textRuns } from './testPdfText.ts';
 
 /** One Service Line, as the archive holds one: a Service, its Type, and its amount. */
 function serviceLine(over: Partial<ExportServiceQuoteItem> = {}): ExportServiceQuoteItem {
@@ -71,6 +82,20 @@ function good(over: Partial<ExportServiceQuoteItem> = {}): ExportServiceQuoteIte
 /** Everything the document printed, page by page, as one reader would read it. */
 async function pageText(payload: ExportServiceQuotePayload): Promise<string> {
   return printedText(await buildServiceQuotePdf(payload)).join('\n');
+}
+
+/**
+ * One Service with `pieces` goods drawn beneath it, each named for the place it prints in — so a
+ * block that breaks can be followed down the pages it reaches.
+ */
+function serviceWithGoods(
+  pieces: number,
+  nameOf: (index: number) => string = (index) => `Fascia ${String(index + 1).padStart(3, '0')}`
+): ExportServiceQuoteItem[] {
+  return [
+    serviceLine({ product_name: 'Fascia Install' }),
+    ...Array.from({ length: pieces }, (_, index) => good({ product_name: nameOf(index) })),
+  ];
 }
 
 describe('a Service Quote’s document', () => {
@@ -265,6 +290,239 @@ describe('a Service Quote’s document', () => {
     expect(runs.filter((run) => run.text === 'incl.')).toHaveLength(2);
     // The block carries no caption of its own: the table's seven headers are the only ones.
     expect(page.match(/Price/g) ?? []).toHaveLength(2); // `Price` under `Total Price`, and that is all.
+  });
+
+  it('breaks the goods beneath a Service across pages rather than off the paper', async () => {
+    // 18, 30, 60 and the 199 goods a quote may hold under one Service: the block is taller than
+    // any page, so it breaks the way the table does — and nothing of it, not a word and not the
+    // tint, reaches the margin the footer keeps.
+    for (const pieces of [18, 30, 60, 199]) {
+      const pdf = await buildServiceQuotePdf(quote({ items: serviceWithGoods(pieces) }));
+
+      expect(runsBelow(pdf, documentPage.margin), `${pieces} goods`).toEqual([]);
+      // A rectangle's depth is its bottom edge, in points from the page's top: `792 − y` would be
+      // a top-margin check, and would pass with the block hanging 14 pt off the paper.
+      for (const rect of paintedRects(pdf).flat()) {
+        expect(rect.y + rect.h, `${pieces} goods`).toBeLessThanOrEqual(
+          documentPage.height - documentPage.margin
+        );
+      }
+
+      // The Service and the first good of its block share a page, however long the block runs.
+      const pages = printedText(pdf);
+      const servicePage = pages.findIndex((page) => page.includes('Fascia Install'));
+      expect(pages[servicePage], `${pieces} goods`).toContain('Fascia 001');
+    }
+  });
+
+  it('wraps a long name inside its own band, off its Color and off the good below it', async () => {
+    // A Product's name is legal up to 120 characters. The row is measured from what it prints:
+    // the name wraps in a band that ends where its Color begins, and the row grows to hold the
+    // spec beneath it — so no word of it can land on the Color, and the next good starts below.
+    const longName =
+      'Pressure-Treated Cedar Raised Garden Bed Kit With Corner Brackets And Liner And A Great Many Other Words, All Told Whole';
+    const secondName =
+      'Pressure-Treated Cedar Raised Garden Bed Kit With Corner Brackets And Liner And A Great Many Other Words, All Told Again';
+    expect(longName).toHaveLength(120);
+    expect(secondName).toHaveLength(120);
+    const cedar = { material_type: 'Cedar', color_name: 'Cedar Brown', color_hex: '#8B5A2B' };
+    const pdf = await buildServiceQuotePdf(
+      quote({
+        items: [
+          serviceLine({ product_name: 'Cedar Beds' }),
+          good({ product_name: longName, ...cedar }),
+          good({ product_name: secondName, ...cedar }),
+        ],
+      })
+    );
+
+    // No two runs of text share a point on the page: not the name and the Color beside it, not
+    // its spec and the good below it. Measured in the face and size each run was drawn in.
+    const probe = createDocument();
+    textRuns(pdf).forEach((runs, page) => {
+      const boxes = runs.map((run) => {
+        probe.font(run.family).fontSize(run.size);
+        return {
+          text: run.text,
+          x0: run.x,
+          x1: run.x + probe.widthOfString(run.text),
+          y0: run.y - run.size * 0.2,
+          y1: run.y + run.size * 0.8,
+        };
+      });
+      for (let a = 0; a < boxes.length; a++) {
+        for (let b = a + 1; b < boxes.length; b++) {
+          const overlapX = Math.min(boxes[a].x1, boxes[b].x1) - Math.max(boxes[a].x0, boxes[b].x0);
+          const overlapY = Math.min(boxes[a].y1, boxes[b].y1) - Math.max(boxes[a].y0, boxes[b].y0);
+          expect(
+            overlapX > 0.2 && overlapY > 0.2,
+            `page ${page + 1}: “${boxes[a].text}” printed over “${boxes[b].text}”`
+          ).toBe(false);
+        }
+      }
+    });
+
+    // Each good's spec prints whole, under its own name and above the good that follows it: the
+    // row grew to hold it rather than letting it run onto the next row. Both names open on the
+    // same word, so the first line of each is the run that says which good is which.
+    const firstPage = textRuns(pdf)[0];
+    const firstLines = firstPage.filter((run) => run.text.startsWith('Pressure-Treated'));
+    const specs = firstPage.filter((run) => run.text === 'Cedar (26 ga 5" x 10\')');
+    expect(firstLines).toHaveLength(2);
+    expect(specs).toHaveLength(2);
+    expect(firstLines[0].y).toBeGreaterThan(specs[0].y);
+    expect(specs[0].y).toBeGreaterThan(firstLines[1].y);
+    expect(firstLines[1].y).toBeGreaterThan(specs[1].y);
+  });
+
+  it('breaks a block of unequal rows too, without cutting one in two', async () => {
+    // Every fourth good carries a 120-character name, so the rows under the break are not all
+    // the same height: the block still breaks in whole rows, and nothing of it — not a word and
+    // not the tint — reaches the margin the footer keeps.
+    const tail =
+      'Pressure-Treated Cedar Raised Garden Bed Kit With Corner Brackets And Liner And A Great Many More Words, Sold';
+    const named = (index: number) =>
+      index % 4 === 0
+        ? `Fascia ${String(index + 1).padStart(3, '0')} ${tail}`
+        : `Fascia ${String(index + 1).padStart(3, '0')}`;
+    expect(named(0)).toHaveLength(120);
+    const pieces = 60;
+    const pdf = await buildServiceQuotePdf(quote({ items: serviceWithGoods(pieces, named) }));
+
+    expect(runsBelow(pdf, documentPage.margin)).toEqual([]);
+    for (const rect of paintedRects(pdf).flat()) {
+      expect(rect.y + rect.h).toBeLessThanOrEqual(documentPage.height - documentPage.margin);
+    }
+
+    // Every good printed once, in the payload's order: the tall names break the rows and never
+    // the run of them.
+    const printed = printedText(pdf).flatMap((page) =>
+      [...page.matchAll(/Fascia (\d{3})/g)].map((found) => Number(found[1]))
+    );
+    expect(printed).toEqual(Array.from({ length: pieces }, (_, i) => i + 1));
+
+    // Every good's first line stands inside one segment of the block, on its own page: a row cut
+    // in two would leave its name outside the tint that holds it.
+    const segmentsByPage = paintedRects(pdf).map((rects) =>
+      rects.filter((rect) => Math.abs(rect.w - contentWidth()) < 0.01)
+    );
+    textRuns(pdf).forEach((runs, index) => {
+      for (const run of runs.filter((printed) => /^Fascia \d{3}/.test(printed.text))) {
+        const fromTop = documentPage.height - run.y;
+        const host = segmentsByPage[index].find(
+          (segment) => fromTop >= segment.y && fromTop <= segment.y + segment.h
+        );
+        expect(host, `${run.text} on page ${index + 1}`).toBeDefined();
+      }
+    });
+  });
+
+  it('takes more pages as the goods grow, and prints every one of them once, in order', async () => {
+    // A quote may hold two hundred rows, nested ones included, so the document is asked for a
+    // block of 18, 30, 60 and the 199 goods that fill it to the last: each is longer than the
+    // last, and no good is dropped, repeated, or printed out of the order the payload keeps.
+    const counts = [18, 30, 60, 199];
+    const pages: number[] = [];
+    for (const pieces of counts) {
+      const pdf = await buildServiceQuotePdf(quote({ items: serviceWithGoods(pieces) }));
+      pages.push(pageCount(pdf));
+
+      const printed = printedText(pdf).flatMap((page) =>
+        [...page.matchAll(/Fascia (\d{3})/g)].map((found) => Number(found[1]))
+      );
+      expect(printed, `${pieces} goods`).toEqual(
+        Array.from({ length: pieces }, (_, i) => i + 1)
+      );
+    }
+
+    for (let i = 1; i < pages.length; i++) {
+      expect(pages[i], `${counts[i]} goods`).toBeGreaterThan(pages[i - 1]);
+    }
+  });
+
+  it('closes the tint and reopens it at every seam, whole goods only', async () => {
+    // Every good beneath a Service prints at the first level's height, one 34.5pt row each. A
+    // segment of the block is `padY` above and below and a whole number of those rows between:
+    // a height of 9 + k·34.5 is a height no row was cut to reach, and the segments' rows add up
+    // to every good — so the block continues across the break without losing one.
+    const pieces = 60;
+    const pdf = await buildServiceQuotePdf(quote({ items: serviceWithGoods(pieces) }));
+
+    const rowHeight = nestedRowHeight(1, 2);
+    const padY = documentNestedLevels.padY;
+    /** How many whole goods a rectangle of this height holds — or null if it holds a cut one. */
+    const rowsIn = (height: number): number | null => {
+      const rows = (height - padY * 2) / rowHeight;
+      return rows >= 1 && Math.abs(rows - Math.round(rows)) < 0.01 ? Math.round(rows) : null;
+    };
+
+    const segmentsByPage = paintedRects(pdf).map((rects) =>
+      rects
+        .filter((rect) => Math.abs(rect.w - contentWidth()) < 0.01)
+        .map((rect) => ({ ...rect, rows: rowsIn(rect.h) }))
+        .filter((rect): rect is typeof rect & { rows: number } => rect.rows !== null)
+    );
+    const segments = segmentsByPage.flat();
+    // The block broke, and every piece of it is a whole number of goods.
+    expect(segments.length).toBeGreaterThan(1);
+    expect(segments.reduce((sum, segment) => sum + segment.rows, 0)).toBe(pieces);
+
+    // Every good is printed inside one of those segments, on the page it was drawn on.
+    textRuns(pdf).forEach((runs, page) => {
+      for (const run of runs.filter((printed) => /^Fascia \d{3}$/.test(printed.text))) {
+        // The run's y is read from the page's bottom, the rectangle's from its top.
+        const fromTop = documentPage.height - run.y;
+        const host = segmentsByPage[page].find(
+          (segment) => fromTop >= segment.y && fromTop <= segment.y + segment.h
+        );
+        expect(host, `${run.text} on page ${page + 1}`).toBeDefined();
+      }
+    });
+
+    // The block ends on its last segment's bottom, and the bar opens exactly there: a broken
+    // block leaves the table where the table's own closing block expects it.
+    const lastPage = segmentsByPage.reduce((last, page, index) => (page.length > 0 ? index : last), 0);
+    const lastSegment = segmentsByPage[lastPage].at(-1)!;
+    const bar = paintedRects(pdf)[lastPage].find(
+      (rect) =>
+        Math.abs(rect.w - contentWidth()) < 0.01 &&
+        Math.abs(rect.h - documentTotalsBar.height) < 0.01
+    );
+    expect(bar, 'the totals bar under the block').toBeDefined();
+    expect(bar!.y).toBeCloseTo(lastSegment.y + lastSegment.h, 2);
+  });
+
+  it('draws a block that fits as one rectangle, its ordinary row at the level’s own height', async () => {
+    // A block that fits is the block it has always been: one tint, one accent, one rectangle of
+    // the two rows' heights. The break must not be paid for by a block that never breaks.
+    const pdf = await buildServiceQuotePdf(
+      quote({
+        items: [
+          serviceLine({ product_name: 'Fascia Install' }),
+          good(),
+          good({ product_name: 'Brackets', unit: 'qty', quantity: 6, line_total_cents: 750, depth: 2 }),
+        ],
+      })
+    );
+
+    // The first level's row is a name over its spec, and that is 34.5pt whatever the code does;
+    // the second level's is one line. The block is `padY` above and below and those two between,
+    // so the two rectangles it paints are one field and one accent, exactly that tall.
+    expect(nestedRowHeight(1, 2)).toBe(34.5);
+    const height =
+      documentNestedLevels.padY * 2 + nestedRowHeight(1, 2) + nestedRowHeight(2, 1);
+    const rects = paintedRects(pdf).flat();
+    const fields = rects.filter(
+      (rect) => Math.abs(rect.w - contentWidth()) < 0.01 && Math.abs(rect.h - height) < 0.01
+    );
+    expect(fields).toHaveLength(1);
+    const accent = rects.filter(
+      (rect) =>
+        Math.abs(rect.w - documentComponentBlock.accentWidth) < 0.01 &&
+        Math.abs(rect.h - height) < 0.01
+    );
+    expect(accent).toHaveLength(1);
+    expect(accent[0].x).toBeCloseTo(documentPage.margin, 2);
   });
 
   it('grows a row to the whole of a note, and prints every word of it', async () => {

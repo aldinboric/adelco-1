@@ -1320,6 +1320,155 @@ export function rowFitsOnPage(
   return y + rowHeight <= bottom;
 }
 
+/**
+ * The room one whole row of a block takes inside a segment: its own height and the two `padY`
+ * the segment opens and closes with. One expression, because a segment's height, a segment's
+ * fallback and the reservation a row keeps for both are the same quantity.
+ */
+function segmentForOneRow(rowHeight: number, padY: number): number {
+  return padY * 2 + rowHeight;
+}
+
+/**
+ * How many of a block's rows fit in one segment above `bottom`, counting from the row at
+ * `first`, and the height that segment takes: whole rows only, and the two `padY` it opens and
+ * closes with. `reserve` is the room the page keeps under the block — the totals bar, which
+ * closes beneath the table it sums — so a segment never fills a page the document has already
+ * promised.
+ *
+ * Nothing fits when the answer is `0`: the caller decides what to do with a block that cannot
+ * open where it stands, which is the only place where the page it continues on is known.
+ */
+function rowsInSegment(
+  rowHeights: readonly number[],
+  first: number,
+  top: number,
+  bottom: number,
+  padY: number,
+  reserve = 0
+): { count: number; height: number } {
+  const room = bottom - reserve - top;
+  let height = segmentForOneRow(0, padY);
+  let count = 0;
+  while (first + count < rowHeights.length && height + rowHeights[first + count] <= room) {
+    height += rowHeights[first + count];
+    count += 1;
+  }
+  return count === 0 ? { count: 0, height: 0 } : { count, height };
+}
+
+/**
+ * What a row keeps free under itself for the block it carries: the height of the block's own
+ * first segment — the segment `sliceBlock` opens with, measured where the row leaves it. The row
+ * and that first piece share a page, which is why a document asks this *before* it draws the row
+ * and not after.
+ *
+ * `lastReserve` is the room the page keeps under the last row — the totals bar, closing beneath
+ * the table it sums — and it binds only the segment the block ends on, so a block that breaks is
+ * not pushed a page down for a bar it will never meet. Asking the block rather than restating
+ * its arithmetic is what keeps this reservation and the block's own break from disagreeing.
+ */
+export function blockReservation(
+  rowHeights: readonly number[],
+  top: number,
+  bottom: number,
+  padY: number,
+  lastReserve = 0
+): number {
+  if (rowHeights.length === 0) return lastReserve;
+
+  // Where not one whole row fits under the row, the block opens on the page after it, and the
+  // row keeps the room that page's first row takes — never the room this page would squeeze it
+  // into, which would let the row and the block's first piece be separated.
+  if (rowsInSegment(rowHeights, 0, top, bottom, padY).count === 0) {
+    return segmentForOneRow(rowHeights[0], padY);
+  }
+  return sliceBlock(rowHeights, top, top, bottom, padY, lastReserve)[0].height;
+}
+
+/** Where one segment of a block goes: its first row, how many it holds, and the rectangle. */
+export interface BlockSegment {
+  /** The index of the block's first row this segment holds. */
+  first: number;
+  /** How many of the block's rows it holds — whole rows, never half of one. */
+  count: number;
+  /** The height it closes with: `padY` above and below, and the rows between. */
+  height: number;
+  /** Whether it opens a page of its own, under the head every page of the document carries. */
+  opensPage: boolean;
+}
+
+/**
+ * Where a block taller than a page goes: whole rows only, each segment opened and closed by its
+ * own `padY`, no row cut in two. The first segment starts where the row above stopped — `startTop`
+ * — and every next one under the head of a fresh page, whose content begins at `nextTop`.
+ *
+ * A block that fits comes back as one segment that opens no page, so a block that fits is still
+ * the one rectangle it has always been.
+ *
+ * Nothing here draws or turns a page: the segments arrive in the order they are drawn, and the
+ * caller opens each page as it reaches it (`opensPage`). Turning them here would turn the page
+ * before the row the block hangs from was drawn on it.
+ *
+ * `lastReserve` is the room the document keeps under the page the block **ends** on — the totals
+ * bar, which belongs under the table it sums. It is taken from the last segment alone and never
+ * from the first, so a long block is not pushed a page down for a bar it will not meet. Where a
+ * page cannot hold both, the bar opens the page after the rows rather than the rows open one
+ * without it.
+ *
+ * A row is measured to fit a whole page (`rowHeightFor`), so a segment always holds at least one
+ * row once a fresh page is open. The one case that does not is content taller than any page can
+ * hold: such a segment takes the room it has, and never a point of the margin under it.
+ */
+export function sliceBlock(
+  rowHeights: readonly number[],
+  startTop: number,
+  nextTop: number,
+  bottom: number,
+  padY: number,
+  lastReserve = 0
+): BlockSegment[] {
+  const segments: BlockSegment[] = [];
+  let top = startTop;
+  let first = 0;
+  // Every segment after the first opens a page of its own, so one fresh page is all a segment
+  // ever needs to be measured against.
+  let opensPage = false;
+
+  while (first < rowHeights.length) {
+    let segment = rowsInSegment(rowHeights, first, top, bottom, padY);
+    // The block's last rows keep the room reserved under the table, so the bar closes on the
+    // page they land on. Rows the reservation would strand are left to the next page, which
+    // opens with room for both.
+    const endsHere = first + segment.count === rowHeights.length;
+    if (endsHere && lastReserve > 0) {
+      const held = rowsInSegment(rowHeights, first, top, bottom, padY, lastReserve);
+      if (held.count > 0 && held.count < segment.count) segment = held;
+    }
+
+    if (segment.count === 0) {
+      if (!opensPage) {
+        top = nextTop;
+        opensPage = true;
+        continue;
+      }
+      segment = {
+        count: 1,
+        height: Math.min(bottom - top, segmentForOneRow(rowHeights[first], padY)),
+      };
+    }
+
+    segments.push({ first, count: segment.count, height: segment.height, opensPage });
+    first += segment.count;
+    if (first < rowHeights.length) {
+      top = nextTop;
+      opensPage = true;
+    }
+  }
+
+  return segments;
+}
+
 // ---------------------------------------------------------------------------
 // The totals bar
 // ---------------------------------------------------------------------------

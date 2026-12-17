@@ -25,15 +25,16 @@ import {
   contentWidth,
   documentColours,
   documentContentTop,
+  documentContinuationTop,
   documentFonts,
   documentInsets,
   documentMoney,
   documentNestedLevels,
   documentSizes,
   documentTable,
-  nestedBlockHeight,
   nestedRowHeight,
   nestedLevelSize,
+  rowHeightFor,
 } from '../shared/documentStyle.ts';
 import {
   IN_TOTAL_ABSENT,
@@ -51,6 +52,8 @@ import {
   measureCellHeight,
   moneyColumnRightEdge,
   rowFitsOnPage,
+  blockReservation,
+  sliceBlock,
   totalsBarHeight,
   widestFigureWidth,
   wrapTextToWidth,
@@ -354,26 +357,85 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
   };
 
   /**
+   * The band a good's name is set in: past the Service column's inset, one step further in at
+   * each level, and ending where the good's Color begins. The name stops before the Color
+   * starts, so a long one wraps onto its own rows instead of printing over the colour the good
+   * was sold in — the Color answers to no column of its own, and it keeps its room.
+   */
+  const nestedNameBand = (level: number): { x: number; width: number } => {
+    const x = cols[1].x + documentInsets.cellDense + documentNestedLevels.indent * level;
+    return { x, width: cols[2].x - documentInsets.cellDense - x };
+  };
+
+  /**
+   * A good's row, measured once: the height it takes, and the two stacks the first level prints
+   * inside it, so the height the block is cut by and the words drawn in it come from one
+   * measurement and cannot disagree.
+   */
+  interface MeasuredNestedRow {
+    height: number;
+    /** The name's own height, in the face and size the row sets it in. */
+    nameH: number;
+    /** The spec's, when the row has one to print beneath the name. */
+    specH: number;
+  }
+
+  /**
+   * The height a good's row takes, measured from what it prints: a name that wraps to three
+   * lines takes the three, and the spec beneath it stays inside the same band. It is never
+   * below the height its level asks for — so a short-named good keeps exactly the row it has
+   * always had.
+   *
+   * A row is capped to the room a page has *inside a block segment* — the page's own room less
+   * the `padY` the segment opens and closes with — so the row of any content still fits the page
+   * it continues on, inside its own tint. Past that it is ellipsised, like every other row that
+   * cannot fit. A part below the first level prints its name and spec on one line, ellipsised
+   * inside the band, so its row keeps its level's height however long the name is.
+   */
+  const measureNestedRow = (item: ExportServiceQuoteItem): MeasuredNestedRow => {
+    const level = item.depth;
+    if (level !== 1) return { height: nestedRowHeight(level, 1), nameH: 0, specH: 0 };
+
+    const band = nestedNameBand(level);
+    const padY = documentNestedLevels.padY;
+    const spec = formatMaterialSizeLine(item.material_type, item);
+    doc
+      .font(documentFonts.bodySemibold)
+      .fontSize(nestedLevelSize(documentSizes.quoteLineName, level));
+    const nameH = measureCellHeight(doc, item.product_name, { width: band.width });
+    doc.font(documentFonts.body).fontSize(nestedLevelSize(documentSizes.quoteLineDetail, level));
+    const specH = spec ? measureCellHeight(doc, spec, { width: band.width }) : 0;
+    const stackH = nameH + (spec ? 2 + specH : 0);
+    return {
+      height: rowHeightFor(
+        Math.ceil(padY * 2 + stackH),
+        nestedRowHeight(level, spec ? 2 : 1),
+        contentBottom - padY * 2
+      ),
+      nameH,
+      specH,
+    };
+  };
+
+  /**
    * One good in the block under a Service: its name with its Material Type and Size — under it
    * at the first level, beside it at the second — then its Color, its quantity and its amount.
    * Every level is indented past the one above and set a step smaller: nothing else carries the
    * hierarchy, since no level below the first has a column of its own.
    */
-  const drawNestedRow = (index: number, top: number, height: number): void => {
+  const drawNestedRow = (index: number, top: number, measured: MeasuredNestedRow): void => {
     const item = quote.items[index];
     const level = item.depth;
+    const { height, nameH, specH } = measured;
     const nameSize = nestedLevelSize(documentSizes.quoteLineName, level);
     const detailSize = nestedLevelSize(documentSizes.quoteLineDetail, level);
     const figureSize = nestedLevelSize(documentSizes.money, level);
     const indent = documentNestedLevels.indent * level;
-    const nameX = cols[1].x + documentInsets.cellDense + indent;
-    const nameW = cols[3].x - documentInsets.cellDense - nameX;
+    const { x: nameX, width: nameW } = nestedNameBand(level);
     const spec = formatMaterialSizeLine(item.material_type, item);
 
     if (level === 1) {
       // The name over the spec: the good is named first and described beneath, as a Product is.
-      const nameH = measureCellHeight(doc, item.product_name, { width: nameW });
-      const specH = spec ? measureCellHeight(doc, spec, { width: nameW }) : 0;
       const stackH = nameH + (spec ? 2 + specH : 0);
       let cursorY = top + Math.max(documentNestedLevels.padY, (height - stackH) / 2);
 
@@ -483,14 +545,10 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     for (let j = i + 1; j < quote.items.length && isNested(quote.items[j]); j++) {
       nestedIndexes.push(j);
     }
-    const blockH = nestedBlockHeight(
-      nestedIndexes.map((index) => {
-        const row = quote.items[index];
-        // A good at the first level prints its name over its spec; a part prints one line.
-        const spec = formatMaterialSizeLine(row.material_type, row);
-        return nestedRowHeight(row.depth, row.depth === 1 && spec ? 2 : 1);
-      })
-    );
+    // Each good measured once, so the block's shape and the rows drawn in it cannot disagree.
+    const nestedRows = nestedIndexes.map((index) => measureNestedRow(quote.items[index]));
+    const nestedHeights = nestedRows.map((row) => row.height);
+    const nestedPadY = documentNestedLevels.padY;
 
     // The row is as tall as the taller of its two stacks — the Photo and name, the amount and
     // its range — and as tall as its note wraps to, never shorter than the tile it draws.
@@ -514,15 +572,24 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     const noteH = wrappedNote ? measureCellHeight(doc, wrappedNote, { width: noteW }) : 0;
 
     const rowH = Math.min(
-      contentBottom - documentContentTop - documentTable.headHeight,
+      contentBottom - documentContinuationTop,
       Math.max(MIN_SERVICE_ROW_H, priceStackH + NOTE_ROW_PADDING, Math.ceil(noteH) + NOTE_ROW_PADDING)
     );
 
     // The last Service carries the bar below it, and every Service carries the block of its
-    // goods: all three stay on one page, so no total is ever separated from the table it sums.
+    // goods: the row and the block's first piece share a page, so no Service is separated from
+    // the goods it was sold with. The block's own breaks, and the room the bar keeps on the page
+    // it ends on, are `sliceBlock`'s to place.
     const isLastLine = quote.items.slice(i + 1).every(isNested);
     const barHeight = totalsBarHeight({ summary: '', lines: barLines });
-    if (!rowFitsOnPage(y, rowH + blockH + (isLastLine ? barHeight : 0), contentBottom)) {
+    const blockReserved = blockReservation(
+      nestedHeights,
+      y + rowH,
+      contentBottom,
+      nestedPadY,
+      isLastLine ? barHeight : 0
+    );
+    if (!rowFitsOnPage(y, rowH + blockReserved, contentBottom)) {
       doc.addPage();
       y = drawHead(documentContentTop);
     }
@@ -617,18 +684,34 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     drawRowBand(doc, y, rowH, cols);
     y += rowH;
 
-    // The goods this Service carries, under its row: one block, a level smaller at each step.
-    if (blockH > 0) {
-      drawNestedBlock(doc, y, blockH);
-      let nestedTop = y + documentNestedLevels.padY;
-      for (const index of nestedIndexes) {
-        const row = quote.items[index];
-        const spec = formatMaterialSizeLine(row.material_type, row);
-        const rowHeight = nestedRowHeight(row.depth, row.depth === 1 && spec ? 2 : 1);
-        drawNestedRow(index, nestedTop, rowHeight);
-        nestedTop += rowHeight;
+    // The goods this Service carries, under its row: whole goods per page, each segment closing
+    // as one block — its tint and its accent close and reopen, so the goods read as continuing
+    // beneath the Service above them, a level smaller at each step. Each page the block reaches
+    // is opened as it is drawn, so the row above is already on the page it breaks from.
+    if (nestedRows.length > 0) {
+      const segments = sliceBlock(
+        nestedHeights,
+        y,
+        documentContinuationTop,
+        contentBottom,
+        nestedPadY,
+        isLastLine ? barHeight : 0
+      );
+      for (const segment of segments) {
+        if (segment.opensPage) {
+          doc.addPage();
+          y = drawHead(documentContentTop);
+        }
+        drawNestedBlock(doc, y, segment.height);
+        let nestedTop = y + nestedPadY;
+        for (let k = 0; k < segment.count; k++) {
+          const row = segment.first + k;
+          drawNestedRow(nestedIndexes[row], nestedTop, nestedRows[row]);
+          nestedTop += nestedRows[row].height;
+        }
+        // The block ends at the bottom of its last segment, wherever that segment landed.
+        y += segment.height;
       }
-      y += blockH;
     }
   }
 

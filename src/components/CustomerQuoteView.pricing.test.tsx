@@ -507,6 +507,38 @@ describe('the Customer Quote screen, priced', () => {
     expect(screen.queryByRole('button', { name: 'Not included in price' })).toBeNull();
   });
 
+  it('opens the Components window from the row inside the table and writes the parts back to it', () => {
+    const { container } = renderQuote(
+      draft({ items: [line({ rowKey: 'fascia', quantity_input: '10' })] })
+    );
+
+    // The Product declares Brackets and Installation; the row carries neither yet.
+    fireEvent.click(screen.getByRole('button', { name: 'Add components' }));
+    const window = screen.getByRole('dialog');
+
+    fireEvent.change(within(window).getByLabelText('Add a Component'), { target: { value: '2' } });
+    fireEvent.change(within(window).getByLabelText('Color for Brackets'), {
+      target: { value: '21' },
+    });
+    fireEvent.change(within(window).getByLabelText('Quantity for Brackets'), {
+      target: { value: '40' },
+    });
+    // Nothing sits beneath the row until the window is confirmed, so what follows is the
+    // window's answer rather than a row that was already there.
+    expect(container.querySelectorAll('tbody tr.ui-table-subrow')).toHaveLength(0);
+    fireEvent.click(within(window).getByRole('button', { name: 'Confirm' }));
+
+    // The window closes, and the part lands beneath the row it was opened from: 40 pcs of
+    // Brackets at $1.25, still out of the price, so the Grand Total is the Fascia alone.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const parts = Array.from(container.querySelectorAll<HTMLElement>('tbody tr.ui-table-subrow'));
+    expect(parts).toHaveLength(1);
+    expect(within(parts[0]).getByText('Brackets')).toBeInTheDocument();
+    expect(within(parts[0]).getByText('$50.00')).toBeInTheDocument();
+    expect(footerText(container)).toContain('Grand Total:$50.00');
+    expect(screen.getByRole('button', { name: '1 component added' })).toBeInTheDocument();
+  });
+
   it('re-prices the Line and the Grand Total as the seller types a quantity', () => {
     const onChangeDraft = vi.fn();
     const { container } = renderQuote(

@@ -53,7 +53,8 @@ describe("the Unit of a Product", () => {
   });
 
   it('refuses a Unit the app does not sell in, in the words the form has to show', () => {
-    for (const bad of ['feet', 'PCS', 'linear-feet', 'linear_feet', 'fixed', 3, {}]) {
+    // The symbol is `lf`, so `ft` is no more a Unit here than the words it abbreviates.
+    for (const bad of ['feet', 'ft', 'PCS', 'linear-feet', 'linear_feet', 'fixed', 3, {}]) {
       expect(parseProductUnit(bad), `unit ${JSON.stringify(bad)}`).toEqual({
         ok: false,
         error: PRODUCT_UNIT_REFUSAL,

@@ -205,14 +205,14 @@ export function unitCellLabel(unit: ProductUnit | ServiceUnit): string {
 }
 
 /**
- * The Unit a Product payload declares, as a choice. A payload saying nothing — absent, `null`
- * or blanks — is linear feet, which is what the form preselects and what every Product recorded
- * before the choice carries: nothing becomes Fixed Price by a field being left out. The form's
- * own value for no Unit at all is what declares it, and a measure the app does not sell in is
- * refused rather than guessed at.
+ * The Unit a `unit` value names, as a choice. A value that names nothing — blank, `null` or
+ * absent — is linear feet, which is what the form preselects and what every Product recorded
+ * before the choice carries. The form's own value for no Unit at all declares it, and a measure
+ * the app does not sell in is refused rather than guessed at.
  *
- * This reads a value, and cannot tell a `null` nobody sent from one a client sent on purpose;
- * `parseProductUnitField` is what decides that, and is what a request body is read with.
+ * A value cannot say whether it was sent: the `null` a Fixed Price Product reads back and the
+ * `null` of a field nobody typed are the same value here, so this answers the foot for both.
+ * `parseProductUnitField` is what tells them apart, and is what a request body is read with.
  */
 export function parseProductUnit(
   raw: unknown
@@ -230,12 +230,13 @@ export function parseProductUnit(
 /**
  * The Unit a Product payload declares, reading the field as well as its value. A `null` the
  * payload actually carries is the catalog's own answer for a Fixed Price Product, so a client
- * that reads one and sends it back keeps it Fixed Price; a field the payload does not carry at
- * all is a record written before a Unit could be declared, and keeps selling by the foot. What
- * every other value means is `parseProductUnit`'s to say, so the two never disagree.
+ * that reads one and sends it back keeps it Fixed Price. A field the payload does not carry is
+ * not a choice at all, and records the foot — what every Product recorded before a Unit could be
+ * declared sells in, and what the form preselects. What every other value means is
+ * `parseProductUnit`'s to say, so the two never disagree.
  *
- * Presence is asked of the body itself and not of a prototype method: a multipart request's body
- * has no prototype for `hasOwnProperty` to be found on.
+ * Presence is asked of the body itself and not of a prototype method: a body built without a
+ * prototype, as a multipart request's is, has no `hasOwnProperty` to be found on.
  */
 export function parseProductUnitField(
   body: Record<string, unknown>

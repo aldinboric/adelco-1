@@ -517,7 +517,9 @@ describe('the Unit a Product is sold in (ADR-0011)', () => {
     expect(silent.status).toBe(201);
     expect(silent.body.unit).toBe('lf');
 
-    // An edit that says nothing about the Unit says nothing, so the Product keeps the foot.
+    // An edit is read the same way: naming no Unit records the foot rather than leaving the
+    // recorded one alone. It is why a client that read a Fixed Price Product has to send the
+    // null back — the panel always sends the field whole, so it never lands here.
     const edit = new FormData();
     edit.append('name', 'Silent');
     edit.append('materials', JSON.stringify([{ name: 'Flat', price_per_lf_cents: 4000 }]));
@@ -564,7 +566,7 @@ describe('the Unit a Product is sold in (ADR-0011)', () => {
     // The read a client builds its edit form from carries no Unit at all for this Product.
     const read = (await listedProducts(adminCookie)).find(
       (product) => product.id === created.body.id
-    ) as { name: string; unit: string | null; materials: unknown } | undefined;
+    );
     expect(read?.unit).toBeNull();
 
     // Sending that same body back is the client choosing Fixed Price again, so nothing changes.

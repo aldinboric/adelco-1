@@ -25,11 +25,17 @@ import {
 } from '../../shared/quoteComponents.ts';
 import { DEFAULT_QUOTE_KIND, QUOTE_KIND_WORDS } from '../../shared/quoteKind.ts';
 import {
-  isQuotableEachService,
-  serviceAmountLabel,
+  isQuotableService,
+  servicePickerAmountLabel,
+  servicePricePoint,
+  servicePricePoints,
   serviceTypeLabel,
 } from '../../shared/service.ts';
-import { serviceLineTotalCents } from '../../shared/serviceLine.ts';
+import {
+  CREW_MARK,
+  serviceLineCountKind,
+  serviceLineTotalCents,
+} from '../../shared/serviceLine.ts';
 import {
   SENIOR_DISCOUNT_PCTS,
   formatSeniorDiscountPct,
@@ -138,11 +144,12 @@ function componentRowStatus(
 const COLUMN_ALIGN = { left: 'text-left', right: 'text-right', center: 'text-center' } as const;
 
 /**
- * A Service's line in its picker: its name and the amount the catalog holds for it, read in
- * Each, so a seller picks the work by what it costs rather than by its name alone.
+ * A Service's line in its picker: its name and the amount the catalog holds for it, so a seller
+ * picks the work by what it costs rather than by its name alone. An Each Service states its one
+ * Price, and a measure-charged one the least its Charges ask.
  */
 function servicePickerLabel(service: Service): string {
-  return `${service.name} (${serviceAmountLabel(service)})`;
+  return `${service.name} (${servicePickerAmountLabel(service)})`;
 }
 
 /**
@@ -290,10 +297,10 @@ export function CustomerQuoteView({
   const quoteKind: QuoteKind = draft.kind ?? DEFAULT_QUOTE_KIND;
   const isServiceQuote = quoteKind === 'service';
 
-  // The Services the Service table can price: in stock, not a Preview, and charged in Each by a
-  // Price of their own — which is the one shape this build's Price column states (ADR-0019).
+  // The Services the Service table can price: in stock, and with something to bill with — a
+  // Price in Each, or the Charges a measure-charged Service states (ADR-0018, ADR-0022).
   const availableServices = useMemo(
-    () => services.filter((service) => isQuotableEachService(service, service.is_available === 1)),
+    () => services.filter((service) => isQuotableService(service, service.is_available === 1)),
     [services]
   );
   const serviceById = useMemo(
@@ -350,6 +357,7 @@ export function CustomerQuoteView({
       kind: 'service',
       rowKey: `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       service_id: null,
+      ceiling_qty: null,
       quantity_input: '',
       note_input: '',
     };
@@ -619,9 +627,9 @@ export function CustomerQuoteView({
     };
   }), [productLines, productById, colorById, colors, availableColors]);
 
-  // A Service row priced from the catalog as it stands: the Service it names, the amount that
-  // Service charges in Each, the count of work the seller typed, and what the row bills. The
-  // arithmetic is the shared module's, so the figure watched and the figure issued agree.
+  // A Service row priced from the catalog as it stands: the Service it names, the price point the
+  // seller picked, the count the row states, and what it bills. The arithmetic is the shared
+  // module's, so the figure watched and the figure issued agree.
   const serviceComputedRows = useMemo(
     () =>
       serviceLines.map((item) => {
@@ -632,21 +640,44 @@ export function CustomerQuoteView({
         // A count of work is a whole one: half a wash is a figure typed into the wrong column, and
         // the row says so before the server does.
         const wholeNumber = Number.isInteger(quantity);
-        const lineTotal = service
-          ? serviceLineTotalCents({
-              unit: service.unit,
-              pricePerUnitCents: service.price_cents,
-              quantity: quantity > 0 ? quantity : null,
-            })
-          : null;
+        // What the row asks for its measure: a count of work, a crew, or nothing at all by the
+        // foot or the square foot, where the picked Charge is the whole of what it bills.
+        const countKind = service ? serviceLineCountKind(service.unit) : 'none';
+        const pricePoints = service ? servicePricePoints(service) : [];
+        // The point that prices the row: the one the seller picked, or the only one on offer —
+        // a Service holding a single Charge has nothing to choose between.
+        const pickedPoint =
+          (service ? servicePricePoint(service, item.ceiling_qty) : null) ??
+          (pricePoints.length === 1 ? pricePoints[0] : null);
+        const pickedCeiling = pickedPoint?.ceilingQty ?? null;
+        const lineTotal =
+          service && pickedPoint
+            ? serviceLineTotalCents({
+                unit: service.unit,
+                pricePerUnitCents: service.price_cents,
+                charges: service.charges,
+                ceilingQty: pickedCeiling,
+                quantity: countKind === 'none' ? null : quantity > 0 ? quantity : null,
+              })
+            : null;
         return {
           item,
           service,
           quantity,
+          countKind,
           wholeNumber,
+          pricePoints,
+          pickedCeiling,
+          // A row with a schedule to choose from bills nothing until the seller picks the Charge
+          // that prices this job. A single Charge, or Each's one Price, is already the pick.
+          missingCharge: service !== null && countKind !== 'count' && pickedPoint === null,
           lineTotalCents: lineTotal ?? 0,
-          // What the Price column states: the Service's one Price in Each, `$250.00/ea`.
-          priceLabel: service ? serviceAmountLabel(service) : '',
+          // What the Price column states: the point the seller picked, `$250.00/ea` or
+          // `3 – 4 wh · $340.00`, and the range alone where the quote records no figure.
+          priceLabel: pickedPoint?.label ?? '',
+          // The range that Charge covers, as the catalog writes it: what an issued quote keeps
+          // and what this column states where the quote records no figure.
+          rangeLabel: pickedPoint?.rangeLabel ?? null,
         };
       }),
     [serviceLines, serviceById]
@@ -663,13 +694,20 @@ export function CustomerQuoteView({
   // count beside the feet that carry them (shared/quoteFooter). A Fixed Price Line has no
   // measure, so it is left out of the figures while still counting as an item.
   // The measures the quote's Lines add up to. A quote that records no quantity bills in none,
-  // so the bar states its item count alone.
+  // so the bar states its item count alone; a Service Quote counts Each alone, since a crew is a
+  // composition of the work rather than an amount of it, and a job priced whole has no count at
+  // all (ADR-0021, ADR-0022).
   const footerRows = isServiceQuote
-    ? serviceComputedRows.map((row) => ({ quantity: row.quantity, unit: 'ea' as const }))
+    ? serviceComputedRows.flatMap((row) =>
+        row.countKind === 'count' ? [{ quantity: row.quantity, unit: 'ea' as const }] : []
+      )
     : computedRows;
   const quantityTotals = withoutQuantityAndNotes
     ? ''
     : formatQuantityTotals(footerQuantityLines(footerRows));
+  // A row whose Service is gone closes the door it would send a broken Line through. A row that
+  // has simply not picked the Charge that prices it is left to the sentence the button gives,
+  // since the row already states, in red, which cell is waiting.
   const hasAnySelectionError = isServiceQuote
     ? serviceComputedRows.some((row) => row.item.service_id !== null && row.service === null)
     : computedRows.some((r) => r.hasProductIssue || r.hasSizeIssue || r.hasColorIssue);
@@ -700,7 +738,8 @@ export function CustomerQuoteView({
 
   /**
    * The Service rows, read the way the server reads them: each names a Service the catalog still
-   * sells, and states a whole count of work — asked for only while the quote records one.
+   * sells, picks the Charge that prices it where its measure asks for one, and states a whole
+   * count — asked for only in Each and the Worker-hour, and only while the quote records one.
    */
   const validateServiceRows = (): QuotePayloadLine[] | null => {
     if (serviceComputedRows.length === 0) {
@@ -715,22 +754,40 @@ export function CustomerQuoteView({
         setValidationError(`Line #${i + 1}: Please select an available service.`);
         return null;
       }
+      // A measure-charged row is priced by the Charge the seller picks, so a row that picked none
+      // has nothing to bill with. The server refuses one too, in the same words the row uses.
+      if (row.missingCharge) {
+        setValidationError(`Line #${i + 1}: Please pick the charge that prices this job.`);
+        return null;
+      }
       // A quote that records no quantity asks for no count, and bills nothing.
-      if (!withoutQuantityAndNotes) {
+      if (!withoutQuantityAndNotes && row.countKind !== 'none') {
         if (row.quantity <= 0) {
-          setValidationError(`Line #${i + 1}: Please enter a count of work greater than 0.`);
+          setValidationError(
+            row.countKind === 'crew'
+              ? `Line #${i + 1}: Please enter how many workers take the job.`
+              : `Line #${i + 1}: Please enter a count of work greater than 0.`
+          );
           return null;
         }
         // The server refuses half a job too; asking here saves the round trip.
         if (!row.wholeNumber) {
-          setValidationError(`Line #${i + 1}: Please enter a whole count of work.`);
+          setValidationError(
+            row.countKind === 'crew'
+              ? `Line #${i + 1}: Please enter a whole number of workers.`
+              : `Line #${i + 1}: Please enter a whole count of work.`
+          );
           return null;
         }
       }
       payloadItems.push({
         kind: 'service',
         service_id: row.item.service_id,
-        quantity: withoutQuantityAndNotes ? null : row.quantity,
+        // Each's one Price names no ceiling: it is an amount per unit, not a range of work.
+        ceiling_qty: row.countKind === 'count' ? null : row.pickedCeiling,
+        // A job priced whole states no count, whatever the row still holds from before.
+        quantity:
+          withoutQuantityAndNotes || row.countKind === 'none' ? null : row.quantity,
         note:
           withoutQuantityAndNotes || !row.item.note_input.trim()
             ? null
@@ -1393,7 +1450,7 @@ export function CustomerQuoteView({
                       </td>
 
                       {/* The Service this Line quotes: a native picker over the Services that
-                          are sold, complete, and charged in Each. */}
+                          are sold and complete, whether they charge in Each or by a measure. */}
                       <td className={`px-4 py-3 align-top text-left ${missingService ? 'bg-red-50' : ''}`}>
                         <div className="space-y-2">
                           <select
@@ -1401,6 +1458,9 @@ export function CustomerQuoteView({
                             onChange={(e) =>
                               updateServiceRow(item.rowKey, {
                                 service_id: e.target.value ? Number(e.target.value) : null,
+                                // Another Service states another schedule, so the Charge the row
+                                // picked is let go rather than carried onto a price it never held.
+                                ceiling_qty: null,
                               })
                             }
                             aria-label="Service"
@@ -1445,34 +1505,89 @@ export function CustomerQuoteView({
                         {service ? serviceTypeLabel(service.type) : '—'}
                       </td>
 
-                      {/* The amount the catalog states for it, per Each. A quote that records no
-                          quantity states no figure, in this column as on the page. */}
-                      <td className="px-4 py-3 align-top text-right font-mono text-xs text-slate-700">
-                        {withoutQuantityAndNotes ? '' : row.priceLabel}
+                      {/* The price point that prices this job: one Price in Each, one Charge per
+                          range otherwise, each identified by the ceiling that names it. A quote
+                          that records no figure keeps the range and states no amount, in this
+                          column as on the page. */}
+                      <td
+                        className={`px-4 py-3 align-top text-right font-mono text-xs text-slate-700 ${
+                          row.missingCharge ? 'bg-red-50' : ''
+                        }`}
+                      >
+                        {row.pricePoints.length > 1 ? (
+                          <select
+                            value={item.ceiling_qty ?? ''}
+                            onChange={(e) =>
+                              updateServiceRow(item.rowKey, {
+                                ceiling_qty: e.target.value ? Number(e.target.value) : null,
+                              })
+                            }
+                            aria-label="Price"
+                            className={`w-full rounded-lg border px-2.5 py-2 text-right text-xs font-medium transition-colors focus:outline-none ${
+                              row.missingCharge
+                                ? 'border-red-500 bg-white text-red-800'
+                                : 'border-slate-300/90 bg-white text-slate-900 focus:border-[#084091] focus:ring-3 focus:ring-[#084091]/12'
+                            }`}
+                          >
+                            <option value="">-- Select charge --</option>
+                            {row.pricePoints.map((point) => (
+                              <option key={point.ceilingQty ?? 'each'} value={point.ceilingQty ?? ''}>
+                                {withoutQuantityAndNotes
+                                  ? point.rangeLabel ?? ''
+                                  : point.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span>
+                            {withoutQuantityAndNotes ? row.rangeLabel ?? '' : row.priceLabel}
+                          </span>
+                        )}
+                        {row.missingCharge && (
+                          <div className="mt-1 text-[11px] font-semibold text-red-700">
+                            Pick the charge that prices this job.
+                          </div>
+                        )}
                       </td>
 
                       {serviceColumnShown('quantity', withoutQuantityAndNotes) && (
                         <td className="px-4 py-3 align-top text-right">
-                          <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
-                            <span
-                              className="text-xs font-medium text-slate-600"
-                              title="The count of times the work is done"
-                            >
-                              {UNIT_WORDS.ea.quantityEntryLabel}
-                            </span>
-                            <input
-                              type="number"
-                              step="1"
-                              min="1"
-                              value={item.quantity_input}
-                              onChange={(e) =>
-                                updateServiceRow(item.rowKey, { quantity_input: e.target.value })
-                              }
-                              placeholder="0"
-                              aria-label="Quantity (ea)"
-                              className="block w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none"
-                            />
-                          </div>
+                          {/* A Service's count follows its measure (ADR-0022): a whole number of
+                              times the work is done in Each, the crew that takes it in the
+                              Worker-hour, and nothing at all by the foot or the square foot,
+                              where the picked Charge is the whole of what the row bills. */}
+                          {row.countKind === 'none' ? (
+                            <span className="text-slate-300">{NO_QUANTITY}</span>
+                          ) : (
+                            <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
+                              <span
+                                className="text-xs font-medium text-slate-600"
+                                title={
+                                  row.countKind === 'crew'
+                                    ? 'The number of workers who take the job'
+                                    : 'The count of times the work is done'
+                                }
+                              >
+                                {row.countKind === 'crew'
+                                  ? CREW_MARK
+                                  : UNIT_WORDS.ea.quantityEntryLabel}
+                              </span>
+                              <input
+                                type="number"
+                                step="1"
+                                min="1"
+                                value={item.quantity_input}
+                                onChange={(e) =>
+                                  updateServiceRow(item.rowKey, { quantity_input: e.target.value })
+                                }
+                                placeholder="0"
+                                aria-label={
+                                  row.countKind === 'crew' ? 'Crew (workers)' : 'Quantity (ea)'
+                                }
+                                className="block w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none"
+                              />
+                            </div>
+                          )}
                         </td>
                       )}
 

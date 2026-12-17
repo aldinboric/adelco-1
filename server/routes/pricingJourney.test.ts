@@ -83,6 +83,10 @@ interface IssuedItemRow {
   service_type: string | null;
   /** The amount a Service's Line bills per unit, or null for a Product's Line. */
   service_price_cents: number | null;
+  /** The ceiling of the Charge a Service's Line took, or null in Each and for a Product's. */
+  service_ceiling_qty: number | null;
+  /** The range that Charge covers, written out at issue; null in Each and for a Product's. */
+  service_range: string | null;
   product_image_path: string | null;
   source_product_id: number | null;
   source_color_id: number | null;
@@ -1350,6 +1354,8 @@ describe('a Service Quote, priced end to end', () => {
         serviceLineTotalCents({
           unit: 'ea',
           pricePerUnitCents: item.service_price_cents,
+          charges: [],
+          ceilingQty: item.service_ceiling_qty,
           quantity: item.quantity,
         })
       );
@@ -1400,18 +1406,199 @@ describe('a Service Quote, priced end to end', () => {
     expect(withPhoto).toBe(without + 1);
   });
 
-  it('refuses a Service charged by a measure, until a Charge can be picked', async () => {
-    // A Labor Service charges by the Worker-hour, and this build's Price column prices Each: a
-    // row for one is refused in the words that say so, rather than billed at a rate it never
-    // stated. The ticket that picks a Charge opens this door.
-    const crew = await saveService({ name: 'Crew Time', type: 'labor', unit: 'wh', charges: JSON.stringify([{ ceiling_qty: 8, price_cents: 34000 }]) });
-
-    const refused = await issueServiceQuote({ items: [{ service_id: crew.id, quantity: 2 }] });
-    expect(refused.status).toBe(400);
-    expect(refused.body).toEqual({
-      error:
-        'Service "Crew Time" is charged by a measure, and this build quotes a Service charged in Each only.',
+  it('bills a Labor Line its picked Charge once per worker, and keeps the range it was sold at', async () => {
+    // A crew job priced by the hour: up to three hours is $200.00, three to four is $340.00 a
+    // worker. The seller picks the second, and two workers take it.
+    const crew = await saveService({
+      name: 'Crew Time',
+      type: 'labor',
+      unit: 'wh',
+      charges: JSON.stringify([
+        { ceiling_qty: 3, price_cents: 20_000 },
+        { ceiling_qty: 4, price_cents: 34_000 },
+      ]),
     });
+
+    const issued = await issueServiceQuote({
+      customer_name: 'Maple Ridge Contracting',
+      items: [
+        { service_id: crew.id, ceiling_qty: 4, quantity: 2, note: 'Two workers, four hours' },
+        { service_id: crew.id, ceiling_qty: 3, quantity: 1 },
+      ],
+    });
+
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+    // Two workers on the 3 – 4 wh job owe $680.00, and one on the 3 wh job owes $200.00: $880.00
+    // by hand.
+    expect(issued.body.quote.total_cents).toBe(88_000);
+
+    const [crewOfTwo, oneWorker] = issued.body.items as IssuedItemRow[];
+    expect(crewOfTwo).toMatchObject({
+      kind: 'service',
+      source_service_id: crew.id,
+      service_type: 'labor',
+      unit: 'wh',
+      // The picked Charge, named by the ceiling that identifies it, and the words it was sold at.
+      service_ceiling_qty: 4,
+      service_range: '3 – 4 wh',
+      service_price_cents: 34_000,
+      // A Labor Line's quantity is a number of workers, not an hour count nobody worked out.
+      quantity: 2,
+      note: 'Two workers, four hours',
+      line_total_cents: 68_000,
+    });
+    expect(oneWorker).toMatchObject({
+      service_ceiling_qty: 3,
+      service_range: 'Up to 3 wh',
+      service_price_cents: 20_000,
+      quantity: 1,
+      line_total_cents: 20_000,
+    });
+
+    // The invoice the customer receives prints the range under the amount, and the crew beside it.
+    const printed = await quotePdfText(issued.body.quote.id);
+    // The amount a Charge buys alone, with the range it covers: not $340.00/wh, which would state
+    // an hourly figure nobody quoted (ADR-0022).
+    expect(printed).toContain('$340.00');
+    expect(printed).not.toContain('$340.00/wh');
+    expect(printed).toContain('3 – 4 wh');
+    expect(printed).toContain('×2');
+    expect(printed).toContain('Labor');
+    expect(totalsPrinted(printed)).toEqual(['GRAND TOTAL:$880.00']);
+
+    // Editing the catalog afterwards cannot rewrite an invoice already issued.
+    await api(`/services/${crew.id}`, {
+      method: 'PUT',
+      cookie: adminCookie,
+      form: (() => {
+        const form = new FormData();
+        form.append('name', 'Crew Time');
+        form.append('type', 'labor');
+        form.append('unit', 'wh');
+        form.append(
+          'charges',
+          JSON.stringify([
+            { ceiling_qty: 3, price_cents: 90_000 },
+            { ceiling_qty: 4, price_cents: 99_000 },
+          ])
+        );
+        return form;
+      })(),
+    });
+    const reread = await quoteDetail(issued.body.quote.id);
+    expect(reread.items.map((item) => [item.service_range, item.service_price_cents])).toEqual([
+      ['3 – 4 wh', 34_000],
+      ['Up to 3 wh', 20_000],
+    ]);
+    expect(reread.quote.total_cents).toBe(88_000);
+    expect(await quotePdfText(issued.body.quote.id)).toContain('3 – 4 wh');
+  });
+
+  it('bills a Service by the square foot its picked amount once, and states no count of it', async () => {
+    const pressureWashing = await saveService({
+      name: 'Pressure Washing',
+      type: 'inclusive',
+      unit: 'sf',
+      charges: JSON.stringify([
+        { ceiling_qty: 1000, price_cents: 15_000 },
+        { ceiling_qty: 1500, price_cents: 28_000 },
+      ]),
+    });
+
+    const issued = await issueServiceQuote({
+      items: [{ service_id: pressureWashing.id, ceiling_qty: 1500 }],
+    });
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+
+    const [line] = issued.body.items as IssuedItemRow[];
+    // $280.00 covers 1000 – 1500 sf, and nothing multiplies it: a job priced whole is not a rate.
+    expect(line).toMatchObject({
+      unit: 'sf',
+      service_ceiling_qty: 1500,
+      service_range: '1000 – 1500 sf',
+      service_price_cents: 28_000,
+      quantity: null,
+      line_total_cents: 28_000,
+    });
+    expect(issued.body.quote.total_cents).toBe(28_000);
+
+    // A measure typed into the payload is not what the row bills, and the row stores none.
+    const withMeasure = await issueServiceQuote({
+      items: [{ service_id: pressureWashing.id, ceiling_qty: 1000, quantity: 40 }],
+    });
+    expect(withMeasure.status, JSON.stringify(withMeasure.body)).toBe(201);
+    expect(withMeasure.body.items[0]).toMatchObject({
+      quantity: null,
+      service_price_cents: 15_000,
+      line_total_cents: 15_000,
+    });
+  });
+
+  it('refuses a Charge the Service does not hold, and a crew that is not a whole number', async () => {
+    const crew = await saveService({
+      name: 'Crew Time Refused',
+      type: 'labor',
+      unit: 'wh',
+      charges: JSON.stringify([{ ceiling_qty: 4, price_cents: 34_000 }]),
+    });
+    const area = await saveService({
+      name: 'Area Refused',
+      type: 'inclusive',
+      unit: 'sf',
+      charges: JSON.stringify([{ ceiling_qty: 1500, price_cents: 28_000 }]),
+    });
+
+    // A Charge belongs to the Service that states it, so a ceiling it never held prices nothing.
+    for (const [service, ceiling] of [
+      [crew, 9],
+      [crew, 4.5],
+      [area, 900],
+    ] as const) {
+      const refused = await issueServiceQuote({
+        items: [{ service_id: service.id, ceiling_qty: ceiling, quantity: 1 }],
+      });
+      expect(refused.status, `ceiling ${ceiling}`).toBe(400);
+      expect(refused.body.error, `ceiling ${ceiling}`).toContain('no charge');
+    }
+
+    // A row that names no Charge at all has nothing to bill with, and says so before the total.
+    const unpicked = await issueServiceQuote({
+      items: [{ service_id: crew.id, quantity: 1 }],
+    });
+    expect(unpicked.status).toBe(400);
+    expect(unpicked.body.error).toContain('no charge');
+
+    // A crew is a whole number of workers: half a man is a figure typed into the wrong column.
+    const halfCrew = await issueServiceQuote({
+      items: [{ service_id: crew.id, ceiling_qty: 4, quantity: 1.5 }],
+    });
+    expect(halfCrew.status).toBe(400);
+    expect(halfCrew.body.error).toBe(
+      'A Labor line bills a whole number of workers, one or more.'
+    );
+  });
+
+  it('keeps the range and drops the amount on a Service Quote that records no quantity', async () => {
+    const pressureWashing = await saveService({
+      name: 'Pressure Washing Scope',
+      type: 'inclusive',
+      unit: 'sf',
+      charges: JSON.stringify([{ ceiling_qty: 1500, price_cents: 28_000 }]),
+    });
+
+    const draft = await draftPdfText({
+      kind: 'service',
+      quote_date: QUOTE_DATE,
+      without_quantity_and_notes: true,
+      items: [{ service_id: pressureWashing.id, ceiling_qty: 1500, note: 'North elevation' }],
+    });
+
+    // The Price column is where a Service's money stands, so a quote that states no figure
+    // keeps the range alone there: what is quoted for, and nothing it costs.
+    expect(draft).toContain('Up to 1500 sf');
+    expect(draft).not.toContain('$280.00');
+    expect(draft).toContain('GRAND TOTAL:');
+    expect(draft).not.toMatch(/GRAND TOTAL:\$/);
   });
 
   it('refuses a count of work that is not a whole one', async () => {

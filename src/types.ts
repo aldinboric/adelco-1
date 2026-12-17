@@ -170,7 +170,16 @@ export interface QuoteDraftServiceLine {
   kind: 'service';
   rowKey: string;
   service_id: number | null;
-  /** The count of work as typed, read in Each: a whole number of times the job is done. */
+  /**
+   * The ceiling of the Charge this row picked, or null while it picked none — and always null in
+   * Each, whose one Price is not a range of anything (ADR-0022).
+   */
+  ceiling_qty: number | null;
+  /**
+   * The count as typed, read in the Service's measure: a whole number of times the job is done
+   * in Each, the number of workers who take it in the Worker-hour. Never read by the foot or the
+   * square foot, where the row asks for none.
+   */
   quantity_input: string;
   note_input: string;
 }
@@ -274,7 +283,16 @@ export interface QuotePayloadProductLine {
 export interface QuotePayloadServiceLine {
   kind: 'service';
   service_id: number;
-  /** A whole count of work, at least one: a job is not done one and a half times. */
+  /**
+   * The ceiling of the Charge the seller picked, which is what names it; null for an Each line,
+   * whose amount is the Service's own Price (ADR-0022).
+   */
+  ceiling_qty: number | null;
+  /**
+   * The count the row states: a whole count of work in Each, a whole number of workers in the
+   * Worker-hour, and null by the foot or the square foot, where the picked Charge is the whole of
+   * what the row bills.
+   */
   quantity: number | null;
   note: string | null;
 }
@@ -329,6 +347,10 @@ export interface IssuedQuoteItem {
    * amount is the Product's own price columns, held per the measure it was sold in.
    */
   service_price_cents: number | null;
+  /** The ceiling of the Charge a Service's Line was sold at; null in Each and for a Product. */
+  service_ceiling_qty: number | null;
+  /** The range that Charge covered, written out at issue; null in Each and for a Product. */
+  service_range: string | null;
   /** The name the row is read by: a Product's, or a Service's. */
   product_name: string;
   product_image_path: string | null;

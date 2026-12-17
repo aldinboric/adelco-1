@@ -18,11 +18,8 @@ import { footerQuantityLines } from '../shared/quoteFooter.ts';
 import { seniorDiscountLines, type GrandTotalLine } from '../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../shared/size.ts';
 import { serviceLinePriceText, serviceTypeLabel, type ServiceType } from '../shared/service.ts';
-import {
-  formatLineQuantity,
-  formatQuantityTotals,
-  type QuoteLineUnit,
-} from '../shared/unit.ts';
+import { serviceLineCountText } from '../shared/serviceLine.ts';
+import { formatQuantityTotals, type QuoteLineUnit } from '../shared/unit.ts';
 import {
   cellPadX,
   contentWidth,
@@ -183,9 +180,12 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
   };
   const rangeText = (item: ExportServiceQuoteItem): string => item.service_range?.trim() ?? '';
 
-  /** A Service Line's quantity in its own measure — or nothing on a quote that records none. */
+  /**
+   * A Service Line's quantity in its own measure — a count of work, or the crew that took the job
+   * drawn `×2` — or nothing on a quote that records none.
+   */
   const quantityText = (item: ExportServiceQuoteItem): string =>
-    blankColumns ? '' : formatLineQuantity(item.quantity, item.unit);
+    blankColumns ? '' : serviceLineCountText(item.quantity, item.unit);
 
   // Only a Service Line holds a column: the goods beneath one are drawn in a block, so they
   // neither fill a cell nor widen a column of this table.
@@ -452,7 +452,7 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     // The quantity under the head it answers to, and the amount on the column's one right edge:
     // green inside the price, grey outside it, or the word that says it came inside.
     doc.font(documentFonts.mono).fontSize(figureSize).fillColor(documentColours.textDark);
-    drawCellText(doc, formatLineQuantity(item.quantity, item.unit), cols[4].x + documentInsets.cellDense, top, height, {
+    drawCellText(doc, serviceLineCountText(item.quantity, item.unit), cols[4].x + documentInsets.cellDense, top, height, {
       width: cols[4].w - PAD_X,
       align: 'center',
       height: height - documentInsets.cellText,

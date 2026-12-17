@@ -148,7 +148,7 @@ describe('a Service Quote’s document', () => {
 
     expect(page).toContain('Labor');
     expect(page).not.toContain('All-inclusive');
-    expect(page).toContain('$340.00/wh');
+    expect(page).toContain('$340.00');
   });
 
   it('prints the range a Charge was picked for beneath its amount, one step smaller', async () => {
@@ -295,6 +295,37 @@ describe('a Service Quote’s document', () => {
     const serviceHead = runs.find((run) => run.text === 'Service')!;
     const numbers = runs.filter((run) => /^\d+$/.test(run.text) && run.x < serviceHead.x);
     expect(numbers.map((run) => run.text)).toEqual(['1']);
+  });
+
+  it('draws a Labor Line’s crew beside the amount its Charge bought', async () => {
+    // Two workers on the 3 – 4 wh Charge at $340.00: $680.00 by hand, and the Quantity column
+    // states the crew that took the job rather than an hour count nobody worked out.
+    const page = await pageText(
+      quote({
+        total_cents: 68_000,
+        items: [
+          serviceLine({
+            product_name: 'Crew Time',
+            service_type: 'labor',
+            unit: 'wh',
+            service_price_cents: 34_000,
+            service_range: '3 – 4 wh',
+            quantity: 2,
+            line_total_cents: 68_000,
+          }),
+        ],
+      })
+    );
+
+    expect(page).toContain('×2');
+    expect(page).not.toContain('2 wh');
+    expect(page).toContain('$340.00');
+    expect(page).toContain('3 – 4 wh');
+    expect(page).toContain('Labor');
+    // The bar counts the one Service, and no measure: a crew is not an amount of work.
+    expect(page).toContain('1 item(s)');
+    expect(page).not.toContain('2 ea');
+    expect(page).toContain('GRAND TOTAL:$680.00');
   });
 
   it('says incl. where a good came inside the amount above it, and prints its figure where it did not', async () => {

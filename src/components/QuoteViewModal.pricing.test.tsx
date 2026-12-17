@@ -29,6 +29,8 @@ function archived(over: Partial<IssuedQuoteItem> & Pick<IssuedQuoteItem, 'produc
     source_service_id: null,
     service_type: null,
     service_price_cents: null,
+    service_ceiling_qty: null,
+    service_range: null,
     product_image_path: null,
     material_type: null,
     width_in: null,

@@ -163,6 +163,16 @@ export interface IssuedQuoteItemBase {
    * amount is the Product's price columns, held per the measure it was sold in.
    */
   service_price_cents: number | null;
+  /**
+   * The ceiling of the Charge a Service's Line was sold at, which is what names it, or null in
+   * Each and for a Product's Line (ADR-0022).
+   */
+  service_ceiling_qty: number | null;
+  /**
+   * The range that Charge covered, written out at issue — `3 – 4 wh` — so the words an old
+   * invoice prints survive the catalog being edited. Null in Each and for a Product's Line.
+   */
+  service_range: string | null;
   product_name: string;
   product_image_path: string | null;
   material_type: string | null;
@@ -317,6 +327,8 @@ function createIssuedQuoteItemsTable(table: string): string {
       source_service_id INTEGER,
       service_type TEXT,
       service_price_cents INTEGER,
+      service_ceiling_qty REAL,
+      service_range TEXT,
       product_name TEXT NOT NULL,
       product_image_path TEXT,
       material_type TEXT,
@@ -352,6 +364,8 @@ const ISSUED_QUOTE_ITEM_COLUMNS = [
   'source_service_id',
   'service_type',
   'service_price_cents',
+  'service_ceiling_qty',
+  'service_range',
   'product_name',
   'product_image_path',
   'material_type',
@@ -405,13 +419,18 @@ function rebuildIssuedQuoteItems(db: Database.Database): void {
   // for it, and they are NOT NULL besides.
   const namesTheKind = stored.sql.includes('kind');
   const holdsServicePrice = stored.sql.includes('service_price_cents');
+  // A Service Line prices itself by a picked Charge (ADR-0022), and an invoice keeps the range
+  // that Charge covered written out — so a table without either column cannot hold one.
+  const holdsServiceCharge =
+    stored.sql.includes('service_ceiling_qty') && stored.sql.includes('service_range');
   if (
     !callsQuantityFootage &&
     !chargesByDefault &&
     takesSquareFeet &&
     takesServiceUnits &&
     namesTheKind &&
-    holdsServicePrice
+    holdsServicePrice &&
+    holdsServiceCharge
   ) {
     return;
   }
@@ -695,6 +714,11 @@ export function initSchema(db: Database.Database): void {
   ensureColumn(db, 'issued_quote_items', 'source_service_id', 'source_service_id INTEGER');
   ensureColumn(db, 'issued_quote_items', 'service_type', 'service_type TEXT');
   ensureColumn(db, 'issued_quote_items', 'service_price_cents', 'service_price_cents INTEGER');
+  // A Service Line prices itself by the Charge the seller picked rather than by a quantity times
+  // a rate (ADR-0022): the ceiling is what names that Charge, and the range it covered is kept
+  // written out, so editing the catalog cannot rewrite an invoice already issued.
+  ensureColumn(db, 'issued_quote_items', 'service_ceiling_qty', 'service_ceiling_qty REAL');
+  ensureColumn(db, 'issued_quote_items', 'service_range', 'service_range TEXT');
   // The archive's Line table takes its final shape here, once every column a build added in
   // place is present to be carried across.
   rebuildIssuedQuoteItems(db);

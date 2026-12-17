@@ -621,6 +621,52 @@ describe('the Line table a Service Quote is archived in', () => {
       .get(quoteId);
     expect(row).toEqual({ unit: 'wh', quantity: 2 });
   });
+
+  it('keeps the Charge a Labor Line was sold at: its ceiling, its amount and its range in words', () => {
+    const quoteId = insertQuote(db, '2026-0098', '2026-12-17');
+    db.prepare(
+      `INSERT INTO issued_quote_items (
+         quote_id, kind, source_service_id, service_type, service_price_cents,
+         service_ceiling_qty, service_range,
+         product_name, color_name, color_hex,
+         product_price_per_lf_cents, color_price_per_lf_cents, combined_price_per_lf_cents,
+         unit, quantity, line_total_cents
+       ) VALUES (?, 'service', 7, 'labor', 34000, 4, '3 – 4 wh', 'Crew Time', '', '', 0, 0, 0,
+                 'wh', 2, 68000)`
+    ).run(quoteId);
+
+    // The archive states all three: the ceiling that names the Charge, the amount it was sold at,
+    // and the range written out at issue, so an edited catalog cannot rewrite the invoice.
+    const row = db
+      .prepare(
+        'SELECT service_ceiling_qty, service_range, service_price_cents, quantity, line_total_cents FROM issued_quote_items WHERE quote_id = ?'
+      )
+      .get(quoteId);
+    expect(row).toEqual({
+      service_ceiling_qty: 4,
+      service_range: '3 – 4 wh',
+      service_price_cents: 34_000,
+      quantity: 2,
+      line_total_cents: 68_000,
+    });
+  });
+
+  it('holds no Charge for a Line priced in Each, whose amount is a Price per unit', () => {
+    const quoteId = insertQuote(db, '2026-0099', '2026-12-17');
+    insertServiceLine(db, quoteId, {
+      name: 'Wall Washing',
+      type: 'inclusive',
+      unit: 'ea',
+      quantity: 2,
+      price: 25_000,
+    });
+    const row = db
+      .prepare(
+        'SELECT service_ceiling_qty, service_range FROM issued_quote_items WHERE quote_id = ?'
+      )
+      .get(quoteId);
+    expect(row).toEqual({ service_ceiling_qty: null, service_range: null });
+  });
 });
 
 describe('a database whose Line table predates the measures a Service bills in', () => {
@@ -688,7 +734,7 @@ describe('a database whose Line table predates the measures a Service bills in',
       .prepare(
         'SELECT id, kind, product_name, unit, quantity, line_total_cents, parent_item_id, note FROM issued_quote_items ORDER BY id ASC'
       )
-      .all();
+      .all() as Array<{ id: number }>;
     expect(rows).toEqual([
       {
         id: 1,
@@ -712,15 +758,27 @@ describe('a database whose Line table predates the measures a Service bills in',
       },
     ]);
 
-    // The rebuilt table takes the measures a Service bills in, and records the kind of row.
+    // Every row written before a Service billed by a Charge holds none, rather than a range the
+    // rebuild invented for it.
+    for (const row of rows) {
+      const charge = oldDb
+        .prepare('SELECT service_ceiling_qty, service_range FROM issued_quote_items WHERE id = ?')
+        .get(row.id);
+      expect(charge).toEqual({ service_ceiling_qty: null, service_range: null });
+    }
+
+    // The rebuilt table takes the measures a Service bills in, records the kind of row, and keeps
+    // the Charge a measure-charged Line was sold at (ADR-0022).
     const serviceInfo = oldDb
       .prepare(
         `INSERT INTO issued_quote_items (
            quote_id, kind, source_service_id, service_type, service_price_cents,
+           service_ceiling_qty, service_range,
            product_name, color_name, color_hex,
            product_price_per_lf_cents, color_price_per_lf_cents, combined_price_per_lf_cents,
            unit, quantity, line_total_cents
-         ) VALUES (1, 'service', 3, 'inclusive', 25000, 'Wall Washing', '', '', 0, 0, 0, 'ea', 2, 50000)`
+         ) VALUES (1, 'service', 3, 'labor', 34000, 4, '3 – 4 wh', 'Crew Time', '', '', 0, 0, 0,
+                   'wh', 2, 68000)`
       )
       .run();
     expect(Number(serviceInfo.lastInsertRowid)).toBe(3);

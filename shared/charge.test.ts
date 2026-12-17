@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { chargeRangeLabel, chargeRanges, chargeScheduleLines, parseChargeSchedule } from './charge.ts';
+import {
+  chargeAtCeiling,
+  chargeRangeLabel,
+  chargeRanges,
+  chargeScheduleLines,
+  parseChargeSchedule,
+} from './charge.ts';
 
 /** The pressure washing schedule the spec states: a thousand square feet, then fifteen hundred. */
 const pressureWashing = [
@@ -38,6 +44,24 @@ describe('the ranges a Charge Schedule draws', () => {
     const lines = chargeScheduleLines(pressureWashing, 'sf');
     expect(lines).toHaveLength(2);
     for (const line of lines) expect(line.toLowerCase()).not.toContain('and up');
+  });
+});
+
+describe('the Charge a Service Line names', () => {
+  it('finds a Charge by its ceiling, which is what a Line picks it by', () => {
+    // A ceiling is unique within a Service already (ADR-0020), and it is what survives a copy
+    // when the schedule's row ids do not (ADR-0022).
+    expect(chargeAtCeiling(pressureWashing, 1500)).toEqual({
+      floor_qty: 1000,
+      ceiling_qty: 1500,
+      price_cents: 28000,
+    });
+  });
+
+  it('finds nothing while no Charge is picked, or no Charge of this Service has that ceiling', () => {
+    expect(chargeAtCeiling(pressureWashing, null)).toBeNull();
+    expect(chargeAtCeiling(pressureWashing, 900)).toBeNull();
+    expect(chargeAtCeiling([], 1000)).toBeNull();
   });
 });
 

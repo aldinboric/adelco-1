@@ -157,15 +157,15 @@ function buildDraftServicePayloadForExport(
     without_quantity_and_notes: header.without_quantity_and_notes,
     total_cents: totalCents,
     // A Service Line is one row, wherever it is read from: the goods a job uses hang beneath it
-    // and arrive with the ticket that nests them. An Each Service's amount is its Price, so
-    // there is no range to print under it.
+    // and arrive with the ticket that nests them. A measure-charged Line carries the range the
+    // picked Charge covers, written out as issue writes it; an Each Line has none to carry.
     items: items.map((line) => ({
       product_name: line.service_name,
       product_image_path: line.service_image_path,
       service_type: line.service_type,
       unit: line.unit,
       service_price_cents: line.price_cents,
-      service_range: null,
+      service_range: line.service_range,
       quantity: line.quantity,
       note: line.note,
       line_total_cents: line.line_total_cents,
@@ -294,13 +294,13 @@ export function createQuoteRouter(): Router {
         const insertItem = db.prepare(`
           INSERT INTO issued_quote_items (
             quote_id, kind, source_product_id, source_color_id, source_service_id, service_type,
-            service_price_cents,
+            service_price_cents, service_ceiling_qty, service_range,
             product_name, product_image_path, material_type, width_in, gauge, length_ft,
             color_name, color_hex,
             product_price_per_lf_cents, color_price_per_lf_cents, combined_price_per_lf_cents,
             unit, quantity, note, line_total_cents,
             parent_item_id, in_total
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         /**
@@ -344,6 +344,9 @@ export function createQuoteRouter(): Router {
             line.source_color_id,
             null,
             null,
+            // The Service's own columns hold none of a Product's Line (ADR-0023).
+            null,
+            null,
             null,
             line.product_name,
             snapshotImagePath,
@@ -383,6 +386,10 @@ export function createQuoteRouter(): Router {
             // The Service's amount stands in its own column: the Product's price columns are the
             // Product's, and a Line that bills in Each is not per foot of anything (ADR-0023).
             line.price_cents,
+            // The Charge it was sold at, named by its ceiling, and the range written out at
+            // issue, so editing the catalog cannot rewrite an old invoice (ADR-0022).
+            line.ceiling_qty,
+            line.service_range,
             line.service_name,
             snapshotImagePath,
             null,
@@ -723,7 +730,7 @@ export function createQuoteRouter(): Router {
             service_type: row.service_type,
             unit: row.unit,
             service_price_cents: row.service_price_cents,
-            service_range: null,
+            service_range: row.service_range,
             quantity: row.quantity,
             note: row.note,
             line_total_cents: row.line_total_cents,

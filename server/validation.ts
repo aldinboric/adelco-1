@@ -15,13 +15,15 @@ import {
   parseQuoteKind,
   type QuoteKind,
 } from '../shared/quoteKind.ts';
-import { serviceLineTotalCents } from '../shared/serviceLine.ts';
-import { eachOnlyRefusal, serviceStatus, type ServiceType } from '../shared/service.ts';
+import { formatCeiling, parseCeilingQuantity } from '../shared/charge.ts';
+import { serviceLineCountKind, serviceLineTotalCents } from '../shared/serviceLine.ts';
+import { servicePricePoint, serviceStatus, type ServiceType } from '../shared/service.ts';
 import { resolvePricePerLfCents } from '../shared/size.ts';
 import {
   productUnit,
   type ProductUnit,
   type QuoteLineUnit,
+  type ServiceUnit,
   UNIT_WORDS,
 } from '../shared/unit.ts';
 import { getDb, type MetalColorRow, type MetalProductRow, type ServiceRow } from './db.ts';
@@ -175,6 +177,14 @@ export interface ValidatedServiceLine {
   service_image_path: string | null;
   service_type: ServiceType;
   unit: QuoteLineUnit;
+  /**
+   * The ceiling of the Charge the seller picked, which is what names it in the archive and what a
+   * copy re-resolves the Charge by; null for an Each Line, whose amount is per unit (ADR-0022).
+   */
+  ceiling_qty: number | null;
+  /** The range that Charge covered, written out at issue; null for an Each Line. */
+  service_range: string | null;
+  /** The amount the Line bills per unit: an Each Service's Price, or the picked Charge's. */
   price_cents: number;
   quantity: number | null;
   note: string | null;
@@ -473,10 +483,28 @@ export function validateAndBuildQuoteLines(
 }
 
 /**
+ * The sentence a Service Line is refused with when it names no Charge, or one this Service does
+ * not state. Both read the same way, because both leave the row with nothing to bill with.
+ */
+function missingChargeRefusal(
+  serviceName: string,
+  ceilingQty: number | null,
+  unit: ServiceUnit
+): string {
+  if (ceilingQty === null) {
+    return `Service "${serviceName}" has no charge picked, so this line has nothing to bill with.`;
+  }
+  return `Service "${serviceName}" has no charge ending at ${formatCeiling(ceilingQty)} ${
+    UNIT_WORDS[unit].symbol
+  }.`;
+}
+
+/**
  * Prices one Service Line from the catalog as it stands at the moment of quoting: the Service
- * exists and is still sold, it has something to bill with, and its count of work is a whole one.
- * A Service's amount is never carried by the payload — the catalog holds it and is re-read here,
- * as a Product's Price is (ADR-0003).
+ * exists and is still sold, it has something to bill with, and each figure the row states is one
+ * the catalog backs. A Service's amount is never carried by the payload — the catalog holds it
+ * and is re-read here, as a Product's Price is (ADR-0003) — and a Charge the seller picked is
+ * re-read by its ceiling (ADR-0022).
  */
 function createServiceLinePricer(options: {
   requireAvailable: boolean;
@@ -502,13 +530,11 @@ function createServiceLinePricer(options: {
     }
 
     const charges = getCharges.all(service.id) as Array<{ ceiling_qty: number; price_cents: number }>;
+    const amounts = { unit: service.unit, price_cents: service.price_cents, charges };
     // The Status the Services card prints is the rule the quote quotes by: a Service with
     // nothing to bill with is a Preview and is refused first, because Preview outranks being
     // withheld (GLOSSARY).
-    const status = serviceStatus(
-      { unit: service.unit, price_cents: service.price_cents, charges },
-      service.is_available === 1
-    );
+    const status = serviceStatus(amounts, service.is_available === 1);
     if (status === 'preview') {
       throw new ValidationError(
         `Service "${service.name}" has no price yet, so it cannot be quoted.`
@@ -517,11 +543,24 @@ function createServiceLinePricer(options: {
     if (requireAvailable && status !== 'available') {
       throw new ValidationError('One or more selected services are unavailable or deleted.');
     }
-    // A Service charged by a measure bills the Charge the seller picks, and this build's table
-    // has no column to pick one in: the row is refused in the words that say so, rather than
-    // billed at a rate the catalog never stated.
-    if (service.unit !== 'ea' || service.price_cents === null) {
-      throw new ValidationError(eachOnlyRefusal(service.name));
+
+    // A Service bills one of three ways, and its measure says which (ADR-0022): a count of work
+    // in Each, a Charge picked for a job priced whole, and that Charge once per worker in the
+    // Worker-hour. Only Each prices itself from the catalog's own figure.
+    const countKind = serviceLineCountKind(service.unit);
+    const ceilingQty = countKind === 'count' ? null : parseCeilingQuantity(item.ceiling_qty);
+    const picked = countKind === 'count' ? null : servicePricePoint(amounts, ceilingQty);
+    if (countKind !== 'count' && picked === null) {
+      throw new ValidationError(missingChargeRefusal(service.name, ceilingQty, service.unit));
+    }
+    // The range as the catalog writes it, kept with the Line so an edited catalog cannot rewrite
+    // an invoice already issued (ADR-0022).
+    const serviceRange = picked?.rangeLabel ?? null;
+    const priceCents = picked?.priceCents ?? service.price_cents;
+    if (priceCents === null) {
+      throw new ValidationError(
+        `Service "${service.name}" has no price yet, so it cannot be quoted.`
+      );
     }
 
     // A quote that records no note carries none, whatever a payload still holds.
@@ -530,18 +569,23 @@ function createServiceLinePricer(options: {
         ? item.note.trim().slice(0, 500)
         : null;
 
-    // An Each Service bills its count of work, and a piece of work is not done one and a half
-    // times: the count is a whole one, and at least one.
+    // The count the row states, in the measure its Service charges by — and none at all by the
+    // foot or the square foot, where the picked Charge is the whole of what the row bills. A
+    // quote that records no quantity states none either, whatever the payload still holds.
     let quantity: number | null = null;
-    if (!withoutQuantityAndNotes) {
+    if (countKind !== 'none' && !withoutQuantityAndNotes) {
       const typed = Number(item.quantity);
       if (!Number.isFinite(typed) || typed <= 0 || typed > MAX_LINE_QUANTITY) {
         throw new ValidationError(
-          `Every quote line must have ${UNIT_WORDS.ea.quantityLabel} between 0 and ${MAX_LINE_QUANTITY}.`
+          `Every quote line must have ${UNIT_WORDS[service.unit].quantityLabel} between 0 and ${MAX_LINE_QUANTITY}.`
         );
       }
       if (!Number.isInteger(typed)) {
-        throw new ValidationError('Every quote line billed in Each must be a whole count of work.');
+        throw new ValidationError(
+          countKind === 'crew'
+            ? 'A Labor line bills a whole number of workers, one or more.'
+            : 'Every quote line billed in Each must be a whole count of work.'
+        );
       }
       quantity = typed;
     }
@@ -554,6 +598,8 @@ function createServiceLinePricer(options: {
       : (serviceLineTotalCents({
           unit: service.unit,
           pricePerUnitCents: service.price_cents,
+          charges,
+          ceilingQty,
           quantity,
         }) ?? 0);
 
@@ -563,7 +609,9 @@ function createServiceLinePricer(options: {
       service_image_path: service.image_path,
       service_type: service.type,
       unit: service.unit,
-      price_cents: service.price_cents,
+      ceiling_qty: ceilingQty,
+      service_range: serviceRange,
+      price_cents: priceCents,
       quantity,
       note,
       line_total_cents: lineTotal,

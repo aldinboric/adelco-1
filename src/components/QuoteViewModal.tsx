@@ -3,6 +3,7 @@ import { Fragment } from 'react';
 import { formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
 import { serviceLinePriceText, serviceTypeLabel } from '../../shared/service.ts';
+import { serviceLineCountText } from '../../shared/serviceLine.ts';
 import { seniorDiscountLines } from '../../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../../shared/size.ts';
 import { formatLineQuantity, type QuoteLineUnit } from '../../shared/unit.ts';
@@ -222,11 +223,17 @@ export function QuoteViewModal({
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
                         {/* One reading with the document: the figure a customer is handed on
-                            paper is the figure this window states. */}
+                            paper is the figure this window states, with the range the Charge
+                            covered beneath it, as it was written at issue (ADR-0022). */}
                         {serviceLinePriceText(item.service_price_cents ?? 0, item.unit)}
+                        {item.service_range && (
+                          <div className="text-[11px] font-normal text-slate-500">
+                            {item.service_range}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
-                        {formatLineQuantity(item.quantity, item.unit)}
+                        {serviceLineCountText(item.quantity, item.unit)}
                       </td>
                       <td className="px-4 py-3 text-left text-xs text-slate-600">
                         {item.note || '—'}

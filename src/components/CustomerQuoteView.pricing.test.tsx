@@ -239,6 +239,7 @@ function serviceLine(
   return {
     kind: 'service',
     service_id: 31,
+    ceiling_qty: null,
     quantity_input: '',
     note_input: '',
     ...over,
@@ -293,7 +294,7 @@ const services: Service[] = [
   { ...STAMPED_SERVICE, id: 33, name: 'Holiday Lights', type: 'inclusive', unit: 'ea', is_available: 0 },
   // Nothing to bill with: a Preview, and a Preview is never quoted.
   { ...STAMPED_SERVICE, id: 34, name: 'Unpriced Washing', type: 'inclusive', unit: 'ea', price_cents: null },
-  // Charged by a measure: its amount is a Charge the seller picks, which this table cannot pick.
+  // Charged by a measure: its amount is one of its Charges, which the Price column picks.
   {
     ...STAMPED_SERVICE,
     id: 35,
@@ -301,7 +302,37 @@ const services: Service[] = [
     type: 'inclusive',
     unit: 'sf',
     price_cents: null,
-    charges: [{ id: 1, service_id: 35, ceiling_qty: 1000, price_cents: 15_000, sort_order: 0, created_at: STAMP }],
+    charges: [
+      { id: 1, service_id: 35, ceiling_qty: 1000, price_cents: 15_000, sort_order: 0, created_at: STAMP },
+      { id: 2, service_id: 35, ceiling_qty: 1500, price_cents: 28_000, sort_order: 1, created_at: STAMP },
+    ],
+  },
+  // A Labor Service: its Charges are ceilings in hours and each amount is per worker, so a Line
+  // of it counts the crew that takes the job rather than the hours.
+  {
+    ...STAMPED_SERVICE,
+    id: 36,
+    name: 'Crew Time',
+    type: 'labor',
+    unit: 'wh',
+    price_cents: null,
+    charges: [
+      { id: 3, service_id: 36, ceiling_qty: 3, price_cents: 20_000, sort_order: 0, created_at: STAMP },
+      { id: 4, service_id: 36, ceiling_qty: 4, price_cents: 34_000, sort_order: 1, created_at: STAMP },
+    ],
+  },
+  // Priced whole by a single Charge: there is nothing to choose between, so picking the Service
+  // picks its one amount.
+  {
+    ...STAMPED_SERVICE,
+    id: 37,
+    name: 'Gutter Wash',
+    type: 'inclusive',
+    unit: 'lf',
+    price_cents: null,
+    charges: [
+      { id: 5, service_id: 37, ceiling_qty: 120, price_cents: 30_000, sort_order: 0, created_at: STAMP },
+    ],
   },
 ];
 
@@ -1075,7 +1106,7 @@ describe('a quote that records no quantity and no note', () => {
       seller_name: null,
       down_payment_pct: null,
       senior_discount_pct: null,
-      items: [{ kind: 'service', service_id: 31, quantity: 2, note: null }],
+      items: [{ kind: 'service', service_id: 31, ceiling_qty: null, quantity: 2, note: null }],
     });
   });
 
@@ -1158,7 +1189,7 @@ describe('the Customer Quote screen, priced in Each', () => {
     expect(footerText(container)).toContain('$500.00');
   });
 
-  it('offers only the Services that are sold, complete, and charged in Each', () => {
+  it('offers every Service that is sold and complete, whether it charges in Each or by a measure', () => {
     renderQuote(
       draft({ kind: 'service', items: [serviceLine({ rowKey: 'a' })] })
     );
@@ -1166,16 +1197,19 @@ describe('the Customer Quote screen, priced in Each', () => {
     const picker = screen.getByRole('combobox', { name: 'Service' }) as HTMLSelectElement;
     const offered = Array.from(picker.options).map((option) => option.textContent);
 
-    // The name is offered with the amount the catalog holds, read per Each.
+    // The name is offered with the amount the catalog holds: an Each Service's one Price, and
+    // the least a measure-charged Service asks, since its schedule names a range per amount.
     expect(offered).toEqual([
       '-- Select service --',
       'Wall Washing ($250.00/ea)',
       'Gutter Cleaning ($180.00/ea)',
+      'Power Wash (from $150.00)',
+      'Crew Time (from $200.00)',
+      'Gutter Wash (from $300.00)',
     ]);
-    // Withheld, a Preview, and one charged by a measure are all left out (ADR-0019, ADR-0021).
+    // Withheld and a Preview are both left out (ADR-0018): neither has work to quote.
     expect(offered.join(' ')).not.toContain('Holiday Lights');
     expect(offered.join(' ')).not.toContain('Unpriced Washing');
-    expect(offered.join(' ')).not.toContain('Power Wash');
   });
 
   it('draws the Service table, not the Product one', () => {
@@ -1241,9 +1275,10 @@ describe('the Customer Quote screen, priced in Each', () => {
     // Both shares of the Grand Total travel as they do on a Product Quote.
     expect(sent.down_payment_pct).toBe(40);
     expect(sent.senior_discount_pct).toBe(20);
+    // An Each Line names no ceiling: its amount is a Price per unit, not a range of work.
     expect(sent.items).toEqual([
-      { kind: 'service', service_id: 31, quantity: 1, note: 'Front wall' },
-      { kind: 'service', service_id: 31, quantity: 2, note: null },
+      { kind: 'service', service_id: 31, ceiling_qty: null, quantity: 1, note: 'Front wall' },
+      { kind: 'service', service_id: 31, ceiling_qty: null, quantity: 2, note: null },
     ]);
   });
 
@@ -1309,5 +1344,192 @@ describe('the Customer Quote screen, priced in Each', () => {
     expect(cells[3].textContent?.trim()).toBe('');
     // The figure that would have stood there is the catalog's, and the row states none of it.
     expect(cells[3].textContent).not.toContain('$250.00');
+  });
+});
+
+describe('the Customer Quote screen, priced by a Charge', () => {
+  /** The Service rows, in order: only a Service's row has a note box named for it. */
+  function serviceRows(): HTMLElement[] {
+    return screen.getAllByLabelText('Service note').map((note) => note.closest('tr')!);
+  }
+
+  /** A Service Line's Total Price cell, the only green figure inside its row. */
+  function serviceLineTotal(row: HTMLElement): string {
+    return row.querySelector('td.font-mono.text-sm')?.textContent ?? '';
+  }
+
+  it('bills the Charge the seller picks once per worker, and names it by its range', () => {
+    const { container } = renderQuote(
+      draft({
+        kind: 'service',
+        items: [
+          serviceLine({ rowKey: 'a', service_id: 36, ceiling_qty: 4, quantity_input: '2' }),
+        ],
+      })
+    );
+
+    const [row] = serviceRows();
+    // Two workers on the 3 – 4 wh Charge at $340.00 owe $680.00 by hand, and the Price cell says
+    // which Charge bought that figure.
+    expect(row.textContent).toContain('3 – 4 wh · $340.00');
+    expect(serviceLineTotal(row)).toContain('$680.00');
+    expect(footerText(container)).toContain('$680.00');
+    // The Type says what the amount already contains, and the crew is drawn as a crew.
+    expect(row.textContent).toContain('Labor');
+    expect(within(row).getByLabelText('Crew (workers)')).toHaveValue(2);
+    expect(row.textContent).toContain('×');
+    // A crew is a composition of the work and not an amount of it, so the bar counts no measure.
+    expect(footerText(container)).not.toContain('2 wh');
+    expect(footerText(container)).not.toContain('2 ea');
+  });
+
+  it('re-prices the row the moment the seller picks another Charge', () => {
+    const { container } = renderQuote(
+      draft({
+        kind: 'service',
+        items: [
+          serviceLine({ rowKey: 'a', service_id: 36, ceiling_qty: 4, quantity_input: '2' }),
+        ],
+      })
+    );
+
+    const [row] = serviceRows();
+    // The picker offers the schedule, each point written as its range and its amount.
+    const picker = within(row).getByLabelText('Price') as HTMLSelectElement;
+    expect(Array.from(picker.options).map((option) => option.textContent)).toEqual([
+      '-- Select charge --',
+      'Up to 3 wh · $200.00',
+      '3 – 4 wh · $340.00',
+    ]);
+
+    fireEvent.change(picker, { target: { value: '3' } });
+    // Two workers on the cheaper Charge are $400.00, worked out by hand.
+    expect(serviceLineTotal(serviceRows()[0])).toContain('$400.00');
+    expect(footerText(container)).toContain('$400.00');
+  });
+
+  it('bills a job by the square foot its picked amount once, and asks for no count of it', () => {
+    const { container } = renderQuote(
+      draft({
+        kind: 'service',
+        items: [
+          serviceLine({ rowKey: 'a', service_id: 35, ceiling_qty: 1500, quantity_input: '40' }),
+        ],
+      })
+    );
+
+    const [row] = serviceRows();
+    // $280.00 covers 1000 – 1500 sf, and the 40 the row still holds multiplies nothing.
+    expect(row.textContent).toContain('1000 – 1500 sf · $280.00');
+    expect(serviceLineTotal(row)).toContain('$280.00');
+    expect(footerText(container)).toContain('$280.00');
+    // There is no count to type, and no crew: the picked Charge is the whole of the row's money.
+    expect(within(row).queryByLabelText('Crew (workers)')).toBeNull();
+    expect(within(row).queryByLabelText('Quantity (ea)')).toBeNull();
+  });
+
+  it('sends the Charge each row picked, and no count where the row asks for none', async () => {
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        quote: { id: 8, quote_number: '2026-0011', quote_date: '2026-03-15', total_cents: 96_000 },
+        items: [],
+      }),
+    });
+
+    renderQuote(
+      draft({
+        kind: 'service',
+        items: [
+          serviceLine({ rowKey: 'a', service_id: 36, ceiling_qty: 4, quantity_input: '2' }),
+          serviceLine({ rowKey: 'b', service_id: 35, ceiling_qty: 1000, quantity_input: '' }),
+        ],
+      })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
+    const [, init] = apiFetchMock.mock.calls[0];
+    const sent = JSON.parse((init as RequestInit).body as string);
+    // A crew of two names the Charge by its ceiling; a job priced whole names one and no count.
+    expect(sent.items).toEqual([
+      { kind: 'service', service_id: 36, ceiling_qty: 4, quantity: 2, note: null },
+      { kind: 'service', service_id: 35, ceiling_qty: 1000, quantity: null, note: null },
+    ]);
+  });
+
+  it('prices a Service holding a single Charge, which leaves nothing to choose between', async () => {
+    apiFetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        quote: { id: 9, quote_number: '2026-0012', quote_date: '2026-03-15', total_cents: 30_000 },
+        items: [],
+      }),
+    });
+
+    const { container } = renderQuote(
+      draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', service_id: 37 })] })
+    );
+
+    const [row] = serviceRows();
+    // The one Charge states its range and its amount, and the row bills it once.
+    expect(row.textContent).toContain('Up to 120 lf · $300.00');
+    expect(serviceLineTotal(row)).toContain('$300.00');
+    expect(within(row).queryByLabelText('Price')).toBeNull();
+    expect(footerText(container)).toContain('$300.00');
+
+    // The Charge travels as the point the row was priced at, even though nobody had to pick it.
+    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
+    const [, init] = apiFetchMock.mock.calls[0];
+    const sent = JSON.parse((init as RequestInit).body as string);
+    expect(sent.items).toEqual([
+      { kind: 'service', service_id: 37, ceiling_qty: 120, quantity: null, note: null },
+    ]);
+  });
+
+  it('asks for a Charge before issuing, rather than billing a row nobody priced', async () => {
+    renderQuote(
+      draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', service_id: 36, quantity_input: '2' })] })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+
+    expect(await screen.findByText(/Please pick the charge that prices this job/i)).toBeTruthy();
+    expect(apiFetchMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses half a worker sooner than the server would', async () => {
+    renderQuote(
+      draft({
+        kind: 'service',
+        items: [serviceLine({ rowKey: 'a', service_id: 36, ceiling_qty: 4, quantity_input: '1.5' })],
+      })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+
+    expect(await screen.findByText(/whole number of workers/i)).toBeTruthy();
+    expect(apiFetchMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the range and drops the amount when the quote records no figures', () => {
+    const { container } = renderQuote(
+      draft({
+        kind: 'service',
+        without_quantity_and_notes: true,
+        items: [
+          serviceLine({ rowKey: 'a', service_id: 35, ceiling_qty: 1500, quantity_input: '' }),
+        ],
+      })
+    );
+
+    const cells = Array.from(container.querySelectorAll('tbody tr td'));
+    // The Price column is where a Service's money stands, so it keeps the range and states none.
+    expect(cells[3].textContent).toContain('1000 – 1500 sf');
+    expect(cells[3].textContent).not.toContain('$280.00');
+    // An issued Line is one that bills, so the door stays closed while the switch is on.
+    expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
   });
 });

@@ -3,7 +3,12 @@
 // own kind leaves to be derived — the Status a row shows, and the words its rows and its panel
 // print — the way shared/preview.ts answers them for a Product.
 
-import { chargeScheduleLines, type ChargeInput } from './charge.ts';
+import {
+  chargeRangeLabel,
+  chargeRanges,
+  chargeScheduleLines,
+  type ChargeInput,
+} from './charge.ts';
 import { formatCAD } from './format.ts';
 import { productStatusLabel } from './preview.ts';
 import { priceWords, UNIT_WORDS, type QuoteLineUnit, type ServiceUnit } from './unit.ts';
@@ -125,22 +130,12 @@ export function serviceStatusLabel(status: ServiceStatus): string {
 }
 
 /**
- * Whether a quote's Service table can price this Service: it is Available, and it charges in
- * Each by a Price of its own. A Service charged by a measure bills the Charge the seller picks
- * (ADR-0020), and the column that picks one is not built yet — so a row for one would have no
- * amount to state, and the table leaves it out rather than offering a Service it cannot price.
+ * Whether a quote's Service table can price this Service: it is in stock, and it has something to
+ * bill with — a Price in Each, or the Charges a Charge Schedule states. A Preview is never quoted,
+ * so the picker offers neither it nor a Service withheld from sale (ADR-0018, ADR-0022).
  */
-export function isQuotableEachService(service: ServiceAmounts, isAvailable: boolean): boolean {
-  return service.unit === 'ea' && service.price_cents !== null && serviceStatus(service, isAvailable) === 'available';
-}
-
-/**
- * Why a Service charged by a measure cannot be quoted yet, named so the seller knows which row
- * of a copied quote to fix. It states what the build does rather than saying no, as every
- * refusal about a kind of quote does.
- */
-export function eachOnlyRefusal(name: string): string {
-  return `Service "${name}" is charged by a measure, and this build quotes a Service charged in Each only.`;
+export function isQuotableService(service: ServiceAmounts, isAvailable: boolean): boolean {
+  return serviceStatus(service, isAvailable) === 'available';
 }
 
 /**
@@ -164,6 +159,68 @@ export function serviceAmountLabel(service: ServiceAmounts): string {
   return serviceAmountLines(service).join(' · ');
 }
 
+/**
+ * A Service's amount summed up in one figure for the quote's Service picker, where the whole of a
+ * schedule would not fit: an Each Service's one Price, or the least a measure-charged Service asks
+ * — which is the first Charge's amount, since the first Charge runs from zero (ADR-0020).
+ */
+export function servicePickerAmountLabel(service: ServiceAmounts): string {
+  if (service.price_cents !== null) return serviceAmountLabel(service);
+  const [first] = chargeRanges(service.charges);
+  return first ? `from ${formatCAD(first.price_cents)}` : SERVICE_NO_AMOUNT;
+}
+
+/**
+ * One figure a Service Line's `Price` column offers, which is what ADR-0022 calls a price point:
+ * an Each Service's one Price, or one of the Charges a measure-charged Service bills by. The Line
+ * picks a point by its ceiling; the amount is the catalog's, and the range is the work it buys.
+ */
+export interface ServicePricePoint {
+  /**
+   * The ceiling of the Charge this point is, which is what names it on the wire and in the
+   * archive; null for an Each Service's one Price, which is not a range of anything.
+   */
+  ceilingQty: number | null;
+  /** How the point reads in the picker: `1000 – 1500 sf · $280.00`, or `$250.00/ea`. */
+  label: string;
+  /** The range alone, which an issued quote keeps and prints under the amount; none in Each. */
+  rangeLabel: string | null;
+  /** The amount this point bills, in cents. */
+  priceCents: number;
+}
+
+/**
+ * Every price point a Service Line quoting this Service may pick, in the order the catalog states
+ * them: the one Price of an Each Service, or one per Charge. A Service with nothing to bill with
+ * offers none — it is a Preview, and a Preview is never quoted.
+ */
+export function servicePricePoints(service: ServiceAmounts): ServicePricePoint[] {
+  if (service.price_cents !== null) {
+    return [
+      {
+        ceilingQty: null,
+        label: serviceLinePriceText(service.price_cents, service.unit),
+        rangeLabel: null,
+        priceCents: service.price_cents,
+      },
+    ];
+  }
+  return chargeRanges(service.charges).map((range) => ({
+    ceilingQty: range.ceiling_qty,
+    label: `${chargeRangeLabel(range, service.unit)} · ${formatCAD(range.price_cents)}`,
+    rangeLabel: chargeRangeLabel(range, service.unit),
+    priceCents: range.price_cents,
+  }));
+}
+
+/** The point a Line picked, or null while it picked none, or none this Service offers. */
+export function servicePricePoint(
+  service: ServiceAmounts,
+  ceilingQty: number | null
+): ServicePricePoint | null {
+  return servicePricePoints(service).find((point) => point.ceilingQty === ceilingQty) ?? null;
+}
+
 /** How a Service's one Price is labelled in the panel: the amount an Each Service charges by. */
 export const SERVICE_PRICE_LABEL = 'Price';
 
@@ -173,12 +230,13 @@ export function servicePriceSuffix(unit: ServiceUnit): string {
 }
 
 /**
- * A Service Line's Price as the screen and the document both write it: the amount the Line
- * bills per unit, followed by the measure its Service charges by — `$250.00/ea`. One reading,
- * so the figure the seller watched and the figure the customer reads are the same words. A
- * Service is never Fixed Price, so the measure is always there; a Line read from a record that
- * names none still prints its amount alone rather than trailing a slash.
+ * A Service Line's amount as the screen and the document both write it. An Each Service bills a
+ * Price per unit, so its figure reads `$250.00/ea`; a Service charged by a measure bills the
+ * Charge the seller picked, which is not a rate — `$340.00` covers a range of work, and the range
+ * prints beside it or beneath it (ADR-0020, ADR-0022). One reading, so the figure the seller
+ * watched and the figure the customer reads are the same words.
  */
 export function serviceLinePriceText(priceCents: number, unit: QuoteLineUnit): string {
+  if (unit !== 'ea') return formatCAD(priceCents);
   return `${formatCAD(priceCents)}${priceWords(unit).suffix}`;
 }

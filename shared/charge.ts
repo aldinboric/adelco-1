@@ -35,11 +35,26 @@ export function chargeRanges(charges: readonly ChargeInput[]): ChargeRange[] {
 }
 
 /**
+ * The Charge a Service Line picks, read by the ceiling that names it: a ceiling is unique within
+ * a Service already (ADR-0020), and it is what survives a copy when the schedule's row ids do not
+ * (ADR-0022). Nothing picked, or a ceiling this Service does not hold, is null — a Charge belongs
+ * to the Service that states it, so a row naming another's prices nothing at all.
+ */
+export function chargeAtCeiling(
+  charges: readonly ChargeInput[],
+  ceilingQty: number | null
+): ChargeRange | null {
+  if (ceilingQty === null) return null;
+  return chargeRanges(charges).find((range) => range.ceiling_qty === ceilingQty) ?? null;
+}
+
+/**
  * `1000` — a ceiling at the decimals it was typed with, and no more. Thousands are not separated,
  * unlike a quantity on a quote: a ceiling is a bound the seller typed, and the ranges read as the
- * business writes them, `1000 – 1500 sf`.
+ * business writes them, `1000 – 1500 sf`. A sentence that names a Charge reads its ceiling the
+ * same way, so a refusal quotes the figure the schedule shows.
  */
-function formatCeiling(quantity: number): string {
+export function formatCeiling(quantity: number): string {
   return quantity.toLocaleString('en-CA', { maximumFractionDigits: 2, useGrouping: false });
 }
 

@@ -13,7 +13,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MetalColor, MetalProduct, QuoteDraftComponent } from '../types';
-import { QuoteComponentsModal } from './QuoteComponentsModal';
+import { QuoteComponentsModal, type QuoteComponentsModalProps } from './QuoteComponentsModal';
 
 afterEach(cleanup);
 
@@ -94,7 +94,10 @@ const cornerBrace = product({
 });
 
 /** The window over one declared part, opened with whatever the Line already carries. */
-function renderWindow(existing: readonly QuoteDraftComponent[] = []) {
+function renderWindow(
+  existing: readonly QuoteDraftComponent[] = [],
+  over: Partial<QuoteComponentsModalProps> = {}
+) {
   const onConfirm = vi.fn();
   render(
     <QuoteComponentsModal
@@ -102,6 +105,7 @@ function renderWindow(existing: readonly QuoteDraftComponent[] = []) {
       declared={[brackets, cornerBrace]}
       existing={existing}
       colors={colors}
+      {...over}
       onConfirm={onConfirm}
       onCancel={vi.fn()}
     />
@@ -167,6 +171,42 @@ describe('QuoteComponentsModal', () => {
         in_total: true,
       },
     ]);
+  });
+
+  it('closes every part out of the price when the Product above it is out of it', () => {
+    // The Product these parts belong to is carried inside the amount above it, so none of them
+    // may be charged, whatever any one of them says (GLOSSARY: Include in Price).
+    const onConfirm = renderWindow(
+      [
+        {
+          product_id: 2,
+          material_type: 'Steel',
+          size_id: null,
+          color_id: 21,
+          quantity_input: '3',
+          // Marked charged when it was put there, and out of the price all the same: a cost sits
+          // inside one amount at a time.
+          in_total: true,
+        },
+      ],
+      { productInTotal: false }
+    );
+
+    const include = screen.getByRole('checkbox', { name: 'Include in price for Brackets' });
+    expect(include).toBeDisabled();
+    expect(include).not.toBeChecked();
+    expect(include).toHaveAttribute(
+      'title',
+      'The Product above is out of the price, so its parts are out of it too'
+    );
+    // The figure says what the row would bill, and reads grey: nothing here is charged twice.
+    expect(screen.getByText('$3.75')).toHaveClass('text-slate-400');
+
+    // Pressing it moves nothing, and the window hands the part back out of the price.
+    fireEvent.click(include);
+    expect(include).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(onConfirm).toHaveBeenCalledWith([expect.objectContaining({ in_total: false })]);
   });
 
   it('shows what a row would bill once it can be priced, and nothing while it cannot', () => {

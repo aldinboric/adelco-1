@@ -7,6 +7,13 @@
 
 import { inTotalPillLabel } from '../utils/components';
 
+/**
+ * What a closed control says when the row it belongs to is out of the price: one sentence, said
+ * by the pill here and by the checkbox the Components window draws, so the two never drift.
+ */
+export const COMPONENTS_LOCKED_OUT_OF_PRICE_TITLE =
+  'The Product above is out of the price, so its parts are out of it too';
+
 export interface IncludeInPricePillProps {
   /** Whether the row is charged on top of the amount above it. */
   inTotal: boolean;
@@ -16,6 +23,13 @@ export interface IncludeInPricePillProps {
   title?: string;
   /** False where the row is not sold and cannot be moved, so the control states the fact only. */
   disabled?: boolean;
+  /**
+   * True where the row stands inside one that is out of the price: nothing beneath a row nobody
+   * is billed for may be charged, so the control closes and says why (GLOSSARY: Include in
+   * Price). The caller reads that state from `serviceGoods` and hands the answer in; the pill
+   * only states it.
+   */
+  locked?: boolean;
   onToggle: () => void;
 }
 
@@ -28,16 +42,17 @@ export function IncludeInPricePill({
   ariaLabel,
   title = 'Whether this row is charged on top of the amount above it',
   disabled = false,
+  locked = false,
   onToggle,
 }: IncludeInPricePillProps) {
   return (
     <button
       type="button"
-      disabled={disabled}
+      disabled={disabled || locked}
       onClick={onToggle}
       aria-pressed={inTotal}
       {...(ariaLabel === undefined ? {} : { 'aria-label': ariaLabel })}
-      title={title}
+      title={locked ? COMPONENTS_LOCKED_OUT_OF_PRICE_TITLE : title}
       className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
         inTotal
           ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b]'

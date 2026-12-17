@@ -45,6 +45,18 @@ export function withIncludeInPrice<
 }
 
 /**
+ * A good with its Components where its own Include in Price puts them: the good unchanged, and
+ * nothing beneath it left marked in the price unless it is. A window that closes on a good hands
+ * its answer back through here, so the draft can never disagree with the rows it draws.
+ */
+export function withComponentsFollowingPrice<
+  C extends { in_total: boolean },
+  G extends { in_total: boolean; components: C[] },
+>(good: G): G {
+  return withIncludeInPrice(good, good.in_total);
+}
+
+/**
  * Whether one of a good's Components is billed: only when the good it comes with is, and only
  * when the part is marked Include in Price itself (GLOSSARY).
  */

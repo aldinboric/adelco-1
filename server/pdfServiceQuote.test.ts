@@ -260,6 +260,9 @@ describe('a Service Quote’s document', () => {
     // it — 120 lf of fascia beside the work, never added to the Each it was done in.
     expect(page).toContain('1 item(s)');
     expect(page.match(/12 lf · 6 pcs · 1 ea/) ?? '').toBeTruthy();
+    // Both goods came inside the amount, so both say `incl.` — the third level is printed with
+    // the same word as the second, and neither charges a figure of its own.
+    expect(runs.filter((run) => run.text === 'incl.')).toHaveLength(2);
     // The block carries no caption of its own: the table's seven headers are the only ones.
     expect(page.match(/Price/g) ?? []).toHaveLength(2); // `Price` under `Total Price`, and that is all.
   });

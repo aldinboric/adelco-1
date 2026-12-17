@@ -10,9 +10,14 @@ import {
   repeatedComponentMessage,
   repeatedComponentRowIndex,
 } from '../../shared/quoteComponents.ts';
+import {
+  componentsLockedOutOfPrice,
+  goodComponentBills,
+} from '../../shared/serviceGoods.ts';
 import { formatSizeLabel, resolvePricePerLfCents } from '../../shared/size.ts';
 import { NO_QUANTITY, productUnit, UNIT_WORDS } from '../../shared/unit.ts';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
+import { COMPONENTS_LOCKED_OUT_OF_PRICE_TITLE } from './IncludeInPricePill';
 import type { MetalColor, MetalProduct, QuoteDraftComponent } from '../types';
 import { componentNameLabel } from '../utils/components';
 import { formatCAD } from '../utils/format';
@@ -44,7 +49,7 @@ interface ComponentRowDraft {
   inTotal: boolean;
 }
 
-interface QuoteComponentsModalProps {
+export interface QuoteComponentsModalProps {
   /** The Product whose Components these are, for the window's title and its refusals. */
   productName: string;
   /** The Products the catalog declares as this one's Components, offered by the add control. */
@@ -53,12 +58,12 @@ interface QuoteComponentsModalProps {
   existing: readonly QuoteDraftComponent[];
   colors: readonly MetalColor[];
   /**
-   * True when the Product these parts belong to is itself out of the price — the goods beneath a
-   * Service that is carried inside its amount. Nothing inside a row that is out of the price may
-   * be in it (GLOSSARY: Include in Price), so every row states that it is out of it and the
-   * control that would move one in is closed.
+   * Whether the Product these parts belong to is itself in the price, read from `serviceGoods`:
+   * false for the goods a Service's amount already covers. Nothing inside a row that is out of
+   * the price may be in it (GLOSSARY: Include in Price), so every row states that it is out of it
+   * and the control that would move one in is closed.
    */
-  includeLocked?: boolean;
+  productInTotal?: boolean;
   onConfirm: (components: QuoteDraftComponent[]) => void;
   onCancel: () => void;
 }
@@ -134,7 +139,7 @@ export function QuoteComponentsModal({
   declared,
   existing,
   colors,
-  includeLocked = false,
+  productInTotal = true,
   onConfirm,
   onCancel,
 }: QuoteComponentsModalProps) {
@@ -293,7 +298,7 @@ export function QuoteComponentsModal({
         quantity_input: rowUnit(row) === null ? '' : String(Number(row.quantityInput)),
         // A part of a Product that is out of the price is stored out of it too, whatever the
         // window was opened on: one cost cannot sit inside two amounts.
-        in_total: includeLocked ? false : row.inTotal,
+        in_total: goodComponentBills(productInTotal, row.inTotal),
       });
     }
     onConfirm(components);
@@ -357,6 +362,10 @@ export function QuoteComponentsModal({
                     const unit = rowUnit(row);
                     const unitWords = unit === null ? null : UNIT_WORDS[unit];
                     const totalCents = totalForRow(row, index);
+                    // Whether this part is charged: only inside a Product that is itself in the
+                    // price, so a part of one that is out of it reads carried whatever its own
+                    // switch still says (GLOSSARY: Include in Price).
+                    const billed = goodComponentBills(productInTotal, row.inTotal);
 
                     return (
                       <tr
@@ -506,10 +515,10 @@ export function QuoteComponentsModal({
                             // the quote carries but does not charge.
                             <span
                               className={`font-mono text-xs tabular-nums ${
-                                row.inTotal ? 'text-[#2a6f3b]' : 'text-slate-400'
+                                billed ? 'text-[#2a6f3b]' : 'text-slate-400'
                               }`}
                               title={
-                                row.inTotal
+                                billed
                                   ? 'Counted in the Grand Total'
                                   : 'Not counted in the Grand Total'
                               }
@@ -522,13 +531,13 @@ export function QuoteComponentsModal({
                         <td className="px-4 py-3 align-top text-center">
                           <input
                             type="checkbox"
-                            checked={includeLocked ? false : row.inTotal}
-                            disabled={disabled || includeLocked}
+                            checked={billed}
+                            disabled={disabled || componentsLockedOutOfPrice(productInTotal)}
                             onChange={(e) => updateRow(row.key, { inTotal: e.target.checked })}
                             aria-label={`Include in price for ${name}`}
                             title={
-                              includeLocked
-                                ? 'The Product above is out of the price, so its parts are out of it too'
+                              componentsLockedOutOfPrice(productInTotal)
+                                ? COMPONENTS_LOCKED_OUT_OF_PRICE_TITLE
                                 : 'Whether this part is charged on top of its Product'
                             }
                             className="h-4 w-4 accent-[#084091]"

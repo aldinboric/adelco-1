@@ -1966,6 +1966,42 @@ describe('a Service Quote, priced end to end', () => {
     expect(doubleBilled.status).toBe(400);
     expect(doubleBilled.body.error).toContain('Include in Price');
 
+    // And a part carries no note beneath a Service either: the row it prints is the part and
+    // nothing else, exactly as on a product line.
+    const notedPart = await issueServiceQuote({
+      items: [
+        {
+          service_id: wallWashing.id,
+          quantity: 1,
+          products: [
+            {
+              product_id: gutter.id,
+              material_type: 'Aluminum',
+              size_id: null,
+              color_id: charcoal.id,
+              quantity: 10,
+              in_total: true,
+              components: [
+                {
+                  product_id: cap.id,
+                  material_type: 'Steel',
+                  size_id: null,
+                  color_id: charcoal.id,
+                  quantity: 4,
+                  in_total: false,
+                  note: 'Fitted by the crew',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(notedPart.status).toBe(400);
+    expect(notedPart.body.error).toBe(
+      'Component "End Cap" cannot carry a note: a Component\'s Line is the part and nothing else.'
+    );
+
     // A part the good's own Product does not declare is refused exactly as it is on a product
     // line, since a good obeys every rule a product line obeys.
     const undeclared = await issueServiceQuote({

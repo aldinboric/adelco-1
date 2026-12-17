@@ -9,6 +9,7 @@ import {
   componentsLockedOutOfPrice,
   goodComponentBills,
   includeInPriceByDefault,
+  withComponentsFollowingPrice,
   withIncludeInPrice,
 } from './serviceGoods.ts';
 
@@ -45,6 +46,19 @@ describe('a good beneath a Service, billed', () => {
     expect(goodComponentBills(true, false)).toBe(false);
     expect(goodComponentBills(false, true)).toBe(false);
     expect(goodComponentBills(false, false)).toBe(false);
+  });
+
+  it('hands a good back with its parts where its own price puts them', () => {
+    // A draft can arrive holding a part marked charged beneath a good that is not — the shape a
+    // copy of an old quote will bring. What the window closes on says what it bills.
+    const carried = withComponentsFollowingPrice(good(false, [{ in_total: true }]));
+    expect(carried.in_total).toBe(false);
+    expect(carried.components.map((component) => component.in_total)).toEqual([false]);
+
+    // A good that is billed keeps every answer it was given.
+    const billed = withComponentsFollowingPrice(good(true, [{ in_total: true }, { in_total: false }]));
+    expect(billed.in_total).toBe(true);
+    expect(billed.components.map((component) => component.in_total)).toEqual([true, false]);
   });
 
   it('says a good outside the price locks its parts, and one inside it does not', () => {

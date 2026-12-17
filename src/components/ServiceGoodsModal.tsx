@@ -9,16 +9,17 @@
 // Two rules belong to the goods and not to a Product Quote's own rows, and both come from
 // `shared/serviceGoods.ts`: a good starts out of the price beneath an All-inclusive amount and in
 // it beneath a Labor one, and a Component of a good that is out of the price is locked out of it,
-// since a cost can sit inside only one amount at a time. The lock is handed to the Components
-// window as `includeLocked`, so the control that would move a part into the price is closed
-// rather than left to be refused.
+// since a cost can sit inside only one amount at a time. Every surface that edits a part reads
+// the good's own answer — the table's rows through `rowInTotal`, the Components window through
+// `productInTotal` — so the control that would move a part into the price is closed rather than
+// left to be refused. What the window confirms follows the same rule, so the draft it hands back
+// never disagrees with the rows the card draws.
 
 import { Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
-  componentsLockedOutOfPrice,
   includeInPriceByDefault,
-  withIncludeInPrice,
+  withComponentsFollowingPrice,
 } from '../../shared/serviceGoods.ts';
 import type { ServiceType } from '../../shared/service.ts';
 import { noSizeResolution } from '../../shared/size.ts';
@@ -141,15 +142,6 @@ export function ServiceGoodsModal({
     setGoods((current) => current.filter((good) => good.rowKey !== rowKey));
   };
 
-  /** Moves a good in or out of the price, and its parts with it: nothing sits inside two amounts. */
-  const toggleInTotal = (rowKey: string) => {
-    setGoods((current) =>
-      current.map((good) =>
-        good.rowKey === rowKey ? withIncludeInPrice(good, !good.in_total) : good
-      )
-    );
-  };
-
   // The Components window, resolved from the good it was opened on: the Product's declared parts
   // and whatever the good already carries.
   const componentsTarget = useMemo(() => {
@@ -162,9 +154,9 @@ export function ServiceGoodsModal({
     return { rowKey: componentsRowKey, product: row.product, declared, existing: row.item.components };
   }, [componentsRowKey, rows, productById]);
 
-  /** Whether a good's parts stand locked out of the price, read by the one shared rule. */
-  const lockComponents = (rowKey: string): boolean =>
-    componentsLockedOutOfPrice(goods.find((good) => good.rowKey === rowKey)?.in_total ?? true);
+  /** Whether one good is itself in the price: what its parts' own state is read against. */
+  const goodInTotal = (rowKey: string): boolean =>
+    goods.find((good) => good.rowKey === rowKey)?.in_total ?? true;
 
   return (
     <div className="ui-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="goods-title">
@@ -196,6 +188,7 @@ export function ServiceGoodsModal({
               onUpdateComponent={updateComponent}
               onRemoveRow={removeGood}
               onOpenComponents={setComponentsRowKey}
+              rowInTotal={goodInTotal}
               footer={
                 <tfoot>
                   <tr className="ui-table-footer">
@@ -231,7 +224,11 @@ export function ServiceGoodsModal({
             <button type="button" onClick={onCancel} className="ui-btn-secondary">
               Cancel
             </button>
-            <button type="button" onClick={() => onConfirm(goods)} className="ui-btn-primary">
+            <button
+              type="button"
+              onClick={() => onConfirm(goods.map(withComponentsFollowingPrice))}
+              className="ui-btn-primary"
+            >
               Confirm
             </button>
           </div>
@@ -245,7 +242,7 @@ export function ServiceGoodsModal({
           declared={componentsTarget.declared}
           existing={componentsTarget.existing}
           colors={[...colors]}
-          includeLocked={lockComponents(componentsTarget.rowKey)}
+          productInTotal={goodInTotal(componentsTarget.rowKey)}
           onConfirm={(components) => {
             updateGood(componentsTarget.rowKey, { components });
             setComponentsRowKey(null);

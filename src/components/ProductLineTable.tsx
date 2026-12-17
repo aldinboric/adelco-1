@@ -11,6 +11,7 @@ import { soleMaterialTypeName } from '../../shared/materialType.ts';
 import { noAvailableColorsReason } from '../../shared/productColor.ts';
 import { productStatusLabel, type ProductStatus } from '../../shared/preview.ts';
 import { withComponentMaterialType } from '../../shared/quoteComponents.ts';
+import { componentsLockedOutOfPrice, goodComponentBills } from '../../shared/serviceGoods.ts';
 import { formatSizeLabel, noSizeResolution } from '../../shared/size.ts';
 import { NO_QUANTITY, priceWords, UNIT_WORDS, type ProductUnit } from '../../shared/unit.ts';
 import type {
@@ -150,6 +151,13 @@ export interface ProductLineTableProps {
   /** Asks for the Components window to open on the row whose control was pressed. */
   onOpenComponents: (rowKey: string) => void;
   /**
+   * Whether one row is itself in the price, asked once per row: a good beneath a Service answers
+   * with its own Include in Price, and a Product Quote's Line — never out of the price — answers
+   * nothing at all. What its Components then may do is read from `serviceGoods`, so the row and
+   * the window that edits it answer from one rule (GLOSSARY: Include in Price).
+   */
+  rowInTotal?: (rowKey: string) => boolean;
+  /**
    * The closing bar a table ends with, as a `<tfoot>` the card writes. It is the quote's, not
    * the table's — the shares of the Grand Total, the switch and the button that adds a Line all
    * belong to the card — so it is handed in and the table only holds it in place (ADR-0015).
@@ -186,6 +194,7 @@ export function ProductLineTable({
   onUpdateComponent,
   onRemoveRow,
   onOpenComponents,
+  rowInTotal = () => true,
   footer,
 }: ProductLineTableProps) {
   return (
@@ -226,6 +235,9 @@ export function ProductLineTable({
         <tbody>
           {rows.map((row, idx) => {
             const { item, product, color, productMaterials, colorAvailable } = row;
+            // Whether this row is itself charged, which is what its Components' own state is
+            // read against: a Product Quote's Line always is, a good is when it says so.
+            const rowBilled = rowInTotal(item.rowKey);
             const showProductDetails = Boolean(product && row.productUsable);
             const showColorStage = showProductDetails || row.hasProductIssue;
             // A Line reaches its quantity once nothing is left to choose: its Product
@@ -669,6 +681,9 @@ export function ProductLineTable({
                 // or gone — offers no edit that could make it priceable, so its row
                 // says why and closes, exactly as the window does with such a row.
                 const editable = component.status === 'available';
+                // A part of a row that is out of the price is out of it too, and says so on its
+                // own row: the control is closed rather than left to be refused later.
+                const billed = goodComponentBills(rowBilled, component.inTotal);
 
                 return (
                   <tr
@@ -687,9 +702,10 @@ export function ProductLineTable({
                             {componentName}
                           </span>
                           <IncludeInPricePill
-                            inTotal={component.inTotal}
+                            inTotal={billed}
                             disabled={!editable}
                             title="Whether this Component is charged on top of its Product"
+                            locked={componentsLockedOutOfPrice(rowBilled)}
                             onToggle={() =>
                               onUpdateComponent(item.rowKey, index, {
                                 in_total: !component.inTotal,
@@ -873,7 +889,7 @@ export function ProductLineTable({
                       <td className="px-4 py-2 align-middle text-right">
                         <span
                           className={`font-mono text-xs tabular-nums ${
-                            component.inTotal ? 'text-[#2a6f3b]' : 'text-slate-400'
+                            billed ? 'text-[#2a6f3b]' : 'text-slate-400'
                           }`}
                         >
                           {formatCAD(component.totalCents)}

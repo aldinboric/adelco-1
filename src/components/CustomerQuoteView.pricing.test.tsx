@@ -1776,6 +1776,127 @@ describe('the products a Service carries', () => {
     expect(footerText(container)).toContain('$250.00');
   });
 
+  it('adds a declared Component to a good inside the Service, a level smaller again and indented past it', () => {
+    const { container } = renderQuote(
+      draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', quantity_input: '1' })] })
+    );
+
+    // A good inside the Service, chosen exactly as a product quote's own row is chosen.
+    fireEvent.click(screen.getByRole('button', { name: /add products/i }));
+    const goods = within(screen.getByRole('dialog'));
+    fireEvent.click(goods.getByRole('button', { name: /add product/i }));
+    fireEvent.change(goods.getAllByRole('combobox')[0], { target: { value: '1' } });
+    fireEvent.change(goods.getAllByRole('combobox')[1], { target: { value: 'Aluminum' } });
+    fireEvent.change(goods.getAllByRole('combobox')[2], { target: { value: '111' } });
+    fireEvent.change(goods.getAllByRole('combobox')[3], { target: { value: '21' } });
+    fireEvent.change(goods.getByLabelText('Quantity (lf)'), { target: { value: '12' } });
+
+    // And its Components opened from that row, inside the window, as they are on the card: the
+    // window offers the two the Fascia declares and asks for one of them.
+    fireEvent.click(goods.getByRole('button', { name: 'Add components' }));
+    const parts = within(screen.getAllByRole('dialog')[1]);
+    // Only what the good's own Product declares is on offer — the two the Fascia names, and
+    // nothing else the catalog holds (ADR-0005).
+    expect(
+      Array.from((parts.getByLabelText('Add a Component') as HTMLSelectElement).options)
+        .filter((option) => option.value !== '' && !option.disabled)
+        .map((option) => option.textContent)
+    ).toEqual(['Brackets', 'Installation']);
+    fireEvent.change(parts.getByLabelText('Add a Component'), { target: { value: '2' } });
+    fireEvent.change(parts.getByLabelText('Color for Brackets'), { target: { value: '21' } });
+    fireEvent.change(parts.getByLabelText('Quantity for Brackets'), { target: { value: '6' } });
+    fireEvent.click(parts.getByRole('button', { name: 'Confirm' }));
+
+    // The parts window closes and its part lands in the goods window's own table, where the row
+    // states what it would bill — and the card behind it still carries no good at all.
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(within(goods.getByText('Brackets').closest('tr')!).getByText('$7.50')).toBeInTheDocument();
+    const onTheCard = Array.from(container.querySelectorAll('tbody tr.ui-table-subrow')).filter(
+      (row) => row.closest('[role="dialog"]') === null
+    );
+    expect(onTheCard).toHaveLength(0);
+    fireEvent.click(goods.getByRole('button', { name: 'Confirm' }));
+
+    const [goodRow, partRow] = nestedRows(container);
+    const goodName = within(goodRow).getByText('Fascia');
+    const partName = within(partRow).getByText('Brackets');
+    // Three levels at the sizes the document prints them: the good at 85%, its part at 70%.
+    expect(goodRow.className).toContain('text-[0.85em]');
+    expect(partRow.className).toContain('text-[0.7em]');
+    // The name sits inside the indent the level gives it: the good one step in, the part two.
+    expect(goodName.parentElement!.parentElement!.className).toContain('pl-6');
+    expect(partName.parentElement!.parentElement!.className).toContain('pl-12');
+    // 12 lf of fascia at $5.00, and 6 brackets at $1.25: both sit inside the Service's $250.00,
+    // so both read grey and the Grand Total is the Service alone.
+    expect(within(goodRow).getByText('$60.00').className).toContain('text-slate-400');
+    expect(within(partRow).getByText('$7.50').className).toContain('text-slate-400');
+    expect(footerText(container)).toContain('$250.00');
+  });
+
+  it('closes a good’s parts out of the price the moment the good leaves it, on the window’s own rows', () => {
+    const { container } = renderQuote(
+      draft({
+        kind: 'service',
+        items: [
+          serviceLine({
+            rowKey: 'a',
+            service_id: 36,
+            ceiling_qty: 4,
+            quantity_input: '2',
+            products: [
+              good({
+                rowKey: 'g1',
+                quantity_input: '12',
+                // Outside a Labor amount, so the good is billed and its part may be too.
+                in_total: true,
+                components: [
+                  component({ product_id: 2, material_type: 'Steel', quantity_input: '6', in_total: false }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      })
+    );
+
+    // While the good is in the price, its part's control stands open and still moves the part in.
+    fireEvent.click(screen.getByRole('button', { name: /edit products & components/i }));
+    let goods = within(screen.getByRole('dialog'));
+    fireEvent.click(goods.getByRole('button', { name: '1 component added' }));
+    let parts = within(screen.getAllByRole('dialog')[1]);
+    fireEvent.click(parts.getByRole('checkbox', { name: 'Include in price for Brackets' }));
+    fireEvent.click(parts.getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(goods.getByRole('button', { name: 'Confirm' }));
+
+    // Now move the good itself out of the price, on the card's own row: one cost sits inside one
+    // amount, so the part goes out with it.
+    fireEvent.click(includeControl(container));
+    expect(includeControl(container)).toHaveAttribute('aria-pressed', 'false');
+
+    // Reopened, the good's part reads closed: its control is out of reach, says why, and the
+    // figure it would bill is drawn grey rather than green.
+    fireEvent.click(screen.getByRole('button', { name: /edit products & components/i }));
+    goods = within(screen.getByRole('dialog'));
+    fireEvent.click(goods.getByRole('button', { name: '1 component added' }));
+    parts = within(screen.getAllByRole('dialog')[1]);
+    const partControl = parts.getByRole('checkbox', { name: 'Include in price for Brackets' });
+    expect(partControl).not.toBeChecked();
+    expect(partControl).toBeDisabled();
+    expect(partControl).toHaveAttribute(
+      'title',
+      'The Product above is out of the price, so its parts are out of it too'
+    );
+    expect(parts.getByText('$7.50')).toHaveClass('text-slate-400');
+
+    // The row the window draws beneath the good says the same, without opening the window again:
+    // one closed control, and the amount it would have billed drawn grey.
+    fireEvent.click(parts.getByRole('button', { name: 'Cancel' }));
+    const partRow = goods.getByText('Brackets').closest('tr')!;
+    const partPill = within(partRow).getByRole('button', { name: 'Not included in price' });
+    expect(partPill).toBeDisabled();
+    expect(within(partRow).getByText('$7.50')).toHaveClass('text-slate-400');
+  });
+
   it('asks for the Service before a good can be added, since its Type decides the default', () => {
     // A Line whose Service nobody has picked yet: its Type is what says whether its goods start
     // in the price, so the window asks for it rather than taking a default nobody chose.

@@ -13,6 +13,7 @@ import { IMAGE_TYPE_REFUSAL } from './server/catalogImage.ts';
 import { compressResponses } from './server/compression.ts';
 import { ensureDataDirs, getDb, seedInitialDataIfEmpty } from './server/db.ts';
 import { settleInterruptedRestore } from './server/restoreSettle.ts';
+import { resolveRunMode } from './server/runMode.ts';
 import { createAuthRouter } from './server/routes/authRoutes.ts';
 import { createBackupRouter } from './server/routes/backupRoutes.ts';
 import { createCatalogRouter } from './server/routes/catalogRoutes.ts';
@@ -22,6 +23,23 @@ import { createServicesRouter } from './server/routes/servicesRoutes.ts';
 const PORT = Number.parseInt(process.env.PORT ?? '3000', 10) || 3000;
 
 async function startServer() {
+  // Which way this process runs is settled before it touches the catalog, so a start that cannot
+  // serve a build says so and exits instead of quietly opening the development server over the
+  // project directory. `server/runMode.ts` holds the rule and `runMode.test.ts` its cases.
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const runMode = resolveRunMode({
+    nodeEnv: process.env.NODE_ENV,
+    devFlag: process.env.ADELCO_DEV,
+    // The page production answers with, not the folder: a build that failed after making `dist/`
+    // would otherwise open a port that errors on every request.
+    hasBuild: fs.existsSync(path.join(distDir, 'index.html')),
+  });
+  if (!runMode.ok) {
+    console.error(runMode.error);
+    process.exit(1);
+  }
+  const isProduction = runMode.mode === 'production';
+
   // Before anything reads the catalog: a process that died in the middle of a restore left half of
   // the archive beside half of the seller's own, and a catalog of neither is what the app must
   // never answer from (`server/restoreSettle.ts` states the rule it is put back by).
@@ -43,9 +61,6 @@ async function startServer() {
       );
     }
   }
-
-  const distDir = path.resolve(process.cwd(), 'dist');
-  const isProduction = process.env.NODE_ENV === 'production' && fs.existsSync(distDir);
 
   const app = express();
   // Only trust X-Forwarded-* headers when the app actually runs behind a reverse

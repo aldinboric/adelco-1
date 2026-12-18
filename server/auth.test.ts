@@ -213,6 +213,124 @@ describe("a signed-in session's last seen time", () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+// A session's lifetime
+//
+// The span is 400 days — the longest a browser lets a persistent cookie live — so nothing here
+// waits: the tests read the cookie a sign-in set and move the row's expiry behind the API's
+// back, the same way the last-seen tests above age its `last_seen_at`. Every sign-in here
+// succeeds and gives its attempt back, so none of the address budget the lockout tests below
+// count out is spent.
+// ---------------------------------------------------------------------------------------------
+
+describe("a session's lifetime", () => {
+  const password = 'their-password-123';
+
+  /** Signs in a fresh account, returning its cookie and the whole Set-Cookie header. */
+  async function signInFresh(username: string): Promise<{ cookie: string; setCookie: string }> {
+    await seedAccount(username, password);
+    const res = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    expect(res.status).toBe(200);
+    const setCookie = res.headers.get('set-cookie') ?? '';
+    return { cookie: setCookie.split(';')[0], setCookie };
+  }
+
+  /** The session row's expiry, read behind the API's back. */
+  function expiryOf(username: string): string {
+    const row = getDb()
+      .prepare(
+        `SELECT s.expires_at AS expires_at
+         FROM user_sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE u.username = ?`
+      )
+      .get(username) as { expires_at: string };
+    return row.expires_at;
+  }
+
+  /** Moves the session's expiry where the test needs it, behind the API's back. */
+  function setExpiryOf(username: string, iso: string): void {
+    getDb()
+      .prepare(
+        `UPDATE user_sessions SET expires_at = ?
+         WHERE user_id = (SELECT id FROM users WHERE username = ?)`
+      )
+      .run(iso, username);
+  }
+
+  /** One authenticated request read down to its headers, for the Set-Cookie a renewal sets. */
+  async function meRaw(cookie: string): Promise<{ status: number; setCookie: string | null }> {
+    const res = await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: cookie } });
+    return { status: res.status, setCookie: res.headers.get('set-cookie') };
+  }
+
+  const FOUR_HUNDRED_DAYS_SEC = 400 * 24 * 60 * 60;
+
+  it('sets a cookie that lives as long as a browser lets a cookie live', async () => {
+    const { setCookie } = await signInFresh('lifetime-cookie');
+
+    expect(/Max-Age=(\d+)/.exec(setCookie)?.[1]).toBe(String(FOUR_HUNDRED_DAYS_SEC));
+    expect(setCookie).toContain('HttpOnly');
+    expect(setCookie).toContain('Path=/');
+    expect(setCookie).toContain('SameSite=Lax');
+  });
+
+  it('stores the same span on the session row', async () => {
+    await signInFresh('lifetime-row');
+
+    const remaining = Date.parse(expiryOf('lifetime-row')) - Date.now();
+    expect(remaining).toBeGreaterThan(399 * 24 * 60 * 60 * 1000);
+    expect(remaining).toBeLessThanOrEqual(400 * 24 * 60 * 60 * 1000);
+  });
+
+  it('refuses a session whose row has expired, clears the cookie and deletes the row', async () => {
+    const { cookie } = await signInFresh('lifetime-expired');
+    setExpiryOf('lifetime-expired', new Date(Date.now() - 1000).toISOString());
+
+    const me = await api('/auth/me', { cookie });
+    expect(me.status).toBe(401);
+    // The refusal clears the cookie — the empty first segment of a Max-Age=0 Set-Cookie.
+    expect(me.cookie).toBe('adelco_session=');
+    const left = getDb()
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM user_sessions s
+         JOIN users u ON u.id = s.user_id WHERE u.username = ?`
+      )
+      .get('lifetime-expired') as { cnt: number };
+    expect(left.cnt).toBe(0);
+  });
+
+  it('renews a session whose remaining life has fallen under half its span', async () => {
+    const { cookie } = await signInFresh('lifetime-renewed');
+    // 100 days remaining — under the 200-day line the renewal turns on.
+    setExpiryOf('lifetime-renewed', new Date(Date.now() + 100 * 24 * 60 * 60 * 1000).toISOString());
+
+    const me = await meRaw(cookie);
+    expect(me.status).toBe(200);
+    // The response carries the session cookie again, with a fresh Max-Age…
+    expect(me.setCookie).toBeTruthy();
+    expect(/Max-Age=(\d+)/.exec(me.setCookie!)?.[1]).toBe(String(FOUR_HUNDRED_DAYS_SEC));
+    // …and the row's expiry has moved a full span out.
+    const remaining = Date.parse(expiryOf('lifetime-renewed')) - Date.now();
+    expect(remaining).toBeGreaterThan(399 * 24 * 60 * 60 * 1000);
+  });
+
+  it('leaves a session with most of its span remaining untouched', async () => {
+    const { cookie } = await signInFresh('lifetime-fresh');
+    const before = expiryOf('lifetime-fresh');
+
+    const me = await meRaw(cookie);
+    expect(me.status).toBe(200);
+    // No Set-Cookie at all: a fresh session is nowhere near the renewal line.
+    expect(me.setCookie).toBeNull();
+    expect(expiryOf('lifetime-fresh')).toBe(before);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
 // The sign-in lockout
 //
 // Every request in this file reaches the app from one client address, and the limiter's counts live

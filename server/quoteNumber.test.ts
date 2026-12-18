@@ -1,5 +1,5 @@
-// The quote prefix is cleaned in one place — the module that builds the number — so the settings
-// screen and a restored backup cannot disagree about how many characters a number carries.
+// The quote code is built in one place — the module that writes the number — so the code an
+// issued quote carries is always one the app would write today.
 
 import fs from 'fs';
 import os from 'os';
@@ -10,9 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adelco-quote-number-'));
 process.env.ADELCO_DATA_DIR = dataDir;
 
-const { cleanQuotePrefix, closeDb, getDb, getNextQuoteNumber, setSetting } = await import(
-  './db.ts'
-);
+const { closeDb, generateQuoteCode, getDb } = await import('./db.ts');
 
 beforeAll(() => {
   getDb();
@@ -23,26 +21,39 @@ afterAll(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-describe('cleanQuotePrefix', () => {
-  it('keeps only the characters a Quote Number may hold, in upper case', () => {
-    expect(cleanQuotePrefix('  ab-cd/ef gh ij  ')).toBe('AB-CDEFG');
+describe('generateQuoteCode', () => {
+  it('builds a five-character code from the unambiguous alphabet', () => {
+    const code = generateQuoteCode(getDb());
+    expect(code).toHaveLength(5);
+    expect(code).toMatch(/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}$/);
   });
 
-  it('keeps eight characters and no more, however long the stored value is', () => {
-    expect(cleanQuotePrefix('ABCDEFGHIJKL')).toBe('ABCDEFGH');
+  it('never holds the characters that read alike', () => {
+    for (let i = 0; i < 50; i++) {
+      const code = generateQuoteCode(getDb());
+      expect(code).not.toMatch(/[01IO]/);
+    }
   });
 
-  it('answers nothing for a prefix that has nothing left', () => {
-    expect(cleanQuotePrefix('   ')).toBe('');
-    expect(cleanQuotePrefix('///')).toBe('');
-  });
-});
+  it('never repeats a code already issued', () => {
+    const db = getDb();
+    const first = generateQuoteCode(db);
+    db.prepare(
+      'INSERT INTO issued_quotes (quote_number, quote_date, customer_name, total_cents, created_at) VALUES (?, ?, ?, ?, ?)'
+    ).run(first, '2026-01-01', 'A Customer', 0, '2026-01-01T00:00:00.000Z');
 
-describe('getNextQuoteNumber', () => {
-  it('builds the number from the eight characters a stored prefix yields', () => {
-    // A prefix written before the length was capped: the number must still be one the app would
-    // write today, not twelve characters of somebody else's prefix.
-    setSetting('quote_prefix', 'ABCDEFGHIJKL');
-    expect(getNextQuoteNumber(getDb(), '2026-05-01')).toBe('2026-ABCDEFGH-0001');
+    // A second code must differ from the one just written.
+    const second = generateQuoteCode(db);
+    expect(second).not.toBe(first);
+  });
+
+  it('produces distinct codes across many draws', () => {
+    const db = getDb();
+    const codes = new Set<string>();
+    for (let i = 0; i < 200; i++) {
+      codes.add(generateQuoteCode(db));
+    }
+    // 200 draws from 33.5M combinations: a collision is vanishingly unlikely.
+    expect(codes.size).toBe(200);
   });
 });

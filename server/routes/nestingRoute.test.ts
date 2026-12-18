@@ -92,8 +92,6 @@ describe('the setting that closes component nesting', () => {
     });
     expect(closed.status).toBe(200);
     expect(closed.body.component_nesting_allowed).toBe(false);
-    // The prefix is untouched by a save that does not carry it.
-    expect(closed.body.quote_prefix).toBe('');
     // Read back from the settings table on a later request, not from memory.
     expect((await api('/settings', { cookie: adminCookie })).body.component_nesting_allowed).toBe(
       false

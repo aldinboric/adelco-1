@@ -1194,43 +1194,30 @@ export function setSetting(key: string, value: string): void {
 }
 
 /**
- * The prefix a Quote Number carries: short, upper case, and only the characters a number may
- * hold. It is cleaned here rather than at each door, because the settings screen and a backup
- * written before the length was capped must yield the same eight characters — and because a
- * number built from a longer stored value would not be a number this app ever writes.
+ * The characters a Quote Number code may hold: digits and upper-case letters with the ones that
+ * look alike when read aloud or typed by hand left out — no 0 or O, no 1 or I. Thirty-two
+ * characters, so five of them hold over 33 million distinct codes.
  */
-export function cleanQuotePrefix(raw: string): string {
-  return raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 8);
-}
+const QUOTE_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
-export function getNextQuoteNumber(db: Database.Database, quoteDate: string): string {
-  const parsedYear = Number.parseInt(quoteDate.slice(0, 4), 10);
-  const year = Number.isFinite(parsedYear) && parsedYear >= 2000 && parsedYear <= 2999
-    ? parsedYear
-    : new Date().getFullYear();
+/** The length of a Quote Number code: five characters from the alphabet above. */
+const QUOTE_CODE_LENGTH = 5;
 
-  const existing = db.prepare('SELECT last_seq FROM quote_sequences WHERE year = ?').get(year) as
-    | { last_seq: number }
-    | undefined;
-
-  let nextSeq = (existing?.last_seq ?? 0) + 1;
-
-  // Ensure monotonic uniqueness even if quotes exist without sequence row
-  const prefixRow = db.prepare("SELECT value FROM app_settings WHERE key = 'quote_prefix'").get() as
-    | { value: string }
-    | undefined;
-  const rawPrefix = cleanQuotePrefix(prefixRow?.value ?? '');
-  const prefixPart = rawPrefix ? `${rawPrefix}-` : '';
-
-  let candidate = `${year}-${prefixPart}${String(nextSeq).padStart(4, '0')}`;
+/**
+ * A short random code that identifies an Issued Quote: five characters from an alphabet that
+ * leaves out the ones read alike (0/O, 1/I), checked against the numbers already issued so a
+ * collision never writes. The year, the prefix and the yearly sequence it replaces are gone —
+ * the code is the whole number, and it never repeats.
+ */
+export function generateQuoteCode(db: Database.Database): string {
   const checkStmt = db.prepare('SELECT 1 FROM issued_quotes WHERE quote_number = ?');
-  while (checkStmt.get(candidate)) {
-    nextSeq += 1;
-    candidate = `${year}-${prefixPart}${String(nextSeq).padStart(4, '0')}`;
+  for (;;) {
+    let code = '';
+    for (let i = 0; i < QUOTE_CODE_LENGTH; i++) {
+      code += QUOTE_CODE_ALPHABET[crypto.randomInt(QUOTE_CODE_ALPHABET.length)];
+    }
+    if (!checkStmt.get(code)) return code;
   }
-
-  db.prepare('INSERT OR REPLACE INTO quote_sequences (year, last_seq) VALUES (?, ?)').run(year, nextSeq);
-  return candidate;
 }
 
 export function resolveSafeImagePath(relPath: string | null | undefined): string | null {

@@ -171,7 +171,7 @@ Also called an **Invoice** on the printed document.
 _Avoid_: Order
 
 **Quote Number**:
-The identifier an **Issued Quote** receives when it is issued: the year of its date, an optional configured prefix, and a sequence that restarts each year.
+The identifier an **Issued Quote** receives when it is issued: a short random code of five characters from an alphabet that leaves out the ones read alike (no `0`/`O`, no `1`/`I`), checked against every number already issued so a collision never writes. The code is the whole number — no year, no prefix, no sequence — and it never repeats.
 A **Customer Quote** has none; its documents print `DRAFT` in its place.
 _Avoid_: Reference, Quote ID, Ticket
 

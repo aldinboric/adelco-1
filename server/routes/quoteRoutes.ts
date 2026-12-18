@@ -19,7 +19,7 @@ import {
   getColorIdsByProductId,
   getDb,
   getMaterialsByProductId,
-  getNextQuoteNumber,
+  generateQuoteCode,
   type IssuedQuoteItemRow,
   type IssuedQuoteProductItemRow,
   type IssuedQuoteRow,
@@ -360,7 +360,7 @@ export function createQuoteRouter(): Router {
          */
         const issue = (totalCents: number, writeLines: (quoteId: number) => void) =>
           db.transaction(() => {
-            const quoteNumber = getNextQuoteNumber(db, quoteDate);
+            const quoteNumber = generateQuoteCode(db);
             const quoteInfo = insertQuoteRow.run(
               quoteNumber,
               quoteDate,

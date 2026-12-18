@@ -14,7 +14,7 @@ import { SettingsBackupModal } from './SettingsBackupModal';
 vi.mock('../utils/api', () => ({
   apiFetch: vi.fn(
     async () =>
-      new Response(JSON.stringify({ quote_prefix: '', component_nesting_allowed: true }), {
+      new Response(JSON.stringify({ component_nesting_allowed: true }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       })
@@ -51,6 +51,6 @@ describe('SettingsBackupModal', () => {
     expect(screen.getByRole('dialog')).toHaveAccessibleName('Workstation Settings');
     expect(screen.queryByRole('button', { name: /Save Backup/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Restore Backup (.zip)')).not.toBeInTheDocument();
-    expect(screen.getByText('Optional Workstation Prefix')).toBeInTheDocument();
+    expect(screen.getByText('Component Nesting')).toBeInTheDocument();
   });
 });

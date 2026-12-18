@@ -22,15 +22,12 @@ import {
 } from '../backupLimits.ts';
 import { isComponentNestingAllowed, parseComponentFlag, setComponentNestingAllowed } from '../components.ts';
 import {
-  cleanQuotePrefix,
   closeDb,
   DB_PATH,
   ensureDataDirs,
   getDb,
-  getSetting,
   IMAGES_DIR,
   reloadDb,
-  setSetting,
 } from '../db.ts';
 import { discard, RESTORE_FILES, settleInterruptedRestore } from '../restoreSettle.ts';
 import { sendBufferDownload } from '../validation.ts';
@@ -144,13 +141,11 @@ function clearWriteAheadFiles(): void {
 
 /** The settings the surface reads back, as the app's settings screen shows them. */
 interface SettingsPayload {
-  quote_prefix: string;
   component_nesting_allowed: boolean;
 }
 
 function readSettings(): SettingsPayload {
   return {
-    quote_prefix: getSetting('quote_prefix', ''),
     // The catalog rule that closes nesting (ADR-0006), on until someone closes it.
     component_nesting_allowed: isComponentNestingAllowed(getDb()),
   };
@@ -278,10 +273,6 @@ export function createBackupRouter(): Router {
         res.status(409).json({ error: nesting.error, products: nesting.products });
         return;
       }
-    }
-    if (body.quote_prefix !== undefined) {
-      const raw = typeof body.quote_prefix === 'string' ? body.quote_prefix : '';
-      setSetting('quote_prefix', cleanQuotePrefix(raw));
     }
     res.json(readSettings());
   });

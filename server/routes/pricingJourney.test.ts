@@ -416,7 +416,7 @@ describe('pricing, end to end', () => {
 
     // 8750 + 1667 + 18000 + 1875 + 25000.
     expect(plainQuote.quote.total_cents).toBe(55_292);
-    expect(plainQuote.quote.quote_number).toMatch(/^2026-\d{4}$/);
+    expect(plainQuote.quote.quote_number).toMatch(/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}$/);
 
     const [fasciaLong, fasciaShort, downpipe, plate, install] = plainQuote.items;
     expect(fasciaLong).toMatchObject({

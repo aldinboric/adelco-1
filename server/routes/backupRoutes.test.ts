@@ -119,9 +119,9 @@ describe('backup archive access', () => {
     const written = await api('/settings', {
       method: 'PUT',
       cookie,
-      body: { quote_prefix: 'B' },
+      body: { component_nesting_allowed: true },
     });
     expect(written.status).toBe(200);
-    expect(written.body.quote_prefix).toBe('B');
+    expect(written.body.component_nesting_allowed).toBe(true);
   });
 });

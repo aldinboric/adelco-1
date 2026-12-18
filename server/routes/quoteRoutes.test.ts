@@ -1743,9 +1743,8 @@ describe("a quote records the workstation's day", () => {
 
     expect(issued.status).toBe(201);
     expect(issued.body.quote.quote_date).toBe(todayIsoDate());
-    // The year inside the Quote Number comes from the date, so the two agree by construction:
-    // issuing at 18:00 must not file the quote under next year's sequence.
-    expect(issued.body.quote.quote_number.startsWith(`${todayIsoDate().slice(0, 4)}-`)).toBe(true);
+    // The Quote Number is a short random code, not built from the date.
+    expect(issued.body.quote.quote_number).toMatch(/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}$/);
   });
 });
 

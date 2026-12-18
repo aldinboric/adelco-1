@@ -43,23 +43,22 @@ export interface PublicAuthUser {
 const SESSION_COOKIE_NAME = 'adelco_session';
 
 /**
- * How long a session lives: 400 days — the longest a browser lets a persistent cookie live.
- * RFC 6265bis caps a cookie's lifetime at 400 days and Chrome enforces the cap, so a cookie can
- * never outlive this span; setting the server's own expiry to the same span means a session ends
- * exactly when its cookie would be forgotten anyway, and never pretends a cookie lasts forever.
- * What ends a session before that is revocation — the sign-out, an administrator disabling,
- * demoting or resetting the account, a password or username change, a restore — each of which
- * deletes the session's row, beside the check below that refuses a row whose account is no
- * longer active. The cookie itself stays HttpOnly, SameSite=Lax and Secure on HTTPS, and the
- * token is 32 random bytes of which only its SHA-256 is stored.
+ * How long a session lives: half a year (183 days) — a policy span, comfortably under the 400
+ * days RFC 6265bis caps a persistent cookie at (Chrome enforces the cap), so the cookie and the
+ * server's row can share one span and a session never outlives its own cookie. What ends a
+ * session before that is revocation — the sign-out, an administrator disabling, demoting or
+ * resetting the account, a password or username change, a restore — each of which deletes the
+ * session's row, beside the check below that refuses a row whose account is no longer active.
+ * The cookie itself stays HttpOnly, SameSite=Lax and Secure on HTTPS, and the token is 32 random
+ * bytes of which only its SHA-256 is stored.
  */
-const SESSION_DURATION_MS = 400 * 24 * 60 * 60 * 1000;
+const SESSION_DURATION_MS = 183 * 24 * 60 * 60 * 1000; // half a year
 
 /**
  * The remaining lifetime under which a request renews the session rather than let it run out:
  * half the span. A session in active use is extended before it can expire, so it ends only by
- * revocation or by abandonment — an abandoned one dies 400 days after its last request, which is
- * the absolute expiry the standards ask for. Once renewed the remaining life is a full span
+ * revocation or by abandonment — an abandoned one dies half a year after its last request, which
+ * is the absolute expiry the standards ask for. Once renewed the remaining life is a full span
  * again, so the write and the re-set cookie cost one per half-span of use, not one per request.
  */
 const SESSION_RENEW_WITHIN_MS = SESSION_DURATION_MS / 2;
@@ -413,7 +412,7 @@ function getAuthenticatedUserFromRequest(
 
   // A session whose remaining life has fallen under half its span is renewed here rather than
   // left to run out: the row's expiry moves a full span out and the caller re-sets the cookie, so
-  // a session in active use ends only by revocation, and an abandoned one 400 days after its
+  // a session in active use ends only by revocation, and an abandoned one half a year after its
   // last request. This is also how a row written under an older, shorter policy lives on: its
   // first request after the change finds little time remaining and renews it, so deploying this
   // signs nobody out.

@@ -215,11 +215,11 @@ describe("a signed-in session's last seen time", () => {
 // ---------------------------------------------------------------------------------------------
 // A session's lifetime
 //
-// The span is 400 days — the longest a browser lets a persistent cookie live — so nothing here
-// waits: the tests read the cookie a sign-in set and move the row's expiry behind the API's
-// back, the same way the last-seen tests above age its `last_seen_at`. Every sign-in here
-// succeeds and gives its attempt back, so none of the address budget the lockout tests below
-// count out is spent.
+// The span is half a year (183 days), well under the 400 days a browser caps a persistent cookie
+// at, so nothing here waits: the tests read the cookie a sign-in set and move the row's expiry
+// behind the API's back, the same way the last-seen tests above age its `last_seen_at`. Every
+// sign-in here succeeds and gives its attempt back, so none of the address budget the lockout
+// tests below count out is spent.
 // ---------------------------------------------------------------------------------------------
 
 describe("a session's lifetime", () => {
@@ -267,12 +267,12 @@ describe("a session's lifetime", () => {
     return { status: res.status, setCookie: res.headers.get('set-cookie') };
   }
 
-  const FOUR_HUNDRED_DAYS_SEC = 400 * 24 * 60 * 60;
+  const HALF_A_YEAR_SEC = 183 * 24 * 60 * 60;
 
-  it('sets a cookie that lives as long as a browser lets a cookie live', async () => {
+  it('sets a cookie that lives half a year', async () => {
     const { setCookie } = await signInFresh('lifetime-cookie');
 
-    expect(/Max-Age=(\d+)/.exec(setCookie)?.[1]).toBe(String(FOUR_HUNDRED_DAYS_SEC));
+    expect(/Max-Age=(\d+)/.exec(setCookie)?.[1]).toBe(String(HALF_A_YEAR_SEC));
     expect(setCookie).toContain('HttpOnly');
     expect(setCookie).toContain('Path=/');
     expect(setCookie).toContain('SameSite=Lax');
@@ -282,8 +282,8 @@ describe("a session's lifetime", () => {
     await signInFresh('lifetime-row');
 
     const remaining = Date.parse(expiryOf('lifetime-row')) - Date.now();
-    expect(remaining).toBeGreaterThan(399 * 24 * 60 * 60 * 1000);
-    expect(remaining).toBeLessThanOrEqual(400 * 24 * 60 * 60 * 1000);
+    expect(remaining).toBeGreaterThan(182 * 24 * 60 * 60 * 1000);
+    expect(remaining).toBeLessThanOrEqual(183 * 24 * 60 * 60 * 1000);
   });
 
   it('refuses a session whose row has expired, clears the cookie and deletes the row', async () => {
@@ -305,17 +305,17 @@ describe("a session's lifetime", () => {
 
   it('renews a session whose remaining life has fallen under half its span', async () => {
     const { cookie } = await signInFresh('lifetime-renewed');
-    // 100 days remaining — under the 200-day line the renewal turns on.
-    setExpiryOf('lifetime-renewed', new Date(Date.now() + 100 * 24 * 60 * 60 * 1000).toISOString());
+    // 30 days remaining — under the half-span line (~91 days) the renewal turns on.
+    setExpiryOf('lifetime-renewed', new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString());
 
     const me = await meRaw(cookie);
     expect(me.status).toBe(200);
     // The response carries the session cookie again, with a fresh Max-Age…
     expect(me.setCookie).toBeTruthy();
-    expect(/Max-Age=(\d+)/.exec(me.setCookie!)?.[1]).toBe(String(FOUR_HUNDRED_DAYS_SEC));
+    expect(/Max-Age=(\d+)/.exec(me.setCookie!)?.[1]).toBe(String(HALF_A_YEAR_SEC));
     // …and the row's expiry has moved a full span out.
     const remaining = Date.parse(expiryOf('lifetime-renewed')) - Date.now();
-    expect(remaining).toBeGreaterThan(399 * 24 * 60 * 60 * 1000);
+    expect(remaining).toBeGreaterThan(182 * 24 * 60 * 60 * 1000);
   });
 
   it('leaves a session with most of its span remaining untouched', async () => {

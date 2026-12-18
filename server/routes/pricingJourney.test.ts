@@ -197,6 +197,12 @@ function issueQuote(body: Record<string, unknown>) {
   });
 }
 
+/** The files the quote's own image store holds on disk. */
+function quoteImageFiles(): string[] {
+  const dir = path.join(dataDir, 'images', 'quotes');
+  return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+}
+
 /**
  * A copied draft as the quote form submits it: the parent Line's Size is carried in
  * `sizeResolution`, while a Component's row carries its `size_id` outright. The form flattens
@@ -1325,9 +1331,15 @@ describe('a Service Quote, priced end to end', () => {
     });
   }
 
-  /** A PNG the panel accepts, since the stored Photo is a thumbnail of it. */
-  async function pngBytes(): Promise<Buffer> {
-    return sharp({ create: { width: 600, height: 400, channels: 3, background: { r: 8, g: 64, b: 145 } } })
+  /**
+   * A PNG the panel accepts, since the stored Photo is a thumbnail of it. The colour is what the
+   * picture is: a case that counts the files in the quote's store picks one no earlier case has
+   * stored, because two Photos with the same bytes are the same file there.
+   */
+  async function pngBytes(
+    background = { r: 8, g: 64, b: 145 }
+  ): Promise<Buffer> {
+    return sharp({ create: { width: 600, height: 400, channels: 3, background } })
       .png()
       .toBuffer();
   }
@@ -1420,6 +1432,67 @@ describe('a Service Quote, priced end to end', () => {
     expect(line.product_image_path).toMatch(/^quotes\//);
     expect(line.product_image_path).not.toBe(pressureWashing.image_path);
     expect(fs.existsSync(path.join(dataDir, 'images', line.product_image_path!))).toBe(true);
+  });
+
+  it('keeps one file for the Photo two Service Quotes carry, named by its content', async () => {
+    const pressureWashing = await saveService(
+      { name: 'Shared Photo Pressure Washing', type: 'inclusive', unit: 'ea', price_cents: '18000' },
+      await pngBytes({ r: 180, g: 24, b: 96 })
+    );
+    expect(pressureWashing.image_path).toBeTruthy();
+    const filesBefore = quoteImageFiles();
+
+    const first = await issueServiceQuote({ items: [{ service_id: pressureWashing.id, quantity: 1 }] });
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const second = await issueServiceQuote({ items: [{ service_id: pressureWashing.id, quantity: 1 }] });
+    expect(second.status, JSON.stringify(second.body)).toBe(201);
+
+    const [firstLine] = first.body.items as IssuedItemRow[];
+    const [secondLine] = second.body.items as IssuedItemRow[];
+    // One catalog Photo, one file: the second quote names what the first already wrote, so the
+    // store grows with the catalog and no longer with the number of quotes.
+    expect(firstLine.product_image_path).toMatch(/^quotes\//);
+    expect(firstLine.product_image_path).toBe(secondLine.product_image_path);
+    expect(quoteImageFiles()).toHaveLength(filesBefore.length + 1);
+
+    // The copy is the Service's thumbnail byte for byte, not a re-encode of it, and the route
+    // that serves every stored photo serves it.
+    const snapshot = fs.readFileSync(path.join(dataDir, 'images', firstLine.product_image_path!));
+    const catalog = fs.readFileSync(path.join(dataDir, 'images', pressureWashing.image_path!));
+    expect(snapshot.equals(catalog)).toBe(true);
+    const served = await apiBuffer(`/images/${firstLine.product_image_path}`, adminCookie);
+    expect(served.status).toBe(200);
+    expect(served.buf.equals(snapshot)).toBe(true);
+  });
+
+  it('keeps the Service’s Photo after the Service leaves the catalog', async () => {
+    const pressureWashing = await saveService(
+      { name: 'Vanished Photo Pressure Washing', type: 'inclusive', unit: 'ea', price_cents: '18000' },
+      await pngBytes({ r: 40, g: 120, b: 200 })
+    );
+    const issued = await issueServiceQuote({ items: [{ service_id: pressureWashing.id, quantity: 1 }] });
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+    const [line] = issued.body.items as IssuedItemRow[];
+    const snapshot = path.join(dataDir, 'images', line.product_image_path!);
+    const kept = fs.readFileSync(snapshot);
+
+    const deleted = await api(`/services/${pressureWashing.id}`, { method: 'DELETE', cookie: adminCookie });
+    expect(deleted.status).toBe(200);
+
+    // The catalog's own file went with the row; the quote's copy did not (ADR-0023), and the route
+    // that serves a stored photo still serves it.
+    expect(fs.existsSync(path.join(dataDir, 'images', pressureWashing.image_path!))).toBe(false);
+    const served = await apiBuffer(`/images/${line.product_image_path}`, adminCookie);
+    expect(served.status).toBe(200);
+    expect(served.buf.equals(kept)).toBe(true);
+
+    // The invoice reads back the row it sold, and its document still carries the picture.
+    const detail = await quoteDetail(issued.body.quote.id);
+    expect(detail.items[0].product_image_path).toBe(line.product_image_path);
+    const pdf = await apiBuffer(`/quotes/${issued.body.quote.id}/export/pdf`, adminCookie);
+    expect(pdf.status).toBe(200);
+    // The header's lockup is one picture on the page; the Service's Photo is the one beyond it.
+    expect((pdf.buf.toString('latin1').match(/\/Subtype \/Image/g) ?? []).length).toBeGreaterThan(1);
   });
 
   it('prints the Service’s Photo where it prints a Product’s, from the quote’s own copy', async () => {

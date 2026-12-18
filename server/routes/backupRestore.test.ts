@@ -172,6 +172,38 @@ describe('POST /api/backup/restore', () => {
     expect(fs.readdirSync(path.join(dataDir, 'images', 'quotes'))).toHaveLength(1201);
   });
 
+  // A quote issued before the store named its copies by content carries a timestamped name, and an
+  // archive written then carries the file under that name. Restoring one is no migration: the path
+  // is a string in the row, the file is a file, and the route serves it as it always did (ADR-0025).
+  it("restores a quote's Photo under the name an older archive gave it", async () => {
+    const cookie = await login('admin', 'admin');
+
+    // A snapshot named as the store named them before content addressing: the millisecond it was
+    // written, six random characters, the extension.
+    const legacyName = 'quote-1766000000000-legacy1.png';
+    const quotesDir = path.join(dataDir, 'images', 'quotes');
+    fs.mkdirSync(quotesDir, { recursive: true });
+    const photo = await sharp({
+      create: { width: 64, height: 64, channels: 3, background: { r: 12, g: 96, b: 168 } },
+    })
+      .png()
+      .toBuffer();
+    fs.writeFileSync(path.join(quotesDir, legacyName), photo);
+
+    // The archive names it exactly as the row does, and restore reads the archive, not the row.
+    const zip = await backupZip(cookie);
+    expect(new AdmZip(zip).getEntry(`images/quotes/${legacyName}`)).toBeTruthy();
+
+    const restored = await restoreBackup(cookie, zip);
+    expect(restored.status, JSON.stringify(restored.body)).toBe(200);
+
+    // Under the same name, byte for byte, and readable by the route that serves a quote's photos.
+    expect(fs.readFileSync(path.join(quotesDir, legacyName)).equals(photo)).toBe(true);
+    const served = await apiBuffer(`/images/quotes/${legacyName}`, await login('admin', 'admin'));
+    expect(served.status).toBe(200);
+    expect(served.buf.equals(photo)).toBe(true);
+  });
+
   // The archive is a copy of the whole database, `user_sessions` with it, so a cookie revoked
   // after the archive was taken — signed out here, but the same for a password reset or a
   // deactivated account — is a row the archive still holds. A restore that left the table alone

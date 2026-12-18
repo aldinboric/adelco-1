@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
@@ -1246,15 +1247,36 @@ export function resolveSafeImagePath(relPath: string | null | undefined): string
  * Copies a catalog Photo into the quote's own image store, so deleting the Product or the
  * Service from the catalog leaves an issued quote looking as it did (ADR-0023). A Product's
  * Photo and a Service's are both stored under `images/`, and both land in `images/quotes/`.
+ *
+ * The copy is named by its bytes: two quotes carrying one catalog Photo name one file, so the
+ * store grows with the catalog and not with the number of quotes (ADR-0025). Sharing the file is
+ * safe because {@link removeImageFileIfUnused} looks for a row that names it before deleting it,
+ * so the name lives until the last quote carrying it is gone. A file an older database already
+ * names keeps its timestamped name: a path is a string in `issued_quote_items`, and nothing here
+ * rewrites one.
  */
 export function copyCatalogImageToQuoteSnapshot(relPath: string | null): string | null {
   const srcFull = resolveSafeImagePath(relPath);
   if (!srcFull) return null;
   ensureDataDirs();
   const ext = path.extname(srcFull) || '.png';
-  const snapshotName = `quote-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`;
+  const bytes = fs.readFileSync(srcFull);
+  // Cut to 32 hex characters: 128 bits is far past the point where two photos of one catalog could
+  // name the same file, and a name half that width still reads in a log.
+  const digest = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 32);
+  const snapshotName = `quote-${digest}${ext}`;
   const destFull = path.join(QUOTE_IMAGES_DIR, snapshotName);
-  fs.copyFileSync(srcFull, destFull);
+  // The first quote to carry these bytes writes the file; every later one names what it finds. A
+  // copy cut short by a crash is written again: the length is what says whether it is whole.
+  const stored = fs.statSync(destFull, { throwIfNoEntry: false });
+  if (!stored || stored.size !== bytes.length) {
+    // Written beside the name and renamed onto it, so a reader never sees half a picture — a
+    // second quote may be reading the file while this one writes it. The staged name carries no
+    // photo's extension, so debris a crash leaves behind is no picture a row can name.
+    const temp = path.join(QUOTE_IMAGES_DIR, `.${snapshotName}.${process.pid}.tmp`);
+    fs.writeFileSync(temp, bytes);
+    fs.renameSync(temp, destFull);
+  }
   return `quotes/${snapshotName}`;
 }
 

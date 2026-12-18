@@ -32,8 +32,10 @@ export const BACKUP_LIMITS = {
    *
    * What this is not is a floor of the encoder. A square of one flat colour stores at some 300
    * bytes, so a catalog made entirely of those could name ten thousand entries inside a 3 MB
-   * archive; that wall is 023's ground, and it is the one wall left standing here. Raising this cap
-   * to meet it would cost more than it buys: the count is also what bounds how many files a bomb
+   * archive. The quote store narrows that: it keeps one file per distinct photo rather than one per
+   * quote line (ADR-0025), so the entries follow the catalog and no longer the number of quotes —
+   * but a catalog of ten thousand flat squares would still reach a cap this size. Raising it to
+   * meet that would cost more than it buys: the count is also what bounds how many files a bomb
    * makes a restore write, and ten thousand files is a bound worth keeping.
    */
   maxEntries: 10_000,

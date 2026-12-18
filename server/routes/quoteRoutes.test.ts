@@ -4,10 +4,13 @@
 // removing the Size afterwards never changes what the issued quote shows. Served by the real
 // auth, catalog and quote routers on an ephemeral port against a throwaway data directory.
 
+import fs from 'fs';
+import path from 'path';
+import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { startTestApp } from './testServer.ts';
 
-const { api, apiBuffer, getDb, login, baseUrl } = await startTestApp({
+const { api, apiBuffer, getDb, login, baseUrl, dataDir } = await startTestApp({
   label: 'adelco-quote-route-',
   routers: async () => {
     const { createCatalogRouter } = await import('./catalogRoutes.ts');
@@ -2056,5 +2059,220 @@ describe('the kind of quote a payload names', () => {
       error:
         'Line #2 states a Service Line, and this is a Product Quote: a quote holds one kind of line only.',
     });
+  });
+});
+
+// A Photo is the one thing an Issued Quote keeps for itself, and it is kept by its bytes: the same
+// catalog Photo is one file however many quotes carry it, and the file stays until the last quote
+// naming it is gone (ADR-0023, ADR-0025). The route that serves every stored photo serves this one.
+describe("a quote's Photo, stored once by its content", () => {
+  /** A PNG the panel accepts; the stored Photo is a square thumbnail of it. */
+  async function pngBytes(background: { r: number; g: number; b: number }): Promise<Buffer> {
+    return sharp({ create: { width: 64, height: 64, channels: 3, background } })
+      .png()
+      .toBuffer();
+  }
+
+  /** The files the quote's own image store holds on disk. */
+  function quoteImageFiles(): string[] {
+    const dir = path.join(dataDir, 'images', 'quotes');
+    return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  }
+
+  /** The bytes of a stored photo, read as the file the image route sends. */
+  function storedBytes(relPath: string): Buffer {
+    return fs.readFileSync(path.join(dataDir, 'images', relPath));
+  }
+
+  /** A Product with one Size and — when a Photo is given — the Photo the card saves for it. */
+  async function saveProductWithPhoto(
+    cookie: string,
+    name: string,
+    photo?: Buffer
+  ): Promise<{ productId: number; sizeId: number; imagePath: string }> {
+    const form = new FormData();
+    form.append('name', name);
+    form.append(
+      'materials',
+      JSON.stringify([
+        { name: 'Aluminum', sizes: [{ price_per_lf_cents: 500, gauge: '26', width_in: 5, length_ft: 5 }] },
+      ])
+    );
+    // Offering no Colors at all, whatever the catalog holds: these cases are about the Photo, and a
+    // Line whose Product offers none is quoted without one.
+    form.append('all_colors', '0');
+    form.append('colors', JSON.stringify([]));
+    if (photo) {
+      form.append('image', new Blob([Uint8Array.from(photo)], { type: 'image/png' }), 'photo.png');
+    }
+    const created = await api('/products', { method: 'POST', form, cookie });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    return {
+      productId: created.body.id as number,
+      sizeId: created.body.materials[0].sizes[0].id as number,
+      imagePath: created.body.image_path as string,
+    };
+  }
+
+  /** Issues a Product Quote selling ten feet of that Product, and answers the Line it archived. */
+  async function issueFor(
+    cookie: string,
+    product: { productId: number; sizeId: number }
+  ): Promise<{ quoteId: number; line: { product_image_path: string | null } }> {
+    const issued = await api('/quotes', {
+      method: 'POST',
+      cookie,
+      body: {
+        quote_date: '2026-03-15',
+        items: [
+          {
+            product_id: product.productId,
+            material_type: 'Aluminum',
+            size_id: product.sizeId,
+            quantity: 10,
+          },
+        ],
+      },
+    });
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+    return { quoteId: issued.body.quote.id as number, line: issued.body.items[0] };
+  }
+
+  it('names one file for the two quotes that carry the same Photo, and serves it byte for byte', async () => {
+    const cookie = await login('admin', 'admin');
+    const fascia = await saveProductWithPhoto(
+      cookie,
+      'Photo Fascia',
+      await pngBytes({ r: 8, g: 64, b: 145 })
+    );
+    expect(fascia.imagePath).toMatch(/^products\//);
+
+    const filesBefore = quoteImageFiles();
+    const first = await issueFor(cookie, fascia);
+    const second = await issueFor(cookie, fascia);
+
+    // Two quotes, one Photo: the second row names the file the first one wrote.
+    expect(first.line.product_image_path).toMatch(/^quotes\//);
+    expect(first.line.product_image_path).toBe(second.line.product_image_path);
+    // One file, whatever the number of quotes carrying it.
+    expect(quoteImageFiles()).toHaveLength(filesBefore.length + 1);
+
+    // The snapshot is the catalog's Photo byte for byte, not a re-encode of it...
+    const snapshot = storedBytes(first.line.product_image_path!);
+    expect(snapshot.equals(storedBytes(fascia.imagePath))).toBe(true);
+    // ...and the route that serves every stored photo serves this one as it stands.
+    const served = await apiBuffer(`/images/${first.line.product_image_path}`, cookie);
+    expect(served.status).toBe(200);
+    expect(served.contentType).toBe('image/png');
+    expect(served.buf.equals(snapshot)).toBe(true);
+  });
+
+  it('keeps the file while a quote still names it, and takes it away with the last one', async () => {
+    const cookie = await login('admin', 'admin');
+    const fascia = await saveProductWithPhoto(
+      cookie,
+      'Photo Fascia Shared',
+      await pngBytes({ r: 200, g: 30, b: 60 })
+    );
+
+    const first = await issueFor(cookie, fascia);
+    const second = await issueFor(cookie, fascia);
+    const snapshot = path.join(dataDir, 'images', first.line.product_image_path!);
+    expect(fs.existsSync(snapshot)).toBe(true);
+
+    // Deleting one quote is no reason to lose a photo another one prints.
+    const oneGone = await api(`/quotes/${first.quoteId}`, { method: 'DELETE', cookie });
+    expect(oneGone.status).toBe(200);
+    expect(oneGone.body).toEqual({ deleted: true });
+    expect(fs.existsSync(snapshot)).toBe(true);
+
+    // With the last quote that names it gone, the file is nobody's.
+    const bothGone = await api(`/quotes/${second.quoteId}`, { method: 'DELETE', cookie });
+    expect(bothGone.status).toBe(200);
+    expect(fs.existsSync(snapshot)).toBe(false);
+  });
+
+  it('writes the copy again when the file under the name is shorter than the Photo', async () => {
+    const cookie = await login('admin', 'admin');
+    const fascia = await saveProductWithPhoto(
+      cookie,
+      'Photo Fascia Truncated',
+      await pngBytes({ r: 120, g: 60, b: 12 })
+    );
+    const first = await issueFor(cookie, fascia);
+    const snapshot = path.join(dataDir, 'images', first.line.product_image_path!);
+    const whole = fs.readFileSync(snapshot);
+
+    // What a crash between writing a copy and flushing it can leave behind: the name, and a file
+    // cut short. Without the second look, every later quote would print that half a picture.
+    fs.writeFileSync(snapshot, whole.subarray(0, 10));
+    const second = await issueFor(cookie, fascia);
+    expect(second.line.product_image_path).toBe(first.line.product_image_path);
+    expect(fs.readFileSync(snapshot).equals(whole)).toBe(true);
+  });
+
+  it('keeps the Photo after the Product it was taken from leaves the catalog', async () => {
+    const cookie = await login('admin', 'admin');
+    const fascia = await saveProductWithPhoto(
+      cookie,
+      'Photo Fascia Gone',
+      await pngBytes({ r: 15, g: 150, b: 20 })
+    );
+    const { quoteId, line } = await issueFor(cookie, fascia);
+    const snapshot = path.join(dataDir, 'images', line.product_image_path!);
+    const kept = storedBytes(line.product_image_path!);
+
+    const deleted = await api(`/products/${fascia.productId}`, { method: 'DELETE', cookie });
+    expect(deleted.status).toBe(200);
+
+    // The catalog's own file left with the row; the quote's copy did not (ADR-0023).
+    expect(fs.existsSync(path.join(dataDir, 'images', fascia.imagePath))).toBe(false);
+    expect(fs.readFileSync(snapshot).equals(kept)).toBe(true);
+
+    // The invoice still names it, and the route still serves the picture it printed.
+    const detail = await api(`/quotes/${quoteId}`, { cookie });
+    expect(detail.status).toBe(200);
+    expect(detail.body.items[0].product_image_path).toBe(line.product_image_path);
+    const served = await apiBuffer(`/images/${line.product_image_path}`, cookie);
+    expect(served.status).toBe(200);
+    expect(served.buf.equals(kept)).toBe(true);
+    const pdf = await apiBuffer(`/quotes/${quoteId}/export/pdf`, cookie);
+    expect(pdf.status).toBe(200);
+  });
+
+  it('leaves a photo an older database names exactly where it is', async () => {
+    const cookie = await login('admin', 'admin');
+    const fascia = await saveProductWithPhoto(
+      cookie,
+      'Photo Fascia Legacy',
+      await pngBytes({ r: 90, g: 90, b: 12 })
+    );
+    const { quoteId } = await issueFor(cookie, fascia);
+
+    // What a quote issued before the store named files by content carries: a timestamped name,
+    // held in the row as nothing but a string.
+    const legacyName = 'quote-1766000000000-legacy1.png';
+    const legacyPath = `quotes/${legacyName}`;
+    const legacyFull = path.join(dataDir, 'images', legacyPath);
+    const legacyBytes = await pngBytes({ r: 240, g: 240, b: 225 });
+    fs.writeFileSync(legacyFull, legacyBytes);
+    getDb()
+      .prepare('UPDATE issued_quote_items SET product_image_path = ? WHERE quote_id = ?')
+      .run(legacyPath, quoteId);
+
+    // The archive reads back what the row says and the route serves the file under that name:
+    // nothing renames it, because there is nothing to migrate.
+    const detail = await api(`/quotes/${quoteId}`, { cookie });
+    expect(detail.status).toBe(200);
+    expect(detail.body.items[0].product_image_path).toBe(legacyPath);
+    const served = await apiBuffer(`/images/${legacyPath}`, cookie);
+    expect(served.status).toBe(200);
+    expect(served.buf.equals(legacyBytes)).toBe(true);
+
+    // A quote issued now, from the same Product, writes its own file by content and leaves the
+    // old one untouched — the two names are strings the archive keeps as they were written.
+    const issuedAgain = await issueFor(cookie, fascia);
+    expect(issuedAgain.line.product_image_path).not.toBe(legacyPath);
+    expect(fs.readFileSync(legacyFull).equals(legacyBytes)).toBe(true);
   });
 });

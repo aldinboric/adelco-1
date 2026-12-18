@@ -1162,6 +1162,9 @@ describe('the Customer Quote / Invoice', () => {
     }
   });
 
+  // The sweep below builds 98 PDFs and reads each one back — over two seconds of CPU on its own,
+  // and several times that when the suite's other files run alongside it — so it carries its own
+  // timeout rather than the default five seconds, which any concurrent load can push it past.
   it('keeps a block of two Components whole rather than split for the bar', async () => {
     // The parts of one Product are one piece, however little room is left under its row: a block
     // that fits a page is never broken so the totals bar can close beside its last line. The page
@@ -1194,7 +1197,7 @@ describe('the Customer Quote / Invoice', () => {
         expect(second, where).toBe(first);
       }
     }
-  });
+  }, 20_000);
 
   it('reopens a broken block’s tint and accent at every seam, whole lines only', async () => {
     // The block continues under the head of each page it reaches: the tint and the accent close

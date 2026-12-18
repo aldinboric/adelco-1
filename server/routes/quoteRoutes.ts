@@ -826,11 +826,17 @@ export function createQuoteRouter(): Router {
         return;
       }
 
+      // The quote's row and its Lines (taken by the cascade) go in one transaction: a failure
+      // partway through leaves the quote exactly as it was. The photo paths are read before the
+      // delete so the cleanup after the commit knows what to sweep; the cleanup itself is
+      // best-effort — a file that cannot be removed is housekeeping, not a reason to undo.
       const items = db
         .prepare('SELECT product_image_path FROM issued_quote_items WHERE quote_id = ?')
         .all(id) as Array<{ product_image_path: string | null }>;
 
-      db.prepare('DELETE FROM issued_quotes WHERE id = ?').run(id);
+      db.transaction(() => {
+        db.prepare('DELETE FROM issued_quotes WHERE id = ?').run(id);
+      })();
       for (const item of items) {
         removeImageFileIfUnused(item.product_image_path);
       }

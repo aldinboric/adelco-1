@@ -58,8 +58,15 @@ export function paramAsString(raw: string | string[] | undefined): string {
   return raw ?? '';
 }
 
+// A plain non-negative decimal number as a string: digits with an optional fractional part.
+// `Number()` alone would also accept `1e3`, `0x10`, `Infinity` and binary/octal literals — a
+// price or an id field must hold a plain decimal number, not a JavaScript expression.
+const DECIMAL_STRING_REGEX = /^\d+(\.\d+)?$/;
+const INTEGER_STRING_REGEX = /^\d+$/;
+
 export function parsePositiveInt(raw: unknown): number | null {
   const str = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof str === 'string' && !INTEGER_STRING_REGEX.test(str.trim())) return null;
   const n = typeof str === 'number' ? str : Number(str);
   if (!Number.isInteger(n) || n <= 0) return null;
   return n;
@@ -74,7 +81,9 @@ export function parseCents(raw: unknown): number | null {
     return raw;
   }
   if (typeof raw === 'string' && raw.trim() !== '') {
-    const n = Number(raw);
+    const trimmed = raw.trim();
+    if (!DECIMAL_STRING_REGEX.test(trimmed)) return null;
+    const n = Number(trimmed);
     if (Number.isFinite(n) && n >= 0) {
       const rounded = Math.round(n);
       if (rounded <= MAX_AMOUNT_CENTS) return rounded;

@@ -605,8 +605,14 @@ export function createCatalogRouter(): Router {
       return;
     }
     // The declarations naming this Product leave with it; the caller is told how many (ADR-0005).
-    const removedDeclarations = withdrawComponent(db, id);
-    db.prepare('DELETE FROM metal_products WHERE id = ?').run(id);
+    // The database work is one transaction: a failure partway through leaves the Product and
+    // its declarations exactly as they were. The photo cleanup runs after the commit, best-effort
+    // — a file that cannot be removed is housekeeping, not a reason to undo a delete.
+    const removedDeclarations = db.transaction(() => {
+      const withdrawn = withdrawComponent(db, id);
+      db.prepare('DELETE FROM metal_products WHERE id = ?').run(id);
+      return withdrawn;
+    })();
     removeImageFileIfUnused(existing.image_path);
     res.json({ deleted: true, removed_declarations: removedDeclarations });
   });

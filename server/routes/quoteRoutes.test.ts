@@ -1568,7 +1568,7 @@ describe('copying an Issued Quote that carries Components', () => {
     const withheld = await api(`/products/${elbows.id}/availability`, {
       method: 'PATCH',
       cookie,
-      body: { is_available: 0 },
+      body: { is_available: false },
     });
     expect(withheld.status).toBe(200);
     const deleted = await api(`/products/${straps.id}`, { method: 'DELETE', cookie });

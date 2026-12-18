@@ -23,9 +23,21 @@ export function splitCAD(money: string): { symbol: string; digits: string } {
   return { symbol: money[0], digits: money.slice(1) };
 }
 
+/**
+ * A plain non-negative decimal number, nothing else: digits with an optional fractional part.
+ * Rejects scientific notation (`1e3`), hex (`0x10`), `Infinity` and anything `Number()` would
+ * otherwise silently accept — a price field must hold a price, not a JavaScript expression.
+ */
+const DECIMAL_INPUT_REGEX = /^\d+(\.\d+)?$/;
+
+/**
+ * Dollars typed into a price field, read as cents. Thousands separators are stripped (the app
+ * formats in `en-CA`, where the comma separates thousands), and the result must be a plain
+ * decimal number — `1e3` or `0x10` are refused rather than read as $1000 or $16.
+ */
 export function dollarsInputToCents(raw: string): number | null {
-  const cleaned = raw.trim().replace(/,/g, '.');
-  if (!cleaned) return null;
+  const cleaned = raw.trim().replace(/,/g, '');
+  if (!cleaned || !DECIMAL_INPUT_REGEX.test(cleaned)) return null;
   const num = Number(cleaned);
   if (!Number.isFinite(num) || num < 0) return null;
   return Math.round(num * 100);

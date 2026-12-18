@@ -2470,7 +2470,7 @@ describe('a Service Quote, priced end to end', () => {
     const hidden = await api(`/services/${withheld.id}/availability`, {
       method: 'PATCH',
       cookie: adminCookie,
-      body: { is_available: 0 },
+      body: { is_available: false },
     });
     expect(hidden.status).toBe(200);
 

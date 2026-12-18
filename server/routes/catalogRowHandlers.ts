@@ -3,6 +3,7 @@
 // once rather than once per router.
 
 import type { Request, Response } from 'express';
+import { statedActive } from '../../shared/permissions.ts';
 import { getDb } from '../db.ts';
 import { parsePositiveInt } from '../validation.ts';
 
@@ -49,7 +50,16 @@ export function makeAvailabilityHandler(table: CatalogRowTable, label: string) {
       res.status(400).json({ error: `Invalid ${label.toLowerCase()} ID.` });
       return;
     }
-    const isAvailable = req.body?.is_available ? 1 : 0;
+    // `is_available` is read through the same strict parser the auth routes use: a body that
+    // states something a boolean cannot carry (`"false"` as a string, `1`, `null`) is refused
+    // rather than read by truthiness — `"false"` is a non-empty string and would set the row
+    // available, the opposite of what the sender meant.
+    const active = statedActive(req.body?.is_available);
+    if (active === null || active === undefined) {
+      res.status(400).json({ error: 'is_available must be true or false.' });
+      return;
+    }
+    const isAvailable = active ? 1 : 0;
     const db = getDb();
     const existing = db.prepare(`SELECT id FROM ${table} WHERE id = ?`).get(id);
     if (!existing) {

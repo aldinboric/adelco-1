@@ -343,7 +343,7 @@ interface HarnessProps {
   onChangeDraft?: (next: QuoteDraftState) => void;
   onQuoteIssued?: (detail: IssuedQuoteDetail) => void;
   onNotify?: (type: 'success' | 'error', text: string) => void;
-  onRequestKindChange?: (kind: 'product' | 'service') => void;
+  onClearDraftConfirmed?: () => void;
 }
 
 /** The screen as App mounts it: it owns the draft, and every edit comes back through it. */
@@ -352,7 +352,7 @@ function Harness({
   onChangeDraft,
   onQuoteIssued,
   onNotify,
-  onRequestKindChange,
+  onClearDraftConfirmed,
 }: HarnessProps) {
   const [current, setCurrent] = useState(initial);
   return (
@@ -366,8 +366,7 @@ function Harness({
       colors={colors}
       services={services}
       onQuoteIssued={onQuoteIssued ?? (() => {})}
-      onClearDraftConfirmed={() => {}}
-      onRequestKindChange={onRequestKindChange ?? (() => {})}
+      onClearDraftConfirmed={onClearDraftConfirmed ?? (() => {})}
       onNotify={onNotify ?? (() => {})}
     />
   );
@@ -400,6 +399,20 @@ function tableColumns(container: HTMLElement): { head: number; body: number; foo
     0
   );
   return { head, body, foot };
+}
+
+/**
+ * The words over each column, read from the header cells alone. A picker's width floor rides in
+ * the same cell — invisible and aria-hidden — and is not a word over the column, so it is read
+ * out of the label.
+ */
+function headerLabels(container: HTMLElement): string[] {
+  return Array.from(container.querySelectorAll('thead th')).map((cell) =>
+    Array.from(cell.childNodes)
+      .filter((node) => (node as HTMLElement).getAttribute?.('aria-hidden') !== 'true')
+      .map((node) => node.textContent ?? '')
+      .join('')
+  );
 }
 
 /** The Product rows, in order: only a Product's row has a note box. */
@@ -1078,8 +1091,9 @@ describe('a quote that records no quantity and no note', () => {
 
     flipSwitch();
 
-    // The switch is the draft's, and the three columns it turns off are gone — # through Color
-    // and the remove button — with the footer's spans still covering exactly those seven.
+    // The switch is the draft's, and the three columns it turns off are gone — # through
+    // Components and the remove button — with the footer's spans still covering exactly those
+    // seven.
     expect(onChangeDraft).toHaveBeenLastCalledWith(
       expect.objectContaining({ without_quantity_and_notes: true })
     );
@@ -1301,17 +1315,15 @@ describe('the Customer Quote screen, priced in Each', () => {
       draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', quantity_input: '1' })] })
     );
 
-    const headers = Array.from(container.querySelectorAll('thead th')).map(
-      (cell) => cell.textContent
-    );
+    const headers = headerLabels(container);
     expect(headers).toEqual([
       '#',
       'Service',
       'Type',
+      'Products & Components',
       'Price',
       'Quantity',
       'Notes',
-      'Products & Components',
       'Total Price',
       '',
     ]);
@@ -1320,16 +1332,22 @@ describe('the Customer Quote screen, priced in Each', () => {
     expect(container.textContent).not.toContain('Select color');
   });
 
-  it('holds every column to the width declared for it, so the footer spans still add up', () => {
+  it('sizes its columns from content and holds only the two pickers to the catalog floor', () => {
     const { container } = renderQuote(
       draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', quantity_input: '1' })] })
     );
 
-    // The widths live in one module, and the table states them on its own columns, so the
-    // header and every cell beneath it take the declared width.
-    const columns = Array.from(container.querySelectorAll('colgroup col'));
-    expect(columns).toHaveLength(9);
-    expect(columns.every((column) => /(^|\s)w-\S+/.test(column.className))).toBe(true);
+    // No width is declared on any column: the table sizes them from their content, as the
+    // Product table does.
+    expect(container.querySelectorAll('colgroup col')).toHaveLength(0);
+
+    // The two pickers hold their columns to the longest choice the catalog offers, read from
+    // the same labels the pickers state: the Service picker and the Charge picker.
+    const floors = Array.from(
+      container.querySelectorAll('thead th span[aria-hidden="true"]')
+    ).map((span) => span.textContent);
+    expect(floors).toEqual(['Gutter Cleaning ($180.00/ea)', '1000 – 1500 sf · $280.00']);
+
     // The footer covers exactly the columns the header declares: no implicit extra column for
     // the Grand Total to drift into.
     expect(tableColumns(container)).toEqual({ head: 9, body: 9, foot: 9 });
@@ -1394,19 +1412,26 @@ describe('the Customer Quote screen, priced in Each', () => {
     expect(apiFetchMock).not.toHaveBeenCalled();
   });
 
-  it('asks for the other kind when the badge naming the one it is is clicked', () => {
-    const onRequestKindChange = vi.fn();
+  it('offers no door to the other kind: the kind is taken once', () => {
     renderQuote(
-      draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', quantity_input: '1' })] }),
-      { onRequestKindChange }
+      draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', quantity_input: '1' })] })
     );
 
-    // The card names the kind it is, and the badge is the door to the other one. The clear it
-    // costs is asked for by the card that owns the draft, never done from here.
-    const badge = screen.getByRole('button', { name: /change the kind of quote/i });
-    expect(badge.textContent).toContain('Service Quote');
-    fireEvent.click(badge);
-    expect(onRequestKindChange).toHaveBeenCalledWith('product');
+    // The kind is taken in the empty state, by the card that owns the draft. This card changes
+    // none of it, so nothing beside Clear Draft offers the other table (ADR-0021).
+    expect(screen.queryByRole('button', { name: /change the kind of quote/i })).toBeNull();
+    expect(screen.queryByText(/^Change$/)).toBeNull();
+  });
+
+  it('keeps Clear Draft in reach when the draft names a kind and holds no row', () => {
+    const onClearDraftConfirmed = vi.fn();
+    renderQuote(draft({ kind: 'product', items: [] }), { onClearDraftConfirmed });
+
+    // A draft that holds only its kind has still chosen something to lose, and clearing it is
+    // the one way back to the empty state where the other table is offered.
+    fireEvent.click(screen.getByRole('button', { name: /clear draft/i }));
+
+    expect(onClearDraftConfirmed).toHaveBeenCalledTimes(1);
   });
 
   it('records the service kind as soon as the seller chooses to quote services', () => {
@@ -1430,11 +1455,9 @@ describe('the Customer Quote screen, priced in Each', () => {
       })
     );
 
-    const headers = Array.from(container.querySelectorAll('thead th')).map(
-      (cell) => cell.textContent
-    );
+    const headers = headerLabels(container);
     // The switch turns the quantity, the note and the total off together.
-    expect(headers).toEqual(['#', 'Service', 'Type', 'Price', 'Products & Components', '']);
+    expect(headers).toEqual(['#', 'Service', 'Type', 'Products & Components', 'Price', '']);
     expect(tableColumns(container)).toEqual({ head: 6, body: 6, foot: 6 });
 
     // The Price column is where a Service's money stands, so a quote that states no figure
@@ -1442,9 +1465,11 @@ describe('the Customer Quote screen, priced in Each', () => {
     const cells = Array.from(container.querySelectorAll('tbody tr td'));
     expect(cells).toHaveLength(6);
     expect(cells[2].textContent).toBe('All-inclusive');
-    expect(cells[3].textContent?.trim()).toBe('');
+    // The goods door stands between the Type and the Price, in its own column.
+    expect(cells[3].textContent).toContain('Add products');
+    expect(cells[4].textContent?.trim()).toBe('');
     // The figure that would have stood there is the catalog's, and the row states none of it.
-    expect(cells[3].textContent).not.toContain('$250.00');
+    expect(cells[4].textContent).not.toContain('$250.00');
   });
 });
 
@@ -1590,6 +1615,27 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     ]);
   });
 
+  it('marks nothing red on a Service Line whose Charge nobody has picked yet', () => {
+    // The seller starts a Service quote and picks the work; the Charge that prices the job is his
+    // to choose, and until he chooses it the row waits the way a Product's row waits for a Size.
+    renderQuote(draft({ kind: null, items: [] }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Quote services/i }));
+    fireEvent.change(screen.getByLabelText('Service'), { target: { value: '36' } });
+
+    const [row] = serviceRows();
+    const picker = within(row).getByLabelText('Price');
+    // Nothing anywhere in the row is red and nothing is said: an unpicked Charge is not a mistake.
+    expect(picker.className).not.toContain('border-red-500');
+    expect(picker.closest('td')?.className).not.toContain('bg-red-50');
+    expect(row.querySelector('.bg-red-50')).toBeNull();
+    expect(row.querySelector('.text-red-700')).toBeNull();
+    expect(within(row).queryByText(/Pick the charge that prices this job/i)).toBeNull();
+    // The picker still states every Charge the Service offers, one of them yet to be chosen.
+    expect((picker as HTMLSelectElement).value).toBe('');
+    expect(picker.textContent).toContain('$340.00');
+  });
+
   it('asks for a Charge before issuing, rather than billing a row nobody priced', async () => {
     renderQuote(
       draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', service_id: 36, quantity_input: '2' })] })
@@ -1628,8 +1674,9 @@ describe('the Customer Quote screen, priced by a Charge', () => {
 
     const cells = Array.from(container.querySelectorAll('tbody tr td'));
     // The Price column is where a Service's money stands, so it keeps the range and states none.
-    expect(cells[3].textContent).toContain('1000 – 1500 sf');
-    expect(cells[3].textContent).not.toContain('$280.00');
+    // Under the switch it is the fifth cell: #, Service, Type, Products & Components, Price.
+    expect(cells[4].textContent).toContain('1000 – 1500 sf');
+    expect(cells[4].textContent).not.toContain('$280.00');
     // An issued Line is one that bills, so the door stays closed while the switch is on.
     expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
   });
@@ -1791,19 +1838,19 @@ describe('the products a Service carries', () => {
     };
   }
 
-  /** The goods rows the card drew: the merged rows beneath a Service, at either level. */
+  /** The goods rows the card drew: the rows beneath a Service, at either level. */
   function nestedRows(container: HTMLElement): HTMLElement[] {
     return Array.from(container.querySelectorAll('tbody tr.ui-table-subrow'));
   }
 
-  /** The Include in Price control on a good's merged row. */
+  /** The Include in Price control on a good's row. */
   function includeControl(container: HTMLElement): HTMLElement {
     return within(nestedRows(container)[0]).getByRole('button', {
       name: /include in price for/i,
     });
   }
 
-  it('lists a Product beneath the Service, merged from its name to the right edge, and sets it at 85%', () => {
+  it('lists a Product beneath the Service, a cell under each header it answers to, at 85%', () => {
     const { container } = renderQuote(
       draft({
         kind: 'service',
@@ -1818,13 +1865,19 @@ describe('the products a Service carries', () => {
       })
     );
 
-    // Two cells: the row number's column stands empty, and the merged cell begins where the
-    // Service column begins, running to the right edge of the nine the table declares.
+    // Eight cells: the row number's column stands empty; the name block spans the Service and
+    // Type columns; then the Include in Price control under Products & Components, an empty
+    // Price cell, the quantity, an empty note, the amount — and the remove column.
     const [goodRow] = nestedRows(container);
     const cell = goodRow.querySelectorAll('td');
-    expect(cell).toHaveLength(2);
+    expect(cell).toHaveLength(8);
     expect(cell[0].textContent).toBe('');
-    expect(cell[1].getAttribute('colspan')).toBe('8');
+    expect(cell[1].getAttribute('colspan')).toBe('2');
+    // The lead, the name block and the six cells after it cover the nine columns the table
+    // declares, so every figure stands under the header it answers to.
+    expect(
+      Array.from(cell).reduce((sum, c) => sum + (c as HTMLTableCellElement).colSpan, 0)
+    ).toBe(9);
 
     // It is set at 85% of the Service's own row, and carries no caption of its own.
     expect(goodRow.className).toContain('text-[0.85em]');
@@ -1833,9 +1886,16 @@ describe('the products a Service carries', () => {
     expect(cell[1].textContent).toContain('Fascia');
     expect(cell[1].textContent).toContain('Aluminum (26 ga 5" x 5\')');
     expect(cell[1].textContent).toContain('Charcoal Slate');
-    // Its quantity in its own measure, and its amount — grey, because it is out of the price.
-    expect(cell[1].textContent).toContain('12 lf');
-    const amount = within(cell[1]).getByText('$60.00');
+    // The control under Products & Components, an empty Price cell (a good carries no price of
+    // its own), its quantity under Quantity, an empty note, and its amount under Total Price —
+    // grey, because it is out of the price.
+    expect(
+      within(cell[2]).getByRole('button', { name: /include in price for fascia/i })
+    ).toBeInTheDocument();
+    expect(cell[3].textContent).toBe('');
+    expect(cell[4].textContent).toContain('12 lf');
+    expect(cell[5].textContent).toBe('');
+    const amount = within(cell[6]).getByText('$60.00');
     expect(amount.className).toContain('text-slate-400');
     expect(amount.className).not.toContain('text-[#2a6f3b]');
 

@@ -333,7 +333,6 @@ function screenBar(fixture: Fixture): string {
       services={[serviceOf(fixture)]}
       onQuoteIssued={() => {}}
       onClearDraftConfirmed={() => {}}
-      onRequestKindChange={() => {}}
       onNotify={() => {}}
     />
   );

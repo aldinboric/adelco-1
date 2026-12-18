@@ -14,6 +14,8 @@ import {
   contentWidth,
   documentColours,
   documentComponentBlock,
+  documentFonts,
+  documentInsets,
   documentNestedLevels,
   documentPage,
   documentSizes,
@@ -99,11 +101,13 @@ function serviceWithGoods(
 }
 
 describe('a Service Quote’s document', () => {
-  it('heads its table with the seven columns a Service Line answers to', async () => {
+  it('heads its table with the six columns a Service Line answers to', async () => {
     const page = await pageText(quote());
 
-    // The row number, the Service, its Type, the amount, the count, the note and the total.
-    expect(page).toMatch(/#ServiceTypePriceQuantityNotesTotal\s*Price/);
+    // The row number, the Service, the amount, the count, the note and the total — no Type
+    // column: a Service's Type prints under its name in the Service column.
+    expect(page).toMatch(/#ServicePriceQuantityNotesTotal\s*Price/);
+    expect(page).not.toContain('Type');
     // And not the Product Quote's columns: this table names no Product and sells no Color.
     expect(page).not.toContain('Product');
     expect(page).not.toContain('Color');
@@ -123,6 +127,30 @@ describe('a Service Quote’s document', () => {
     expect(page).toContain('2026-12-16');
     expect(page).toContain('Maple Ridge Contracting');
     expect(page).toContain('Page 1 of 1');
+  });
+
+  it('sets a Service’s Type under its name in the Service column, in the Product Quote’s detail face', async () => {
+    // The Type column is gone. What it said now prints beneath the Service's name, in the same
+    // face, size and ink a Product Quote sets a Product's Material Type under its name: the body
+    // face, one step smaller than the name, in the brand blue.
+    const pdf = await buildServiceQuotePdf(quote());
+    const runs = textRuns(pdf)[0];
+    const name = runs.find((run) => run.text === 'Wall Washing')!;
+    const type = runs.find((run) => run.text === 'All-inclusive')!;
+    // The first `Price` head is the Price column's own; the second belongs to `Total Price`.
+    const priceHead = runs.filter((run) => run.text === 'Price')[0];
+
+    // Beneath the name — y reads from the page's bottom — and inside the Service column, which
+    // ends where the Price column begins.
+    expect(type.y).toBeLessThan(name.y);
+    expect(type.x).toBeLessThan(priceHead.x);
+    expect(name.x).toBeLessThan(priceHead.x);
+    // The same face, size and ink the Product Quote's detail line under a Product's name wears.
+    expect(name.family).toBe(documentFonts.bodyBold);
+    expect(name.size).toBeCloseTo(documentSizes.quoteLineName, 2);
+    expect(type.family).toBe(documentFonts.body);
+    expect(type.size).toBeCloseTo(documentSizes.quoteLineDetail, 2);
+    expect(type.ink).toBe(documentColours.brandBlue);
   });
 
   it('numbers its Services, counts them, and sums the amounts it states', async () => {
@@ -153,8 +181,9 @@ describe('a Service Quote’s document', () => {
   });
 
   it('names the Type of a Service whose amount covers a worker’s time alone', async () => {
-    // The Type column is the one place a line says whether its amount already contains the
-    // goods beneath it, so a Labor Service states Labor rather than leaving the cell to guess.
+    // The Type under the Service's name is the one place a line says whether its amount already
+    // contains the goods beneath it, so a Labor Service states Labor rather than leaving the
+    // reader to guess.
     const page = await pageText(
       quote({
         total_cents: 34_000,
@@ -288,7 +317,7 @@ describe('a Service Quote’s document', () => {
     // Both goods came inside the amount, so both say `incl.` — the third level is printed with
     // the same word as the second, and neither charges a figure of its own.
     expect(runs.filter((run) => run.text === 'incl.')).toHaveLength(2);
-    // The block carries no caption of its own: the table's seven headers are the only ones.
+    // The block carries no caption of its own: the table's six headers are the only ones.
     expect(page.match(/Price/g) ?? []).toHaveLength(2); // `Price` under `Total Price`, and that is all.
   });
 
@@ -377,9 +406,9 @@ describe('a Service Quote’s document', () => {
 
   it('keeps a Component’s spec whole beside a twenty-six character name', async () => {
     // A Component's row sets its name and its spec on one line. The name's band ends where that
-    // row's Color begins, less the gap it keeps off it — so the spec keeps the room the Type
-    // column used to take, and a 26-character name prints its Material Type, gauge and size whole
-    // instead of cutting them off after `5"`.
+    // row's Color begins, less the gap it keeps off it — so the spec keeps the room up to the
+    // Color, and a 26-character name prints its Material Type, gauge and size whole instead of
+    // cutting them off after `5"`.
     const name = 'Aluminum Fascia Panel 5 in';
     expect(name).toHaveLength(26);
     const pdf = await buildServiceQuotePdf(
@@ -560,6 +589,29 @@ describe('a Service Quote’s document', () => {
       expect(page, word).toContain(word);
     }
     expect(runsBelow(pdf, documentPage.margin)).toEqual([]);
+  });
+
+  it('stands its ordinary rows at the default height, the tile floor grown by two thirds', async () => {
+    // Two plain Services — no note and no range asking for room — so both rows stand at the
+    // document's default height. A row's number is centred in its band, so the gap between two
+    // such numbers, read off the printed page, is the row's height.
+    const pdf = await buildServiceQuotePdf(
+      quote({
+        total_cents: 50_000,
+        items: [serviceLine(), serviceLine({ product_name: 'Gutter Cleaning' })],
+      })
+    );
+    const runs = textRuns(pdf)[0];
+    const serviceHead = runs.find((run) => run.text === 'Service')!;
+    const numbers = runs.filter((run) => /^\d+$/.test(run.text) && run.x < serviceHead.x);
+    expect(numbers.map((run) => run.text)).toEqual(['1', '2']);
+
+    // The default is the floor the tile sets — the Photo's height and the cell's two insets —
+    // grown by two thirds: the 40pt floor stands at 67pt. The first row prints the higher on
+    // the page, and y grows toward the top, so the first number's y is the larger.
+    const floor = documentTable.thumbnail.height + documentInsets.cellDense * 2;
+    const expected = Math.round((floor * 5) / 3);
+    expect(numbers[0].y - numbers[1].y).toBeCloseTo(expected, 1);
   });
 
   it('carries no row number below the first level', async () => {

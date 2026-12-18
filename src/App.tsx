@@ -43,7 +43,6 @@ const VIEW_FALLBACK = (
   </div>
 );
 import { roleHasPermission, type PermissionKey } from '../shared/permissions.ts';
-import { DEFAULT_QUOTE_KIND, QUOTE_KIND_WORDS, type QuoteKind } from '../shared/quoteKind.ts';
 import type {
   AppTab,
   AuthUser,
@@ -101,8 +100,6 @@ export default function App() {
   const [draft, setDraft] = useState<QuoteDraftState>(createEmptyDraft);
   const [pendingTabSwitch, setPendingTabSwitch] = useState<AppTab | null>(null);
   const [confirmClearDraftOpen, setConfirmClearDraftOpen] = useState(false);
-  /** The other kind of quote asked for, while the draft holds something to lose. */
-  const [pendingKindChange, setPendingKindChange] = useState<QuoteKind | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeQuoteDetail, setActiveQuoteDetail] = useState<IssuedQuoteDetail | null>(null);
@@ -123,7 +120,6 @@ export default function App() {
     setSettingsOpen(false);
     setPendingTabSwitch(null);
     setConfirmClearDraftOpen(false);
-    setPendingKindChange(null);
     setMobileMenuOpen(false);
     setDraft(createEmptyDraft());
     setColors([]);
@@ -421,16 +417,6 @@ export default function App() {
     }
   };
 
-  /**
-   * Asks for the other kind of quote. Changing it clears everything the draft holds, so it is
-   * always asked rather than done — even a draft with no rows may carry a customer, a date or a
-   * share of the total, and none of them is worth losing to a stray click (ADR-0021).
-   */
-  const requestKindChange = (kind: QuoteKind) => {
-    if ((draft.kind ?? DEFAULT_QUOTE_KIND) === kind) return;
-    setPendingKindChange(kind);
-  };
-
   const requestTabChange = (target: AppTab) => {
     setMobileMenuOpen(false);
     if (target === activeTab) return;
@@ -690,7 +676,6 @@ export default function App() {
                     canExport={canExport}
                     onQuoteIssued={handleQuoteIssued}
                     onClearDraftConfirmed={() => setConfirmClearDraftOpen(true)}
-                    onRequestKindChange={requestKindChange}
                     onNotify={notify}
                   />
                 )}
@@ -797,18 +782,6 @@ export default function App() {
         tone="danger"
         onConfirm={confirmLeaveDraft}
         onCancel={() => setPendingTabSwitch(null)}
-      />
-
-      <ConfirmModal
-        open={pendingKindChange !== null}
-        title={`Switch to a ${QUOTE_KIND_WORDS[pendingKindChange ?? DEFAULT_QUOTE_KIND]}?`}
-        message="Changing the kind of quote clears everything this draft holds - its rows and the customer details you have typed - and starts the other table. This cannot be undone."
-        confirmLabel="Switch and clear"
-        onConfirm={() => {
-          setDraft({ ...createEmptyDraft(), kind: pendingKindChange });
-          setPendingKindChange(null);
-        }}
-        onCancel={() => setPendingKindChange(null)}
       />
 
       <ConfirmModal

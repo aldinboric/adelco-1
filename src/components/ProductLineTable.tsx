@@ -112,9 +112,10 @@ export interface ProductLineRow {
  * is the one thing a `<select>` cannot be trusted to contribute while it is `w-full`.
  *
  * This is a floor, not a cap: a row whose thumbnail, price or warning needs more room widens its
- * column, as it always could.
+ * column, as it always could. Both quote tables hang it in their picker's header cell — the
+ * Product table's four pickers, and the Service table's Service and Charge pickers.
  */
-function PickerWidthFloor({ label }: { label: string }) {
+export function PickerWidthFloor({ label }: { label: string }) {
   if (label === '') return null;
   return (
     <span
@@ -158,6 +159,12 @@ export interface ProductLineTableProps {
    */
   rowInTotal?: (rowKey: string) => boolean;
   /**
+   * Whether the table draws its own outer edge. The grid's rules leave that edge open because
+   * the card draws it around itself, so the card's table stays open; a window draws the edge
+   * around the table instead, the way the Components window draws its own table's edge.
+   */
+  framed?: boolean;
+  /**
    * The closing bar a table ends with, as a `<tfoot>` the card writes. It is the quote's, not
    * the table's — the shares of the Grand Total, the switch and the button that adds a Line all
    * belong to the card — so it is handed in and the table only holds it in place (ADR-0015).
@@ -167,7 +174,7 @@ export interface ProductLineTableProps {
 
 /**
  * How many columns the table draws for the switches it is handed: the row number, the Product,
- * its Material Type, its Size, its Components, its Color and the remove control, plus the two
+ * its Material Type, its Size, its Color, its Components and the remove control, plus the two
  * the money columns take and the one a note does. A footer written by the caller spans them, so
  * the count is read here rather than guessed there.
  */
@@ -195,10 +202,15 @@ export function ProductLineTable({
   onRemoveRow,
   onOpenComponents,
   rowInTotal = () => true,
+  framed = false,
   footer,
 }: ProductLineTableProps) {
   return (
-    <div className="overflow-x-auto">
+    <div
+      className={
+        framed ? 'overflow-x-auto rounded-xl border border-slate-200/90' : 'overflow-x-auto'
+      }
+    >
       <table className="ui-table-grid w-full min-w-max border-collapse text-left text-sm">
         <thead>
           <tr className="ui-table-head">
@@ -215,11 +227,11 @@ export function ProductLineTable({
               Size
               <PickerWidthFloor label={widthFloors.size} />
             </th>
-            <th className="px-4 py-3 text-left">Components</th>
             <th className="px-4 py-3 text-left">
               Color
               <PickerWidthFloor label={widthFloors.color} />
             </th>
+            <th className="px-4 py-3 text-left">Components</th>
             {showsMoneyColumns && (
               <th className="px-4 py-3 text-right">Quantity</th>
             )}
@@ -463,41 +475,6 @@ export function ProductLineTable({
                   )}
                 </td>
 
-                {/* Step 1d: the Components this Product declares. A Product whose
-                    catalog declaration is empty says so and offers no window, so
-                    nothing opens onto nothing (ADR-0005). */}
-                <td className="px-4 py-3 align-top text-left">
-                  {showProductDetails && product ? (
-                    componentsColumn === 'none-declared' ? (
-                      <span className="block text-xs text-slate-400">
-                        No components defined
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => onOpenComponents(item.rowKey)}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
-                          componentsColumn === 'added'
-                            ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b] hover:border-[#2a6f3b]'
-                            : 'border-[#084091] bg-white text-[#084091] hover:bg-[#084091] hover:text-white'
-                        }`}
-                        title="Add or adjust the components supplied with this product"
-                      >
-                        {componentsColumn === 'added' ? (
-                          quoteComponentsAddedLabel(row.components.length)
-                        ) : (
-                          <>
-                            <Plus className="h-3 w-3" />
-                            Add components
-                          </>
-                        )}
-                      </button>
-                    )
-                  ) : (
-                    <span className="block text-xs text-slate-400">Select product first</span>
-                  )}
-                </td>
-
                 {/* Step 2: Color selection (hidden until product selected) */}
                 <td
                   className={`px-4 py-3 align-top text-left ${
@@ -568,6 +545,41 @@ export function ProductLineTable({
                   )}
                 </td>
 
+                {/* Step 2b: the Components this Product declares, in the column after
+                    Color. A Product whose catalog declaration is empty says so and offers
+                    no window, so nothing opens onto nothing (ADR-0005). */}
+                <td className="px-4 py-3 align-top text-left">
+                  {showProductDetails && product ? (
+                    componentsColumn === 'none-declared' ? (
+                      <span className="block text-xs text-slate-400">
+                        No components defined
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onOpenComponents(item.rowKey)}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                          componentsColumn === 'added'
+                            ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b] hover:border-[#2a6f3b]'
+                            : 'border-[#084091] bg-white text-[#084091] hover:bg-[#084091] hover:text-white'
+                        }`}
+                        title="Add or adjust the components supplied with this product"
+                      >
+                        {componentsColumn === 'added' ? (
+                          quoteComponentsAddedLabel(row.components.length)
+                        ) : (
+                          <>
+                            <Plus className="h-3 w-3" />
+                            Add components
+                          </>
+                        )}
+                      </button>
+                    )
+                  ) : (
+                    <span className="block text-xs text-slate-400">Select product first</span>
+                  )}
+                </td>
+
                 {/* Step 3: Unit + quantity input — or neither, for a Fixed Price Line */}
                 {showsMoneyColumns && (
                   <td className="px-4 py-3 align-top text-right">
@@ -621,7 +633,7 @@ export function ProductLineTable({
                       onChange={(e) =>
                         onUpdateRow(item.rowKey, { note_input: e.target.value })
                       }
-                      placeholder="Note (optional)"
+                      placeholder="Optional"
                       aria-label="Additional note"
                       className="ml-auto block w-[90%] resize-y rounded-md border border-slate-300 bg-white px-2 py-1.5 text-right text-xs leading-snug text-slate-800 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
                     />
@@ -781,13 +793,6 @@ export function ProductLineTable({
                       )}
                     </td>
 
-                    <td
-                      className="px-4 py-2 align-middle text-left text-xs text-slate-400"
-                      title="A quote is one level deep: a Component's own Components stay out of it"
-                    >
-                      —
-                    </td>
-
                     <td className="px-4 py-2 align-middle text-left">
                       {componentProduct ? (
                         component.colorOptions.length === 0 ? (
@@ -833,6 +838,15 @@ export function ProductLineTable({
                           {component.component.fallbackColorName} no longer available
                         </span>
                       )}
+                    </td>
+
+                    {/* The Components column beneath a Component, after Color: a quote is
+                        one level deep, so a part's own Components stay out of it. */}
+                    <td
+                      className="px-4 py-2 align-middle text-left text-xs text-slate-400"
+                      title="A quote is one level deep: a Component's own Components stay out of it"
+                    >
+                      —
                     </td>
 
                     {showsMoneyColumns && (

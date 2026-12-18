@@ -6,6 +6,14 @@
 // already name the columns its figures fall under — so what marks the hierarchy is the indent
 // and the size, and nothing else.
 //
+// Each figure stands in the column whose header it answers to, the way `ProductLineTable` draws
+// a Component's row: the name block spans the Service and Type columns together — up to the
+// Products & Components column, which holds the good's own control — and the Include in Price
+// control, the quantity and the amount stand under Products & Components, Quantity and Total
+// Price. The Price column stands empty beneath a good, which carries no price of its own. The
+// table sizes its columns from content, as the Product table does, so no width is declared
+// anywhere for these rows to mirror.
+//
 // The rows are handed in already priced, and every edit leaves as the row key it was made on, so
 // this draws a Service's goods the way `ProductLineTable` draws a quote's Lines.
 
@@ -34,13 +42,8 @@ export interface ServiceGoodsRowsProps {
   rows: readonly ServiceGoodRow[];
   /** How many columns stand before the Service column — the row number, for the table as drawn. */
   leadingColumns: number;
-  /** How many columns the merged row spans, from the Service column to the right edge. */
-  colSpan: number;
-  /**
-   * The grid its figures are laid out on, read from `mergedServiceRowGrid` — the table's own
-   * widths, so a figure lands under the header it answers to.
-   */
-  gridTemplateColumns: string;
+  /** How many columns the name block spans: the Service and Type columns together. */
+  nameColSpan: number;
   /** Whether the quote states a quantity, a note and a total at all — the footer's switch. */
   showsFigures: boolean;
   /** Moves one good into or out of the price, and with it every part it carries. */
@@ -48,20 +51,19 @@ export interface ServiceGoodsRowsProps {
 }
 
 /**
- * The goods beneath a Service: one merged row per Product, its Components one level smaller
- * again. A good that is out of the price prints its amount grey — it is listed and not charged,
- * its cost already inside the Service's amount — and one in the price prints it in the green the
- * Grand Total is written in, because that figure is what the Grand Total adds.
+ * The goods beneath a Service: one row per Product, its Components one level smaller again. A
+ * good that is out of the price prints its amount grey — it is listed and not charged, its cost
+ * already inside the Service's amount — and one in the price prints it in the green the Grand
+ * Total is written in, because that figure is what the Grand Total adds.
  */
 export function ServiceGoodsRows({
   rows,
   leadingColumns,
-  colSpan,
-  gridTemplateColumns,
+  nameColSpan,
   showsFigures,
   onToggleInTotal,
 }: ServiceGoodsRowsProps) {
-  // The columns before the Service one stand empty on a nested row, so the merged cell begins
+  // The columns before the Service one stand empty on a nested row, so the name block begins
   // where the Service's own name does rather than under the row number.
   const leading = Array.from({ length: leadingColumns }, (_, index) => (
     <td key={`leading-${index}`} className="px-4 py-2 align-middle" />
@@ -73,40 +75,45 @@ export function ServiceGoodsRows({
         <Fragment key={row.item.rowKey}>
           <tr className="ui-table-subrow bg-white text-[0.85em]">
             {leading}
+            {/* The name block takes the room the Service's own name and Type take: the columns
+                before the Products & Components column, which holds the good's own control. */}
             <td
-              colSpan={colSpan}
+              colSpan={nameColSpan}
               className="border-l-[3px] border-l-[#084091]/35 px-4 py-2 align-middle"
             >
-              <div className="grid items-center gap-3" style={{ gridTemplateColumns }}>
-                <NestedName
-                  name={goodName(row)}
-                  specLine={specLineOf(row)}
-                  colorName={row.color?.name ?? ''}
-                  colorHex={row.color?.hex_code ?? ''}
-                  level={1}
-                />
-                {showsFigures && (
-                  <div className="text-right">
-                    <NestedQuantity quantity={row.quantity} unit={row.unit} />
-                  </div>
-                )}
-                {showsFigures && <div />}
-                <div>
-                  <IncludeInPricePill
-                    inTotal={row.item.in_total}
-                    ariaLabel={`Include in price for ${goodName(row)}`}
-                    title="Whether this Product is charged on top of the Service's amount"
-                    onToggle={() => onToggleInTotal(row.item.rowKey)}
-                  />
-                </div>
-                {showsFigures && (
-                  <div className="text-right">
-                    <NestedAmount cents={row.lineTotalCents} inTotal={row.item.in_total} />
-                  </div>
-                )}
-                <div />
-              </div>
+              <NestedName
+                name={goodName(row)}
+                specLine={specLineOf(row)}
+                colorName={row.color?.name ?? ''}
+                colorHex={row.color?.hex_code ?? ''}
+                level={1}
+              />
             </td>
+            {/* The Include in Price control stands under Products & Components, the column that
+                opened the goods. A good carries no Price of its own, so that column stands empty
+                beneath it — its amount answers to Total Price. */}
+            <td className="px-4 py-2 align-middle">
+              <IncludeInPricePill
+                inTotal={row.item.in_total}
+                ariaLabel={`Include in price for ${goodName(row)}`}
+                title="Whether this Product is charged on top of the Service's amount"
+                onToggle={() => onToggleInTotal(row.item.rowKey)}
+              />
+            </td>
+            <td className="px-4 py-2 align-middle" />
+            {showsFigures && (
+              <td className="px-4 py-2 align-middle text-right">
+                <NestedQuantity quantity={row.quantity} unit={row.unit} />
+              </td>
+            )}
+            {/* A good carries no note of its own, so the Notes column stands empty beneath it. */}
+            {showsFigures && <td className="px-4 py-2 align-middle" />}
+            {showsFigures && (
+              <td className="px-4 py-2 align-middle text-right">
+                <NestedAmount cents={row.lineTotalCents} inTotal={row.item.in_total} />
+              </td>
+            )}
+            <td className="px-4 py-2 align-middle" />
           </tr>
 
           {row.components.map((component, index) => {
@@ -120,32 +127,34 @@ export function ServiceGoodsRows({
               >
                 {leading}
                 <td
-                  colSpan={colSpan}
+                  colSpan={nameColSpan}
                   className="border-l-[3px] border-l-[#084091]/20 px-4 py-1.5 align-middle"
                 >
-                  <div className="grid items-center gap-3" style={{ gridTemplateColumns }}>
-                    <NestedName
-                      name={partName(component)}
-                      specLine={partSpecLine(component)}
-                      colorName={component.color?.name ?? ''}
-                      colorHex={component.color?.hex_code ?? ''}
-                      level={2}
-                    />
-                    {showsFigures && (
-                      <div className="text-right">
-                        <NestedQuantity quantity={component.quantity} unit={component.unit} />
-                      </div>
-                    )}
-                    {showsFigures && <div />}
-                    <div />
-                    {showsFigures && (
-                      <div className="text-right">
-                        <NestedAmount cents={component.totalCents} inTotal={billed} />
-                      </div>
-                    )}
-                    <div />
-                  </div>
+                  <NestedName
+                    name={partName(component)}
+                    specLine={partSpecLine(component)}
+                    colorName={component.color?.name ?? ''}
+                    colorHex={component.color?.hex_code ?? ''}
+                    level={2}
+                  />
                 </td>
+                {/* A part carries no Include in Price control on the card: whether it bills
+                    follows the good above it, and is edited in the goods window (GLOSSARY). The
+                    Products & Components column and the Price column stand empty beneath it. */}
+                <td className="px-4 py-1.5 align-middle" />
+                <td className="px-4 py-1.5 align-middle" />
+                {showsFigures && (
+                  <td className="px-4 py-1.5 align-middle text-right">
+                    <NestedQuantity quantity={component.quantity} unit={component.unit} />
+                  </td>
+                )}
+                {showsFigures && <td className="px-4 py-1.5 align-middle" />}
+                {showsFigures && (
+                  <td className="px-4 py-1.5 align-middle text-right">
+                    <NestedAmount cents={component.totalCents} inTotal={billed} />
+                  </td>
+                )}
+                <td className="px-4 py-1.5 align-middle" />
               </tr>
             );
           })}

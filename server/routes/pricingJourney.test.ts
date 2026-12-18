@@ -1788,9 +1788,10 @@ describe('a Service Quote, priced end to end', () => {
     // Two washings at $250.00 and one rack at $1,250.00: $1,750.00, worked out by hand.
     expect(issued.body.quote.total_cents).toBe(175_000);
 
-    // The invoice the customer receives prints what the archive states, column for column.
+    // The invoice the customer receives prints what the archive states, column for column — six
+    // columns now: the Type prints under the Service's name, not in a column of its own.
     const printed = await quotePdfText(issued.body.quote.id);
-    expect(printed).toContain('#ServiceTypePriceQuantityNotesTotal');
+    expect(printed).toContain('#ServicePriceQuantityNotesTotal');
     expect(printed).toContain('Wall Washing Print');
     expect(printed).toContain('Rack Install Print');
     // Every Service this catalog can quote charges in Each, so every Type states All-inclusive.

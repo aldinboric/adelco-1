@@ -25,7 +25,7 @@ import type { ServiceType } from '../../shared/service.ts';
 import { noSizeResolution } from '../../shared/size.ts';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import type { MetalColor, MetalProduct, QuoteDraftComponent, QuoteDraftServiceGood } from '../types';
-import { computeProductRows } from '../utils/productRows';
+import { computeProductRows, productRowRefusal } from '../utils/productRows';
 import type { PickerWidthFloors } from '../utils/quotePickerWidths';
 import { ProductLineTable, productTableColumnCount } from './ProductLineTable';
 import { QuoteComponentsModal } from './QuoteComponentsModal';
@@ -52,7 +52,7 @@ function emptyGood(inTotal: boolean): QuoteDraftServiceGood {
   };
 }
 
-interface ServiceGoodsModalProps {
+export interface ServiceGoodsModalProps {
   /** The Service whose goods these are, for the window's title. */
   serviceName: string;
   /** The Service Type they sit beneath, which decides what Include in Price starts as. */
@@ -115,15 +115,18 @@ export function ServiceGoodsModal({
     }
     // A good starts where its Service Type puts it: out of the price beneath an All-inclusive
     // amount, in it beneath a Labor one (GLOSSARY: Include in Price).
+    setError(null);
     setGoods((current) => [...current, emptyGood(includeInPriceByDefault(serviceType))]);
   };
 
   const updateGood = (rowKey: string, patch: Partial<QuoteDraftServiceGood>) => {
+    setError(null);
     setGoods((current) => current.map((good) => (good.rowKey === rowKey ? { ...good, ...patch } : good)));
   };
 
   /** One Component of one good changed, named by the good carrying it and its place beneath it. */
   const updateComponent = (rowKey: string, index: number, patch: Partial<QuoteDraftComponent>) => {
+    setError(null);
     setGoods((current) =>
       current.map((good) =>
         good.rowKey === rowKey
@@ -139,6 +142,7 @@ export function ServiceGoodsModal({
   };
 
   const removeGood = (rowKey: string) => {
+    setError(null);
     setGoods((current) => current.filter((good) => good.rowKey !== rowKey));
   };
 
@@ -157,6 +161,32 @@ export function ServiceGoodsModal({
   /** Whether one good is itself in the price: what its parts' own state is read against. */
   const goodInTotal = (rowKey: string): boolean =>
     goods.find((good) => good.rowKey === rowKey)?.in_total ?? true;
+
+  /**
+   * What Confirm hands back, or the first reason it refuses. A good obeys every rule a Product
+   * Line obeys, so each row is read by the same walk that refuses a row on the quote itself:
+   * the Product, its Material Type, Size, Color and Quantity, and every Component beneath it,
+   * must be filled in here before the good is added — the columns the Products table holds
+   * mandatory (ADR-0021). The quantity is asked only while the window draws the money columns,
+   * which is the card's own switch handed down. The refusal names the row the way the
+   * Components window names its own, so it can be found in the table above.
+   */
+  const handleConfirm = () => {
+    for (let index = 0; index < rows.length; index++) {
+      const row = rows[index];
+      const refusal = productRowRefusal(row, { withoutQuantityAndNotes: !showsMoneyColumns });
+      if (refusal !== null) {
+        const name = row.product?.name ?? row.item.fallbackProductName;
+        setError(
+          name
+            ? `Product row ${index + 1} (${name}): ${refusal}`
+            : `Product row ${index + 1}: ${refusal}`
+        );
+        return;
+      }
+    }
+    onConfirm(goods.map(withComponentsFollowingPrice));
+  };
 
   return (
     <div className="ui-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="goods-title">
@@ -178,6 +208,7 @@ export function ServiceGoodsModal({
 
           <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
             <ProductLineTable
+              framed
               rows={rows}
               productById={productById}
               quotableProducts={quotableProducts}
@@ -210,9 +241,6 @@ export function ServiceGoodsModal({
                           this Service.
                         </span>
                       )}
-                      {error !== null && (
-                        <p className="mt-2 text-[11px] font-medium text-red-700">{error}</p>
-                      )}
                     </td>
                   </tr>
                 </tfoot>
@@ -221,14 +249,15 @@ export function ServiceGoodsModal({
           </div>
 
           <div className="ui-modal-footer shrink-0">
+            {/* What the window last refused, standing where the button that was refused stands,
+                so the sentence is read without scrolling the table to find it. */}
+            {error !== null && (
+              <p className="mr-auto text-[11px] font-medium leading-snug text-red-700">{error}</p>
+            )}
             <button type="button" onClick={onCancel} className="ui-btn-secondary">
               Cancel
             </button>
-            <button
-              type="button"
-              onClick={() => onConfirm(goods.map(withComponentsFollowingPrice))}
-              className="ui-btn-primary"
-            >
+            <button type="button" onClick={handleConfirm} className="ui-btn-primary">
               Confirm
             </button>
           </div>

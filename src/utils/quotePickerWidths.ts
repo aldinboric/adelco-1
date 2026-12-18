@@ -1,10 +1,11 @@
-// What each of the quote table's four pickers asks its column for. A picker's column is never
+// What each of the quote table's pickers asks its column for. A picker's column is never
 // narrower than the longest choice the picker can show, and both the choice and the width are
 // read from these same labels, so the column and the text inside it cannot drift apart.
 
+import { servicePickerAmountLabel, servicePricePoints } from '../../shared/service.ts';
 import { formatSizeLabel } from '../../shared/size.ts';
 import { priceWords, productUnit } from '../../shared/unit.ts';
-import type { MetalColor, MetalProduct } from '../types';
+import type { MetalColor, MetalProduct, Service } from '../types';
 import { formatCAD } from './format';
 
 /**
@@ -22,6 +23,15 @@ export function productPickerLabel(product: MetalProduct): string {
     Math.min(...materials.map((material) => material.price_per_lf_cents))
   )}${suffix || ' fixed'}`;
   return `${product.name} (${materials.length} material${materials.length === 1 ? '' : 's'} · ${price})`;
+}
+
+/**
+ * A Service's line in its picker: its name, then what it bills from — the one Price an Each
+ * Service charges, or the least a measure-charged one asks (ADR-0020). Read here rather than in
+ * the card, so the picker and the width its column is held to state the same words.
+ */
+export function servicePickerLabel(service: Service): string {
+  return `${service.name} (${servicePickerAmountLabel(service)})`;
 }
 
 /** The longest choice each of the table's four pickers can show, column by column. */
@@ -59,5 +69,29 @@ export function pickerWidthFloors(
       )
     ),
     color: longestLabel(colors.map((color) => color.name)),
+  };
+}
+
+/** The longest choice each of the Service table's two pickers can show, column by column. */
+export interface ServicePickerWidthFloors {
+  service: string;
+  charge: string;
+}
+
+/**
+ * What the Service table's two pickers ask their columns for, read from the Services that can be
+ * picked rather than from the rows' current choices: a column keeps one width while the quote is
+ * edited, instead of resizing with every choice — the same rule the Product table's pickers live
+ * by. The Charge picker is held to the longest price point any Service offers, which covers the
+ * range alone that the footer's switch states in place of the amount.
+ */
+export function servicePickerWidthFloors(
+  services: readonly Service[]
+): ServicePickerWidthFloors {
+  return {
+    service: longestLabel(services.map(servicePickerLabel)),
+    charge: longestLabel(
+      services.flatMap((service) => servicePricePoints(service).map((point) => point.label))
+    ),
   };
 }

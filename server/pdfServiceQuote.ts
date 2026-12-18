@@ -4,10 +4,12 @@
  *
  * It opens and closes on the shared sheet in `pdfQuote.ts` — the lockup with the Quote Number
  * in its identifier slot, the metadata card, the totals bar, the payment note, the signatures
- * and the warranty note — and differs in the one thing a Service Quote is: its table. Seven
- * columns answer a Service Line, the amount stands with the range it was picked for beneath it,
- * and the goods the job uses are drawn as a block under the Service instead of as columns of
- * their own, a level smaller for each level down (ADR-0021, ADR-0023).
+ * and the warranty note — and differs in the one thing a Service Quote is: its table. Six
+ * columns answer a Service Line — its Type prints under its name in the Service column, set in
+ * the same face, size and ink a Product Quote sets a Product's Material Type under its name —
+ * the amount stands with the range it was picked for beneath it, and the goods the job uses are
+ * drawn as a block under the Service instead of as columns of their own, a level smaller for
+ * each level down (ADR-0021, ADR-0023).
  *
  * Nothing here carries a colour, a family or a size of its own: what a row wears comes from
  * `shared/documentStyle.ts` by role, and the sizes the goods step down by with them.
@@ -22,7 +24,6 @@ import { serviceLineCountText } from '../shared/serviceLine.ts';
 import { formatQuantityTotals, type QuoteLineUnit } from '../shared/unit.ts';
 import {
   cellPadX,
-  contentWidth,
   documentColours,
   documentContentTop,
   documentContinuationTop,
@@ -47,7 +48,6 @@ import {
   drawSwatch,
   drawTableHead,
   drawThumbnail,
-  fitColumns,
   loadImageBuffer,
   measureCellHeight,
   moneyColumnRightEdge,
@@ -65,6 +65,7 @@ import {
 import {
   THUMBNAIL_PAD,
   closeQuoteSheet,
+  fitColumnsSharingRoom,
   openQuoteSheet,
   type QuoteDocumentHeader,
 } from './pdfQuote.ts';
@@ -73,10 +74,28 @@ import {
 const PAD_X = cellPadX();
 /** A currency symbol keeps the same hair off its digits as everywhere else in the document. */
 const MONEY_SYMBOL_GAP = documentMoney.symbolGap;
-/** A row is never shorter than the tile it draws, so no Service's Photo is cut by its band. */
-const MIN_SERVICE_ROW_H = documentTable.thumbnail.height + documentInsets.cellDense * 2;
+/**
+ * A row's default height: the floor the tile sets — a row is never shorter than the Photo it
+ * draws, so no Service's Photo is cut by its band — grown by two thirds. The grown floor is
+ * the height a row stands at unless its own content asks for more: a price stack or a wrapped
+ * note taller than the floor still grows the row past it.
+ */
+const MIN_SERVICE_ROW_H = Math.round(
+  ((documentTable.thumbnail.height + documentInsets.cellDense * 2) * 5) / 3
+);
 /** A row's note keeps its own air above and below the words it wraps. */
 const NOTE_ROW_PADDING = 10;
+
+/**
+ * The room the retired Type column held in the fitted table, in points: measured where it last
+ * printed, at the page this document is set on. The column is gone — the Type now prints under
+ * the Service's name — and its room is shared out rather than left to the proportional fill, by
+ * the same rule the Product Quote shares its retired Additional Costs column: two thirds to
+ * Notes, the last third divided between the columns that remain.
+ */
+const RETIRED_TYPE_W = 60;
+/** The Notes column's place in the fitted table, and the one column the room above widens. */
+const NOTES_COLUMN = 4;
 
 /**
  * One row of a Service Quote's document: a Service Line, or a good the work uses drawn beneath
@@ -122,9 +141,6 @@ export interface ExportServiceQuoteItem {
 export interface ExportServiceQuotePayload extends QuoteDocumentHeader {
   items: ExportServiceQuoteItem[];
 }
-
-/** What a row prints where its Service offers no Type — a dash, never a blank cell. */
-const NO_TYPE = '—';
 
 export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Promise<Buffer> {
   const { sheet, y: tableTop } = openQuoteSheet(quote);
@@ -190,6 +206,27 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
   const quantityText = (item: ExportServiceQuoteItem): string =>
     blankColumns ? '' : serviceLineCountText(item.quantity, item.unit);
 
+  /**
+   * The lines a Service Line's Service cell sets beside its Photo: the name, and beneath it the
+   * Type — in the same face, one step smaller, and in the same brand blue a Product Quote sets
+   * a Product's Material Type under its name, so the two documents read alike. A Service that
+   * states no Type prints no line under its name, as a Product with no Material Type prints
+   * none. The same lines fit the column, measure the cell's block and reach the page, so the
+   * three cannot disagree about how wide a cell's text is.
+   */
+  const serviceLines = (item: ExportServiceQuoteItem): DocumentCell[] => [
+    { text: item.product_name, font: documentFonts.bodyBold, size: documentSizes.quoteLineName },
+    ...(item.service_type
+      ? [
+          {
+            text: serviceTypeLabel(item.service_type),
+            font: documentFonts.body,
+            size: documentSizes.quoteLineDetail,
+          },
+        ]
+      : []),
+  ];
+
   // Only a Service Line holds a column: the goods beneath one are drawn in a block, so they
   // neither fill a cell nor widen a column of this table.
   const serviceRows = quote.items.filter((item) => !isNested(item));
@@ -211,24 +248,8 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
       padX: THUMBNAIL_PAD,
       headerFont,
       headerSize,
-      cells: serviceRows.map((item) => ({
-        text: item.product_name,
-        font: documentFonts.bodyBold,
-        size: documentSizes.quoteLineName,
-      })),
-    },
-    {
-      label: 'Type',
-      align: 'center',
-      minW: 54,
-      padX: PAD_X,
-      headerFont,
-      headerSize,
-      cells: serviceRows.map((item) => ({
-        text: item.service_type ? serviceTypeLabel(item.service_type) : NO_TYPE,
-        font: documentFonts.body,
-        size: documentSizes.quoteLineName,
-      })),
+      // The name, and the Type under it — the very lines the cell draws, fitted together.
+      cells: serviceRows.flatMap((item) => serviceLines(item)),
     },
     {
       // The amount and, under it, the range it was picked for. The column is fitted to both.
@@ -283,7 +304,9 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     },
   ];
 
-  const cols = fitColumns(doc, contentWidth(), specs);
+  // The Type column is gone; the room it held widens Notes and, a third of it, the columns
+  // that remain — the same sharing the Product Quote gives its retired Additional Costs column.
+  const cols = fitColumnsSharingRoom(doc, specs, RETIRED_TYPE_W, NOTES_COLUMN);
   const totalCol = cols[cols.length - 1];
 
   // Every figure that prints in the Total Price column — a Line's own, a good's beneath it, and
@@ -328,11 +351,7 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     cols[1],
     documentInsets.cellDense,
     thumbnail,
-    quote.items.flatMap((item) =>
-      isNested(item)
-        ? []
-        : [[{ text: item.product_name, font: documentFonts.bodyBold, size: documentSizes.quoteLineName }]]
-    )
+    quote.items.flatMap((item) => (isNested(item) ? [] : [serviceLines(item)]))
   );
 
   /**
@@ -361,7 +380,7 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
    * each level, and ending where the good's own Color begins, less the gap it keeps off it. The
    * name stops before the Color starts, so a long one wraps onto its own rows instead of printing
    * over the colour the good was sold in — and a deeper row, which sets its spec beside the name
-   * on one line, keeps the room between the Type column and the Color instead of losing it.
+   * on one line, keeps the room up to where the Color begins instead of losing it.
    */
   const nestedNameBand = (level: number): { x: number; width: number } => {
     const x = cols[1].x + documentInsets.cellDense + documentNestedLevels.indent * level;
@@ -489,10 +508,10 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
 
     // The Color, where the table's next column begins: a square of the colour with its name
     // beside it, under no caption of its own and given the room a name needs to stay on one
-    // line — the colour answers to no column, so it may run into the next one's width.
+    // line — the colour answers to no column, so it keeps the room up to the Quantity column.
     const swatchSize = nestedLevelSize(documentNestedLevels.swatchSize, level);
     const colourX = cols[2].x + documentInsets.cellDense + indent;
-    const colourRight = cols[4].x - documentInsets.cellDense;
+    const colourRight = cols[3].x - documentInsets.cellDense;
     if (item.color_hex) {
       drawSwatch(doc, colourX, top + (height - swatchSize) / 2, item.color_hex, {
         width: swatchSize,
@@ -516,8 +535,8 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     // The quantity under the head it answers to, and the amount on the column's one right edge:
     // green inside the price, grey outside it, or the word that says it came inside.
     doc.font(documentFonts.mono).fontSize(figureSize).fillColor(documentColours.textDark);
-    drawCellText(doc, serviceLineCountText(item.quantity, item.unit), cols[4].x + documentInsets.cellDense, top, height, {
-      width: cols[4].w - PAD_X,
+    drawCellText(doc, serviceLineCountText(item.quantity, item.unit), cols[3].x + documentInsets.cellDense, top, height, {
+      width: cols[3].w - PAD_X,
       align: 'center',
       height: height - documentInsets.cellText,
       ellipsis: true,
@@ -564,11 +583,11 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     ];
     const priceStackH = priceLines.reduce((sum, line) => {
       doc.font(line.font).fontSize(line.size);
-      return sum + measureCellHeight(doc, line.text, { width: cols[3].w - PAD_X });
+      return sum + measureCellHeight(doc, line.text, { width: cols[2].w - PAD_X });
     }, 0);
 
     const noteText = blankColumns ? '' : (item.note?.trim() ?? '');
-    const noteW = cols[5].w - PAD_X;
+    const noteW = cols[4].w - PAD_X;
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineNote);
     const wrappedNote = noteText ? wrapTextToWidth(doc, noteText, noteW) : '';
     const noteH = wrappedNote ? measureCellHeight(doc, wrappedNote, { width: noteW }) : 0;
@@ -606,33 +625,43 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
       ellipsis: true,
     });
 
-    // The Service: its Photo on the column's one tile edge, and its name centred beside it —
-    // drawn exactly where a Product's is today.
+    // The Service: its Photo on the column's one tile edge, and beside it the name with its Type
+    // beneath — the same stack a Product Quote sets in its Product column. The name prints in the
+    // bold face at the Line's own size; the Type one step smaller, in the brand blue, exactly as
+    // a Product's Material Type prints under its name. A Service that states no Type prints the
+    // name alone, centred in the band as it always was.
     drawThumbnail(doc, serviceCell.tileX, y + (rowH - thumbnail.height) / 2, imageBuffers[i]);
+    const typeLine = item.service_type ? serviceTypeLabel(item.service_type) : null;
     doc.font(documentFonts.bodyBold).fontSize(documentSizes.quoteLineName);
     const nameH = Math.min(measureCellHeight(doc, item.product_name, { width: serviceCell.textW }), 19);
+    doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail);
+    const typeH = typeLine ? measureCellHeight(doc, typeLine, { width: serviceCell.textW }) : 0;
+    const serviceStackH = nameH + (typeLine ? 3 + typeH : 0);
+    let serviceCursorY = y + Math.max(3, (rowH - serviceStackH) / 2);
+
     doc
       .font(documentFonts.bodyBold)
       .fontSize(documentSizes.quoteLineName)
       .fillColor(documentColours.textDark);
-    doc.text(item.product_name, serviceCell.textX, y + Math.max(3, (rowH - nameH) / 2), {
+    doc.text(item.product_name, serviceCell.textX, serviceCursorY, {
       width: serviceCell.textW,
       align: 'center',
       height: nameH + 2,
       ellipsis: true,
     });
-
-    // The Type: a statement, never a control — the one place a line says whether its amount
-    // already contains the goods beneath it.
-    doc.font(documentFonts.body).fontSize(documentSizes.quoteLineName).fillColor(documentColours.textDark);
-    drawCellText(
-      doc,
-      item.service_type ? serviceTypeLabel(item.service_type) : NO_TYPE,
-      cols[2].x + documentInsets.cellDense,
-      y,
-      rowH,
-      { width: cols[2].w - PAD_X, align: 'center', height: rowH - 6, ellipsis: true }
-    );
+    serviceCursorY += nameH + 3;
+    if (typeLine) {
+      doc
+        .font(documentFonts.body)
+        .fontSize(documentSizes.quoteLineDetail)
+        .fillColor(documentColours.brandBlue);
+      doc.text(typeLine, serviceCell.textX, serviceCursorY, {
+        width: serviceCell.textW,
+        align: 'center',
+        height: typeH + 2,
+        ellipsis: true,
+      });
+    }
 
     // The Price: the amount, with the range it was picked for beneath it a step smaller.
     let priceCursorY = y + Math.max(documentNestedLevels.padY, (rowH - priceStackH) / 2);
@@ -640,9 +669,9 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
       doc.font(line.font).fontSize(line.size).fillColor(
         line.font === documentFonts.mono ? documentColours.textDark : documentColours.textMuted
       );
-      const lineH = measureCellHeight(doc, line.text, { width: cols[3].w - PAD_X });
-      doc.text(line.text, cols[3].x + documentInsets.cellDense, priceCursorY, {
-        width: cols[3].w - PAD_X,
+      const lineH = measureCellHeight(doc, line.text, { width: cols[2].w - PAD_X });
+      doc.text(line.text, cols[2].x + documentInsets.cellDense, priceCursorY, {
+        width: cols[2].w - PAD_X,
         align: 'center',
         height: lineH + 2,
         ellipsis: true,
@@ -654,8 +683,8 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     // none.
     if (!blankColumns) {
       doc.font(documentFonts.mono).fontSize(documentSizes.money).fillColor(documentColours.textDark);
-      drawCellText(doc, quantityText(item), cols[4].x + documentInsets.cellDense, y, rowH, {
-        width: cols[4].w - PAD_X,
+      drawCellText(doc, quantityText(item), cols[3].x + documentInsets.cellDense, y, rowH, {
+        width: cols[3].w - PAD_X,
         align: 'center',
         height: rowH - 6,
         ellipsis: true,
@@ -665,7 +694,7 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     // The note, hard-wrapped to the column's inner width; the row grew above to hold it.
     if (wrappedNote) {
       doc.font(documentFonts.body).fontSize(documentSizes.quoteLineNote).fillColor(documentColours.textMuted);
-      drawCellText(doc, wrappedNote, cols[5].x + documentInsets.cellDense, y, rowH, {
+      drawCellText(doc, wrappedNote, cols[4].x + documentInsets.cellDense, y, rowH, {
         width: noteW,
         height: rowH - 8,
         align: 'center',

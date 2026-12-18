@@ -14,7 +14,6 @@ import { DEFAULT_QUOTE_KIND, QUOTE_KIND_WORDS } from '../../shared/quoteKind.ts'
 import {
   isQuotableService,
   isServicePreview,
-  servicePickerAmountLabel,
   servicePricePoint,
   servicePricePoints,
   serviceTypeLabel,
@@ -55,15 +54,14 @@ import type {
 import { apiFetch } from '../utils/api';
 import { downloadBlobResponse, formatCAD, splitCAD } from '../utils/format';
 import { computeProductRows, productRowRefusal, type ProductRowCatalog } from '../utils/productRows';
-import { pickerWidthFloors } from '../utils/quotePickerWidths';
+import { pickerWidthFloors, servicePickerLabel, servicePickerWidthFloors } from '../utils/quotePickerWidths';
 import { SECOND_LINE } from '../utils/secondLine';
 import {
   SERVICE_TABLE_COLUMNS,
-  mergedServiceRowGrid,
-  mergedServiceRowSpan,
   serviceColumnShown,
+  serviceGoodsRowSpans,
 } from '../utils/serviceTableColumns';
-import { ProductLineTable } from './ProductLineTable';
+import { PickerWidthFloor, ProductLineTable } from './ProductLineTable';
 import { ProductThumbnail } from './ProductThumbnail';
 import { QuoteComponentsModal } from './QuoteComponentsModal';
 import { ServiceGoodsModal } from './ServiceGoodsModal';
@@ -78,15 +76,6 @@ const COLUMN_ALIGN = { left: 'text-left', right: 'text-right', center: 'text-cen
  */
 function quotableNow(service: Service): boolean {
   return isQuotableService(service, service.is_available === 1);
-}
-
-/**
- * A Service's line in its picker: its name and the amount the catalog holds for it, so a seller
- * picks the work by what it costs rather than by its name alone. An Each Service states its one
- * Price, and a measure-charged one the least its Charges ask.
- */
-function servicePickerLabel(service: Service): string {
-  return `${service.name} (${servicePickerAmountLabel(service)})`;
 }
 
 /**
@@ -167,8 +156,6 @@ interface CustomerQuoteViewProps {
   canExport?: boolean;
   onQuoteIssued: (detail: IssuedQuoteDetail) => void;
   onClearDraftConfirmed: () => void;
-  /** Asks for another kind of quote, which clears the rows behind a confirmation. */
-  onRequestKindChange?: (kind: QuoteKind) => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
@@ -181,7 +168,6 @@ export function CustomerQuoteView({
   canExport = true,
   onQuoteIssued,
   onClearDraftConfirmed,
-  onRequestKindChange,
   onNotify,
 }: CustomerQuoteViewProps) {
   const [issuing, setIssuing] = useState(false);
@@ -227,6 +213,9 @@ export function CustomerQuoteView({
   // The Services the Service table can price: in stock, and with something to bill with — a
   // Price in Each, or the Charges a measure-charged Service states (ADR-0018, ADR-0022).
   const availableServices = useMemo(() => services.filter(quotableNow), [services]);
+  // What the Service table's two pickers can put in their columns, longest first: the floor each
+  // column is held to, read from the catalog rather than from the rows' current choices.
+  const serviceWidthFloors = servicePickerWidthFloors(availableServices);
   // Every Service the catalog holds, whatever state it is in: a row a copy handed back has to
   // name the work the customer bought — and state what is wrong with it — rather than reading as
   // a Service that never existed. Whether a row may be quoted is asked of the row itself.
@@ -474,7 +463,9 @@ export function CustomerQuoteView({
           // withdrawn, or emptied of every amount until it is a Preview (ADR-0018).
           serviceUnquotable: service !== null && !quotableNow(service),
           // A row with a schedule to choose from bills nothing until the seller picks the Charge
-          // that prices this job. A single Charge, or Each's one Price, is already the pick.
+          // that prices this job. A single Charge, or Each's one Price, is already the pick. The
+          // table marks none of this: an unpicked Charge is not a mistake, so it is the button
+          // that asks for one, in the sentence the server refuses the Line with.
           missingCharge:
             service !== null && countKind !== 'count' && pickedPoint === null && carried === null,
           lineTotalCents: lineTotal ?? 0,
@@ -536,8 +527,9 @@ export function CustomerQuoteView({
     ? ''
     : formatQuantityTotals(footerQuantityLines(footerRows));
   // A row whose Service is gone closes the door it would send a broken Line through. A row that
-  // has simply not picked the Charge that prices it is left to the sentence the button gives,
-  // since the row already states, in red, which cell is waiting.
+  // has simply not picked the Charge that prices it is left to the sentence the button gives: a
+  // Charge nobody has chosen yet is not marked in red, exactly as a Size nobody has chosen yet is
+  // not marked on a Product's row.
   const hasAnySelectionError = isServiceQuote
     ? serviceComputedRows.some((row) => {
         // A Service a copy could not re-link is not one the server can price.
@@ -568,9 +560,11 @@ export function CustomerQuoteView({
   const showsNotesColumn = !withoutQuantityAndNotes;
 
   // The footer's spans always add up to the header's column count. The controls hold # through
-  // Quantity while the money columns are shown, and # through Color when the switch leaves the
-  // table seven columns wide. The Grand Total takes the figures' own columns beside them — Notes
-  // and Total Price — or the one column the switch leaves it, and the remove column stays last.
+  // Quantity while the money columns are shown, # through Notes while only the note column is
+  // shown, and — when the switch leaves the table seven columns wide — # through Components, or
+  // # through Color with the Grand Total in the Components column once the rows have reached
+  // pricing. The Grand Total takes the figures' own columns beside them — Notes and Total
+  // Price — or the one column the switch leaves it, and the remove column stays last.
   const controlsSpan = withoutQuantityAndNotes ? (anyRowReachedPricing ? 5 : 6) : 7;
   const totalsSpan = withoutQuantityAndNotes ? 1 : 2;
 
@@ -580,9 +574,11 @@ export function CustomerQuoteView({
     serviceColumnShown(column.key, withoutQuantityAndNotes)
   );
   const serviceControlsSpan = serviceShownColumns.length - 2;
-  // The goods beneath a Service are one row merged from the Service column to the right edge,
-  // which is the columns the table actually drew — the switch leaves some of them out.
-  const serviceMergedSpan = mergedServiceRowSpan(serviceShownColumns);
+  // The goods beneath a Service carry a cell under each column their figures answer to: the
+  // columns before the Service column stand empty, and the name block spans the Service and
+  // Type columns, up to the Products & Components column that holds the good's own control —
+  // counted from the columns the table actually drew, since the switch leaves some of them out.
+  const serviceGoodsSpans = serviceGoodsRowSpans(serviceShownColumns);
 
   /**
    * The Service rows, read the way the server reads them: each names a Service the catalog still
@@ -870,12 +866,13 @@ export function CustomerQuoteView({
                 <tfoot>
           <tr className="border-t border-slate-200 bg-slate-50/90">
             {/* The controls hold the table's opening columns: # through Quantity while
-                the money columns are shown, # through Notes while they are not, and #
-                through Color when the switch leaves the table seven wide. The totals take
-                the figures' own columns beside them — Notes and Total Price, or the one
-                the switch leaves — so the Grand Total ends on the right edge the figures
-                end on, and the remove column stays last. The spans always add up to the
-                header's column count. */}
+                the money columns are shown, # through Notes while they are not, and, when
+                the switch leaves the table seven wide, # through Components — or # through
+                Color, with the Grand Total in the Components column, once the rows have
+                reached pricing. The totals take the figures' own columns beside them —
+                Notes and Total Price, or the one the switch leaves — so the Grand Total
+                ends on the right edge the figures end on, and the remove column stays
+                last. The spans always add up to the header's column count. */}
             <td colSpan={spans.controls} className="px-4 py-3.5 text-left">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-3">
@@ -1082,30 +1079,21 @@ export function CustomerQuoteView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {/* The kind this quote is, named on the card. Changing it is the act Clear Draft
-                performs, so it clears the rows behind a confirmation (ADR-0021). */}
-            {draft.kind !== null && (
+            {/* The kind is taken once, in the empty state below, and is not changed from here:
+                Clear Draft is the one way back to it, so it stands whenever the draft holds
+                anything to clear — its rows, or the kind alone (ADR-0021). */}
+            {(draft.items.length > 0 || draft.kind !== null) && (
               <button
                 type="button"
-                onClick={() => onRequestKindChange?.(isServiceQuote ? 'product' : 'service')}
-                title={`This is a ${QUOTE_KIND_WORDS[quoteKind]}. Change it to a ${QUOTE_KIND_WORDS[isServiceQuote ? 'product' : 'service']} - the rows are cleared behind a confirmation.`}
-                aria-label={`Change the kind of quote: ${QUOTE_KIND_WORDS[quoteKind]}`}
-                className="inline-flex items-center gap-2 rounded-full border border-[#084091]/25 bg-[#eef4fc] px-3 py-1 text-[11px] font-semibold text-[#084091] transition-colors hover:border-[#084091]"
+                onClick={onClearDraftConfirmed}
+                className="ui-btn-secondary"
               >
-                {QUOTE_KIND_WORDS[quoteKind]}
-                <span className="font-normal text-[#084091]/70 underline">Change</span>
+                <RotateCcw className="h-3.5 w-3.5" />
+                Clear Draft
               </button>
             )}
             {draft.items.length > 0 && (
               <>
-                <button
-                  type="button"
-                  onClick={onClearDraftConfirmed}
-                  className="ui-btn-secondary"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Clear Draft
-                </button>
                 {canExport && (
                   <button
                     type="button"
@@ -1175,8 +1163,8 @@ export function CustomerQuoteView({
                 <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-slate-500">
                   A quote is one kind: the goods a customer buys, or the work you do for them.
                   Choose the table you are about to fill, and the instructions beside it are the
-                  rules of that table. Changing the kind later clears the rows behind a
-                  confirmation.
+                  rules of that table. The kind is taken once — to fill the other table, start a
+                  new quote.
                 </p>
                 <div className="mt-6 grid w-full max-w-3xl gap-4 text-left sm:grid-cols-2">
                   <KindChoice
@@ -1228,14 +1216,10 @@ export function CustomerQuoteView({
         ) : isServiceQuote ? (
           <div className="overflow-x-auto">
             <table className="ui-table-grid w-full min-w-max border-collapse text-left text-sm">
-              {/* Each width is declared in `serviceTableColumns` and stated here on the column
-                  itself, so the header and every cell beneath it take one width — and a row
-                  merged across the columns has an edge to align its figures to. */}
-              <colgroup>
-                {serviceShownColumns.map((column) => (
-                  <col key={column.key} className={column.width} />
-                ))}
-              </colgroup>
+              {/* No width is declared on the columns: the table sizes them from their content, as
+                  the Product table does, and holds only its two pickers to the floor read from
+                  the catalog — so a row beneath a Service stands each figure in the column whose
+                  header it answers to. */}
               <thead>
                 <tr className="ui-table-head">
                   {serviceShownColumns.map((column) => (
@@ -1247,6 +1231,14 @@ export function CustomerQuoteView({
                       {...(column.label === null ? { 'aria-label': 'Remove row' } : {})}
                     >
                       {column.label}
+                      {/* The two pickers hold their columns to the longest choice the catalog
+                          offers, the way the Product table's pickers do. */}
+                      {column.key === 'service' && (
+                        <PickerWidthFloor label={serviceWidthFloors.service} />
+                      )}
+                      {column.key === 'price' && (
+                        <PickerWidthFloor label={serviceWidthFloors.charge} />
+                      )}
                     </th>
                   ))}
                 </tr>
@@ -1349,13 +1341,40 @@ export function CustomerQuoteView({
                         {service ? serviceTypeLabel(service.type) : '—'}
                       </td>
 
+                      {/* The goods the work uses: one button, which adds them while the Line
+                          carries none and edits them once it does (ADR-0021). The column stands
+                          between the Type and the Price, beside the Service's own name. */}
+                      <td className="px-4 py-3 align-top text-left">
+                        <button
+                          type="button"
+                          onClick={() => setGoodsRowKey(item.rowKey)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                            (item.products ?? []).length > 0
+                              ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b] hover:border-[#2a6f3b]'
+                              : 'border-[#084091] bg-white text-[#084091] hover:bg-[#084091] hover:text-white'
+                          }`}
+                          title="Add or adjust the goods this job uses"
+                        >
+                          {(item.products ?? []).length > 0 ? (
+                            'Edit products & components'
+                          ) : (
+                            <>
+                              <Plus className="h-3 w-3" />
+                              Add products
+                            </>
+                          )}
+                        </button>
+                      </td>
+
                       {/* The price point that prices this job: one Price in Each, one Charge per
                           range otherwise, each identified by the ceiling that names it. A quote
                           that records no figure keeps the range and states no amount, in this
-                          column as on the page. */}
+                          column as on the page. A row nothing has been picked on yet is left
+                          plain: nothing is wrong with a Charge that has not been chosen, and the
+                          seller is told which Line waits when he issues the quote. */}
                       <td
                         className={`px-4 py-3 align-top text-right font-mono text-xs text-slate-700 ${
-                          row.missingCharge || row.carried !== null ? 'bg-red-50' : ''
+                          row.carried !== null ? 'bg-red-50' : ''
                         }`}
                       >
                         {row.pricePoints.length > 1 ||
@@ -1371,11 +1390,7 @@ export function CustomerQuoteView({
                               })
                             }
                             aria-label="Price"
-                            className={`w-full rounded-lg border px-2.5 py-2 text-right text-xs font-medium transition-colors focus:outline-none ${
-                              row.missingCharge
-                                ? 'border-red-500 bg-white text-red-800'
-                                : 'border-slate-300/90 bg-white text-slate-900 focus:border-[#084091] focus:ring-3 focus:ring-[#084091]/12'
-                            }`}
+                            className="w-full rounded-lg border border-slate-300/90 bg-white px-2.5 py-2 text-right text-xs font-medium text-slate-900 transition-colors focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12"
                           >
                             <option value="">-- Select charge --</option>
                             {row.pricePoints.map((point) => (
@@ -1410,16 +1425,11 @@ export function CustomerQuoteView({
                         )}
                         {item.chargeIssue === 'unit-changed' && row.carried === null && service && (
                           // A notice rather than a refusal: the row bills in the measure the
-                          // catalog states today, and a measure-charged row says for itself which
-                          // Charge it still needs (ADR-0022).
+                          // catalog states today, and a measure-charged row states in its picker
+                          // which Charge it still needs (ADR-0022).
                           <div className="mt-1 text-[11px] font-semibold text-amber-700">
                             This service bills by {UNIT_WORDS[service.unit].choice} now, so the
                             range it was sold at was dropped.
-                          </div>
-                        )}
-                        {row.missingCharge && (
-                          <div className="mt-1 text-[11px] font-semibold text-red-700">
-                            Pick the charge that prices this job.
                           </div>
                         )}
                       </td>
@@ -1474,36 +1484,12 @@ export function CustomerQuoteView({
                             onChange={(e) =>
                               updateServiceRow(item.rowKey, { note_input: e.target.value })
                             }
-                            placeholder="What the work is (optional)"
+                            placeholder="Optional"
                             aria-label="Service note"
                             className="ml-auto block w-[90%] resize-y rounded-md border border-slate-300 bg-white px-2 py-1.5 text-right text-xs leading-snug text-slate-800 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
                           />
                         </td>
                       )}
-
-                      {/* The goods the work uses: one button, which adds them while the Line
-                          carries none and edits them once it does (ADR-0021). */}
-                      <td className="px-4 py-3 align-top text-left">
-                        <button
-                          type="button"
-                          onClick={() => setGoodsRowKey(item.rowKey)}
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
-                            (item.products ?? []).length > 0
-                              ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b] hover:border-[#2a6f3b]'
-                              : 'border-[#084091] bg-white text-[#084091] hover:bg-[#084091] hover:text-white'
-                          }`}
-                          title="Add or adjust the goods this job uses"
-                        >
-                          {(item.products ?? []).length > 0 ? (
-                            'Edit products & components'
-                          ) : (
-                            <>
-                              <Plus className="h-3 w-3" />
-                              Add products
-                            </>
-                          )}
-                        </button>
-                      </td>
 
                       {serviceColumnShown('total', withoutQuantityAndNotes) && (
                         <td className="px-4 py-3 align-top text-right font-mono text-sm font-semibold tabular-nums text-[#2a6f3b]">
@@ -1528,15 +1514,13 @@ export function CustomerQuoteView({
                       </td>
                     </tr>
 
-                    {/* The goods this Service carries, printed beneath it: one merged row per
-                        Product, its Components a level smaller again (ADR-0021). */}
+                    {/* The goods this Service carries, printed beneath it: one row per Product,
+                        its Components a level smaller again (ADR-0021), each figure standing in
+                        the column whose header it answers to. */}
                     <ServiceGoodsRows
                       rows={serviceGoodsRows.get(item.rowKey) ?? []}
-                      leadingColumns={serviceMergedSpan.leading}
-                      colSpan={serviceMergedSpan.span}
-                      gridTemplateColumns={mergedServiceRowGrid({
-                        showsFigures: !withoutQuantityAndNotes,
-                      })}
+                      leadingColumns={serviceGoodsSpans.leading}
+                      nameColSpan={serviceGoodsSpans.nameSpan}
                       showsFigures={!withoutQuantityAndNotes}
                       onToggleInTotal={(goodRowKey) => toggleGoodInTotal(item.rowKey, goodRowKey)}
                     />

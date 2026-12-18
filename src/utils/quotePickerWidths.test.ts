@@ -4,8 +4,14 @@ import type {
   MetalProduct,
   ProductMaterial,
   ProductMaterialSize,
+  Service,
 } from '../types';
-import { pickerWidthFloors, productPickerLabel } from './quotePickerWidths.ts';
+import {
+  pickerWidthFloors,
+  productPickerLabel,
+  servicePickerLabel,
+  servicePickerWidthFloors,
+} from './quotePickerWidths.ts';
 
 function size(id: number, widthIn: number | null, lengthFt: number | null): ProductMaterialSize {
   return {
@@ -67,6 +73,44 @@ function color(name: string, id = 1): MetalColor {
   };
 }
 
+/** A Service as the catalog returns it; every field the floors read is stated here. */
+function service(over: Partial<Service> & Pick<Service, 'id' | 'name'>): Service {
+  return {
+    image_path: null,
+    type: 'inclusive',
+    unit: 'ea',
+    price_cents: 25_000,
+    is_available: 1,
+    sort_order: 0,
+    created_at: '',
+    charges: [],
+    ...over,
+  };
+}
+
+/** A measure-charged Service, its Charges in schedule order. */
+function measuredService(
+  id: number,
+  name: string,
+  unit: Service['unit'],
+  charges: Array<{ ceiling: number; price: number }>
+): Service {
+  return service({
+    id,
+    name,
+    unit,
+    price_cents: null,
+    charges: charges.map((charge, index) => ({
+      id: index + 1,
+      service_id: id,
+      ceiling_qty: charge.ceiling,
+      price_cents: charge.price,
+      sort_order: index,
+      created_at: '',
+    })),
+  });
+}
+
 describe("a Product's line in its picker", () => {
   it('names it, counts its Material Types and prices it from the cheapest', () => {
     expect(productPickerLabel(product('Outlets (Membrane)', [material('Membrane', 87500), material('Steel', 64000)])))
@@ -124,5 +168,46 @@ describe('what each picker asks its column for', () => {
       size: '',
       color: '',
     });
+  });
+});
+
+describe("a Service's line in its picker", () => {
+  it('names it with the one Price an Each Service charges', () => {
+    expect(servicePickerLabel(service({ id: 1, name: 'Wall Washing' }))).toBe(
+      'Wall Washing ($250.00/ea)'
+    );
+  });
+
+  it('names the least a measure-charged Service asks', () => {
+    expect(
+      servicePickerLabel(
+        measuredService(2, 'Power Wash', 'sf', [
+          { ceiling: 1000, price: 15_000 },
+          { ceiling: 1500, price: 28_000 },
+        ])
+      )
+    ).toBe('Power Wash (from $150.00)');
+  });
+});
+
+describe('what the Service table pickers ask their columns for', () => {
+  it('takes the longest choice each picker can show', () => {
+    const services = [
+      service({ id: 1, name: 'Wall Washing' }),
+      service({ id: 2, name: 'Gutter Cleaning', price_cents: 18_000 }),
+      measuredService(3, 'Power Wash', 'sf', [
+        { ceiling: 1000, price: 15_000 },
+        { ceiling: 1500, price: 28_000 },
+      ]),
+    ];
+
+    expect(servicePickerWidthFloors(services)).toEqual({
+      service: 'Gutter Cleaning ($180.00/ea)',
+      charge: '1000 – 1500 sf · $280.00',
+    });
+  });
+
+  it('asks for nothing where a picker offers nothing', () => {
+    expect(servicePickerWidthFloors([])).toEqual({ service: '', charge: '' });
   });
 });

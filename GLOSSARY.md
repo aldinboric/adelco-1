@@ -147,7 +147,7 @@ A quote under construction from the catalog, of one of two kinds: a **Product Qu
 _Avoid_: Draft order, Basket
 
 **Kind**:
-Which of the two a **Customer Quote** is: a **Product Quote** or a **Service Quote**. Taken once, in the empty state that already carries the instructions, and changed only by clearing the rows behind a confirmation; the card's badge names it, and every payload carries it, so no document is built from a guess (ADR-0021).
+Which of the two a **Customer Quote** is: a **Product Quote** or a **Service Quote**. Taken once, in the empty state that already carries the instructions, and never swapped afterwards: filling the other table means clearing the draft and starting again. Every payload carries the kind, so no document is built from a guess (ADR-0021).
 Not a **Service Type**: a **Service** holds exactly one of those, and a **Service Line** states its **Type** rather than offering it.
 _Avoid_: Mode, Type, Category
 

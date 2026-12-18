@@ -13,14 +13,15 @@ The rows stand three deep — the **Service**, the **Product** beneath it, the *
 - **One quote holding both kinds in one table** — rejected: fourteen columns, five of them shared, in exchange for a case the **Products & Components** column already covers.
 - **Two tables stacked in one quote under one footer** — rejected: it owes a rule for which table `Issue Quote` sends, and a printed document with two shapes of row for one totals bar.
 - **Two cards, "Customer Quote (Product)" and "Customer Quote (Service)"** — rejected: a parenthetical is not a name, and it reads as two documents rather than one quote of two kinds.
-- **Letting the kind change freely, keeping both drafts** — rejected: two half-filled quotes inside one draft, and `Issue` and `Export` left deciding which one they send. A draft clears behind a confirmation instead.
+- **Letting the kind change freely, keeping both drafts** — rejected: two half-filled quotes inside one draft, and `Issue` and `Export` left deciding which one they send. A draft is cleared behind a confirmation instead.
+- **A badge in the card to swap the kind in place** — rejected: a second door to the same decision, standing beside the two that already take it, and one that costs a confirmation every seller has to read to learn what the empty state already says.
 - **A Service declaring its Products, as a Product declares its Components (ADR-0005)** — rejected: it states as a fact about the offering what is a fact about one job, and it shuts the only route goods have into a **Service Quote**.
 - **A caption above every figure in a nested row** — rejected: the table's headers already name the columns those figures fall under, and repeating them per row turns one line item into a form to be filled in.
 - **Billing a Product under an All-inclusive Service by default** — rejected: that amount already covers the products, so the default charges the customer for them twice; which way the default falls is a property of the **Service Type**, not of the seller's memory.
 
 ## Consequences
 
-- `QuoteDraftState` carries the kind, and a draft begins holding none, so the empty state's two buttons are what start one. A badge in the card names the kind, and changing it clears the rows behind a confirmation — the act `Clear Draft` already performs, never a silent loss.
+- `QuoteDraftState` carries the kind, and a draft begins holding none, so the empty state's two buttons are what start one. Nothing in the card swaps the kind afterwards: `Clear Draft` is the way back to that empty state, so it stands whenever the draft holds a kind or a row, and choosing the wrong table costs a restart rather than a silent loss.
 - A **Service Line**'s `Type` column states rather than offers: a **Service** holds exactly one **Service Type** (ADR-0019), so there is nothing on the row to choose.
 - `Include in Price` reaches a second level: a **Product** under a **Service** carries it, and a **Component** of a **Product** that is out of the price is locked out of it, since a cost can be inside only one amount at a time.
 - `MAX_QUOTE_ITEMS` counts every row the document prints, nested ones included: the limit bounds the document, and a nested row prints like any other.

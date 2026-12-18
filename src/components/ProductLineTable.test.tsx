@@ -251,13 +251,36 @@ describe('the Product table, drawn from props alone', () => {
       'Product',
       'Material Type',
       'Size',
-      'Components',
       'Color',
+      'Components',
       'Quantity',
       'Notes',
       'Total Price',
       '',
     ]);
+  });
+
+  it('stands the Components column after Color, on the rows as in the header', () => {
+    const { container } = renderTable();
+
+    // The Product row: the Color picker in the fifth column, the Components control in the
+    // sixth — each cell under the header it answers to.
+    const productRow = container.querySelector('tbody tr')!;
+    const cells = Array.from(productRow.children);
+    const colorCell = screen.getAllByRole('combobox')[3].closest('td')!;
+    const componentsCell = screen
+      .getByRole('button', { name: /component added|add components/i })
+      .closest('td')!;
+    expect(cells.indexOf(colorCell)).toBe(4);
+    expect(cells.indexOf(componentsCell)).toBe(5);
+
+    // The Component row beneath it: its Color picker in the fifth column, and the dash that
+    // says a part carries no Components of its own in the sixth.
+    const partRow = container.querySelectorAll('tbody tr')[1];
+    const partCells = Array.from(partRow.children);
+    expect(partCells).toHaveLength(cells.length);
+    expect(partCells[4].querySelector('select')).not.toBeNull();
+    expect(partCells[5].getAttribute('title')).toContain('one level deep');
   });
 
   it('leaves Quantity, Notes and Total Price out when the quote records neither', () => {
@@ -268,8 +291,8 @@ describe('the Product table, drawn from props alone', () => {
       'Product',
       'Material Type',
       'Size',
-      'Components',
       'Color',
+      'Components',
       '',
     ]);
   });
@@ -366,5 +389,23 @@ describe('the Product table, drawn from props alone', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Remove line item' })[0]);
 
     expect(props.onRemoveRow).toHaveBeenCalledWith('row-fascia');
+  });
+
+  it('draws no outer edge of its own unless a window asks for one', () => {
+    // The card draws the edge around itself, so its table stays open; a window draws the edge
+    // around the table instead, the way the Components window draws its own table's edge.
+    const open = renderTable();
+    const openWrapper = open.container.querySelector('table')!.parentElement!;
+    expect(openWrapper).toHaveClass('overflow-x-auto');
+    expect(openWrapper).not.toHaveClass('border');
+
+    const framed = renderTable({ framed: true });
+    const framedWrapper = framed.container.querySelector('table')!.parentElement!;
+    expect(framedWrapper).toHaveClass(
+      'overflow-x-auto',
+      'rounded-xl',
+      'border',
+      'border-slate-200/90'
+    );
   });
 });

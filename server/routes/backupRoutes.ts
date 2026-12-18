@@ -7,6 +7,7 @@ import os from 'os';
 import path from 'path';
 import { todayIsoDate } from '../../shared/format.ts';
 import {
+  endAllSessions,
   ensureInitialAdminUser,
   isVerifiablePasswordHash,
   requireAdmin,
@@ -438,6 +439,13 @@ export function createBackupRouter(): Router {
 
       reloadDb();
       ensureInitialAdminUser();
+      // The archive carries the sessions it was taken with, so a cookie revoked since would be
+      // valid again the moment the file landed. Nobody stays signed in — and this is a synchronous
+      // call in the same tick as the reload above, so no request can slip between the swap and the
+      // clear. The failure path above keeps the seller's own sessions, because it keeps the
+      // seller's own database.
+      endAllSessions();
+
       res.json({ restored: true });
     }
   );

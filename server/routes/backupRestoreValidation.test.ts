@@ -174,8 +174,8 @@ describe('POST /api/backup/restore validation', () => {
     expect(await login('admin', 'admin')).toBeTruthy();
   });
 
-  // Kept last: it is the one case whose archive lands, and it leaves the app signed in as the
-  // account the archive carries rather than the one the harness made.
+  // Kept last: it is the one case whose archive lands, and it leaves nobody signed in — the
+  // account the archive carries is signed in to from here, with the password it carried.
   it('accepts an archive whose administrator carries a legacy salt:hex hash', async () => {
     const cookie = await login('admin', 'admin');
     const zip = await backupZip(cookie);

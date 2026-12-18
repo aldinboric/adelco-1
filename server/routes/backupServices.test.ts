@@ -226,11 +226,13 @@ describe('restoring an archive that carries Services', () => {
     const restored = await restore(cookie, zip);
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
 
-    const rows = await services(cookie);
+    // A restore signs everybody out, so every read below is made with a session made after it.
+    const afterRestore = await login('admin', 'admin');
+    const rows = await services(afterRestore);
     const back = rows.find((row) => row.name === 'Pressure Washing');
     expect(back?.image_path).toBe(photoPath);
 
-    const served = await apiBuffer(`/images/${photoPath}`, cookie);
+    const served = await apiBuffer(`/images/${photoPath}`, afterRestore);
     expect(served.status).toBe(200);
     expect(Buffer.compare(served.buf, stored!)).toBe(0);
   });
@@ -393,17 +395,19 @@ describe('restoring an archive that carries Services', () => {
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
 
     // Every Service back as saved — their Charges in the order they were written, their
-    // photos with them — and the two written after the archive gone.
-    expect(await services(cookie)).toEqual(saved.services);
-    const served = await apiBuffer(`/images/${photoPath}`, cookie);
+    // photos with them — and the two written after the archive gone. Read with a session made
+    // after the restore, which signed the one that ran it out like every other.
+    const afterRestore = await login('admin', 'admin');
+    expect(await services(afterRestore)).toEqual(saved.services);
+    const served = await apiBuffer(`/images/${photoPath}`, afterRestore);
     expect(served.status).toBe(200);
     expect(Buffer.compare(served.buf, stored!)).toBe(0);
 
     // The Products card, the Colors it sells and the quote already issued: untouched, field by
     // field, since nothing about a restore reads a Service.
-    expect(await colors(cookie)).toEqual(saved.colors);
-    expect((await api('/products', { cookie })).body).toEqual(saved.products);
-    expect((await api(`/quotes/${quoteId}`, { cookie })).body).toEqual(saved.quote);
+    expect(await colors(afterRestore)).toEqual(saved.colors);
+    expect((await api('/products', { cookie: afterRestore })).body).toEqual(saved.products);
+    expect((await api(`/quotes/${quoteId}`, { cookie: afterRestore })).body).toEqual(saved.quote);
   });
 
   it('restores an archive whose Charges table is empty, and reads those Services as Previews', async () => {
@@ -431,7 +435,8 @@ describe('restoring an archive that carries Services', () => {
     const restored = await restore(cookie, noCharges);
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
 
-    const rows = await services(cookie);
+    const afterRestore = await login('admin', 'admin');
+    const rows = await services(afterRestore);
     const back = rows.find((row) => row.id === skylight.id);
     expect(back?.charges).toEqual([]);
     expect(back?.price_cents).toBeNull();
@@ -460,7 +465,8 @@ describe('restoring an archive that carries Services', () => {
     const restored = await restore(cookie, earlyArchive);
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
 
-    const rows = await services(cookie);
+    const afterRestore = await login('admin', 'admin');
+    const rows = await services(afterRestore);
     expect(rows.find((row) => row.id === cleanup.id)?.charges).toEqual([]);
   });
 
@@ -494,9 +500,10 @@ describe('restoring an archive that carries Services', () => {
     // table copied whole.
     expect(schemaSnapshot(getDb())).toEqual(archived);
 
-    // The session that was signed in when the file was swapped reads the restored catalog at
-    // once: there is nothing to restart but the database handle.
-    const rows = await services(cookie);
+    // A session made after the swap reads the restored catalog at once: there is nothing to
+    // restart but the database handle.
+    const afterRestore = await login('admin', 'admin');
+    const rows = await services(afterRestore);
     expect(rows.find((row) => row.id === pressureWashing.id)?.name).toBe('Pressure Washing');
   });
 });

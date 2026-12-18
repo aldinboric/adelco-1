@@ -359,10 +359,12 @@ describe('POST /api/backup/restore atomicity', () => {
 
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
     expect(restored.body).toEqual({ restored: true });
-    expect(await colorNames(cookie)).not.toContain('Written After Backup');
-    const archivedPhoto = await apiBuffer(`/images/${archived.imagePath}`, cookie);
+    // A restore signs every session out, so what follows is read with a session made after it.
+    const afterRestore = await login('admin', 'admin');
+    expect(await colorNames(afterRestore)).not.toContain('Written After Backup');
+    const archivedPhoto = await apiBuffer(`/images/${archived.imagePath}`, afterRestore);
     expect(archivedPhoto.status).toBe(200);
-    const laterPhoto = await apiBuffer(`/images/${later.imagePath}`, cookie);
+    const laterPhoto = await apiBuffer(`/images/${later.imagePath}`, afterRestore);
     expect(laterPhoto.status).toBe(404);
     expect(leftovers()).toEqual([]);
   });
@@ -382,7 +384,9 @@ describe('POST /api/backup/restore atomicity', () => {
     expect(restored.body).toEqual({ restored: true });
     expect(fs.existsSync(IMAGES), 'the photo folder the catalog writes into').toBe(true);
     expect([...storedPhotos().keys()]).toEqual([]);
-    const laterPhoto = await apiBuffer(`/images/${later.imagePath}`, cookie);
+    // Signed out with the swap, so the photo is asked for with a session made after it.
+    const afterRestore = await login('admin', 'admin');
+    const laterPhoto = await apiBuffer(`/images/${later.imagePath}`, afterRestore);
     expect(laterPhoto.status).toBe(404);
     expect(leftovers()).toEqual([]);
   });

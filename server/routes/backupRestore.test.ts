@@ -1,9 +1,10 @@
 // Integration test for restoring a backup over the live database.
 //
-// Restoring replaces the file the app is running on, so the two things that matter are that a
-// failed swap leaves the catalog the seller already had, and that a successful one brings the
-// archived catalog back. Both are read through the real catalog route, because "the database is
-// still there" only counts if the running app can still answer from it.
+// Restoring replaces the file the app is running on, so the things that matter are that a failed
+// swap leaves the catalog the seller already had, that a successful one brings the archived
+// catalog back, and that it leaves nobody signed in on a session the archive happened to carry.
+// Each is read through the real catalog route, because "the database is still there" only counts
+// if the running app can still answer from it.
 
 import fs from 'fs';
 import path from 'path';
@@ -115,9 +116,58 @@ describe('POST /api/backup/restore', () => {
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
     expect(restored.body.restored).toBe(true);
 
-    const names = await colorNames(cookie);
+    // The restore signed the session that ran it out, like every other, so the catalog it brought
+    // back is read with a session made after it.
+    const names = await colorNames(await login('admin', 'admin'));
     expect(names).toContain('Kept In Backup');
     expect(names).not.toContain('Written After Backup');
+  });
+
+  // The archive is a copy of the whole database, `user_sessions` with it, so a cookie revoked
+  // after the archive was taken — signed out here, but the same for a password reset or a
+  // deactivated account — is a row the archive still holds. A restore that left the table alone
+  // would hand it back valid.
+  it('leaves nobody signed in on a session the archive carried', async () => {
+    const carried = await login('admin', 'admin');
+    const kept = await api('/colors', {
+      method: 'POST',
+      cookie: carried,
+      body: { name: 'Read With The New Cookie', hex_code: '#555555' },
+    });
+    expect(kept.status).toBe(201);
+    const zip = await backupZip(carried);
+
+    const out = await api('/auth/logout', { method: 'POST', cookie: carried });
+    expect(out.status, JSON.stringify(out.body)).toBe(200);
+    expect(
+      (await api('/auth/me', { cookie: carried })).status,
+      'the cookie, signed out before the restore'
+    ).toBe(401);
+
+    // A restore is a request like any other and it needs a session of its own. This one was made
+    // after the archive was taken, so the archive holds no row of it at all — it dies with the
+    // swap, and the session that ran the restore is not kept either.
+    const restorer = await login('admin', 'admin');
+    const restored = await restore(restorer, zip);
+    expect(restored.status, JSON.stringify(restored.body)).toBe(200);
+    expect(restored.body.restored).toBe(true);
+
+    expect(
+      (await api('/auth/me', { cookie: carried })).status,
+      'the cookie the archive carried'
+    ).toBe(401);
+    expect(
+      (await api('/auth/me', { cookie: restorer })).status,
+      'the cookie that ran the restore'
+    ).toBe(401);
+
+    // The password the archive was taken with still opens the door, and the new cookie reads the
+    // catalog the restore brought back.
+    const afterRestore = await login('admin', 'admin');
+    const me = await api('/auth/me', { cookie: afterRestore });
+    expect(me.status, JSON.stringify(me.body)).toBe(200);
+    expect(me.body.user.username).toBe('admin');
+    expect(await colorNames(afterRestore)).toContain('Read With The New Cookie');
   });
 });
 

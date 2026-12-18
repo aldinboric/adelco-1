@@ -266,6 +266,18 @@ export function revokeUserSessions(userId: number, exceptRawToken?: string): voi
   }
 }
 
+/**
+ * Every session at once — the one ending that is not about who signed out. A restore replaces the
+ * whole database, this table with it, so the sessions the archive was taken with would come back
+ * with it: every cookie revoked since — signed out, reset, deactivated — valid again the moment the
+ * file landed. None is spared, not the request's own either: the archive's user ids can be numbered
+ * otherwise, so a cookie carried across the swap would bind to the wrong account. The owner signs
+ * in with the password as it stood when the archive was taken.
+ */
+export function endAllSessions(): void {
+  getDb().prepare('DELETE FROM user_sessions').run();
+}
+
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
   if (!cookieHeader) return {};
   const out: Record<string, string> = {};

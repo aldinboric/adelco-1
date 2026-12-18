@@ -18,13 +18,16 @@ import {
   documentInsets,
   documentNestedLevels,
   documentPage,
+  documentRules,
   documentSizes,
   documentTable,
   documentTotalsBar,
+  nestedLevelInk,
+  nestedLevelTint,
   nestedRowHeight,
 } from '../shared/documentStyle.ts';
 import { createDocument } from './pdfDocument.ts';
-import { pageCount, paintedRects, printedText, runsBelow, textRuns } from './testPdfText.ts';
+import { pageCount, paintedRects, printedText, horizontalRules, rectFills, runsBelow, strokePaths, textRuns } from './testPdfText.ts';
 
 /** One Service Line, as the archive holds one: a Service, its Type, and its amount. */
 function serviceLine(over: Partial<ExportServiceQuoteItem> = {}): ExportServiceQuoteItem {
@@ -77,6 +80,8 @@ function good(over: Partial<ExportServiceQuoteItem> = {}): ExportServiceQuoteIte
     length_ft: 10,
     color_name: 'Charcoal',
     color_hex: '#36414C',
+    // The Price per Unit the stack prints under the spec: $5.00 the foot.
+    product_price_per_lf_cents: 500,
     ...over,
   };
 }
@@ -99,6 +104,45 @@ function serviceWithGoods(
     ...Array.from({ length: pieces }, (_, index) => good({ product_name: nameOf(index) })),
   ];
 }
+
+/**
+ * The x of every column boundary, read back from the head's dividers: the verticals the head
+ * band strokes are exactly the head's height, and no other vertical in the table is. Seven
+ * edges for six columns — the two margins and the five boundaries between them.
+ */
+const columnEdges = (pdf: Buffer): number[] => {
+  const xs = new Set<number>();
+  for (const path of strokePaths(pdf)[0]) {
+    for (let i = 1; i < path.length; i++) {
+      const [x1, y1] = path[i - 1];
+      const [x2, y2] = path[i];
+      if (Math.abs(x1 - x2) < 0.01 && Math.abs(Math.abs(y2 - y1) - documentTable.headHeight) < 0.01) {
+        xs.add(x1);
+      }
+    }
+  }
+  return [...xs].sort((a, b) => a - b);
+};
+
+/**
+ * The payload the Service-column fitting tests share: a Service whose own name is short but
+ * which carries a long note (so the Notes column is wide and has room to give), and a Product
+ * beneath it whose name with its Color is the widest image+text in the Service column.
+ */
+const FITTING_NOTE = 'Zebra crossing markings along the northern kerb and the eastern driveway';
+const fittingService = (): ExportServiceQuoteItem =>
+  serviceLine({
+    product_name: 'Gutter Cleaning',
+    service_type: 'labor',
+    unit: 'wh',
+    service_price_cents: 34_000,
+    service_range: '3 – 4 wh',
+    quantity: 2,
+    line_total_cents: 68_000,
+    note: FITTING_NOTE,
+  });
+const fittingGood = (): ExportServiceQuoteItem =>
+  good({ product_name: 'Soffit (Vented)', color_name: 'Bright White' });
 
 describe('a Service Quote’s document', () => {
   it('heads its table with the six columns a Service Line answers to', async () => {
@@ -284,32 +328,81 @@ describe('a Service Quote’s document', () => {
           serviceLine({ product_name: 'Fascia Install' }),
           // A fascia the work uses, carried inside the amount, and the brackets it comes with.
           good(),
-          good({ product_name: 'Brackets', unit: 'qty', quantity: 6, line_total_cents: 750, depth: 2 }),
+          good({
+            product_name: 'Brackets',
+            unit: 'qty',
+            quantity: 6,
+            line_total_cents: 750,
+            depth: 2,
+            product_price_per_lf_cents: 125,
+          }),
         ],
       })
     );
     const runs = textRuns(pdf).flat();
     const serviceName = runs.find((run) => run.text === 'Fascia Install')!;
-    const goodName = runs.find((run) => run.text === 'Fascia')!;
-    const partName = runs.find((run) => run.text === 'Brackets')!;
+    // A good's title is its name with its Color after a middle dot — no swatch of its own.
+    const goodName = runs.find((run) => run.text === 'Fascia · Charcoal')!;
+    const partName = runs.find((run) => run.text === 'Brackets · Charcoal')!;
 
-    // The three levels of 100%, 85% and 70% the ticket asks for: the only thing carrying the
-    // hierarchy, since no
-    // level below the first has a column of its own.
+    // The three levels of 100%, 90% and 80% the ticket asks for: the size step carries the
+    // hierarchy, since no level below the first has a column of its own.
     expect(serviceName.size).toBeCloseTo(documentSizes.quoteLineName, 2);
-    expect(goodName.size).toBeCloseTo(documentSizes.quoteLineName * 0.85, 2);
-    expect(partName.size).toBeCloseTo(documentSizes.quoteLineName * 0.7, 2);
-    // Drawn under the Service's row, each level indented past the one above it.
+    expect(goodName.size).toBeCloseTo(documentSizes.quoteLineName * 0.9, 2);
+    expect(partName.size).toBeCloseTo(documentSizes.quoteLineName * 0.8, 2);
+    // Drawn under the Service's row, each level set a step smaller than the one above it.
     expect(goodName.y).toBeLessThan(serviceName.y);
     expect(partName.y).toBeLessThan(goodName.y);
-    expect(partName.x).toBeGreaterThan(goodName.x);
 
-    // Each good states what was chosen: its spec, its Color, its count and its amount.
+    // Each good states what was chosen: its spec under its name, its Price per Unit under that,
+    // its count and its amount.
     const page = printedText(pdf).join('\n');
     expect(page).toContain('Aluminum');
-    expect(page).toContain('Charcoal');
+    expect(page).toContain('($5.00/lf)');
+    expect(page).toContain('($1.25/pc)');
     expect(page).toContain('12 lf');
     expect(page).toContain('6 pcs');
+    // The spec prints under the name it describes, one line below it, and the stack's lines are
+    // centred one under another on the one axis the row shares.
+    const probe = createDocument();
+    const centreOf = (run: { text: string; family: string; size: number; x: number }): number => {
+      probe.font(run.family).fontSize(run.size);
+      return run.x + probe.widthOfString(run.text) / 2;
+    };
+    const goodSpec = runs.find(
+      (run) =>
+        run.text === 'Aluminum (26 ga 5" x 10\')' &&
+        Math.abs(run.size - documentSizes.quoteLineDetail * 0.9) < 0.01
+    )!;
+    expect(goodSpec, 'the good’s spec under its name').toBeDefined();
+    expect(goodSpec.y).toBeLessThan(goodName.y);
+    expect(centreOf(goodSpec)).toBeCloseTo(centreOf(goodName), 1);
+    const goodPrice = runs.find((run) => run.text === '($5.00/lf)')!;
+    expect(centreOf(goodPrice)).toBeCloseTo(centreOf(goodName), 1);
+    // Both goods draw their Photo tile on the one edge the Service's own tile stands on, a
+    // fifth smaller than their level's scale alone sets: 32pt at 90% and again by tileScale,
+    // then at 80%.
+    const tiles = paintedRects(pdf)
+      .flat()
+      .filter((rect) => rect.stroked && Math.abs(rect.w - rect.h) < 0.01);
+    const serviceTile = tiles.find(
+      (rect) => Math.abs(rect.w - documentTable.thumbnail.width) < 0.01
+    );
+    const goodTile = tiles.find(
+      (rect) =>
+        Math.abs(rect.w - documentTable.thumbnail.width * 0.9 * documentNestedLevels.tileScale) <
+        0.01
+    );
+    const partTile = tiles.find(
+      (rect) =>
+        Math.abs(rect.w - documentTable.thumbnail.width * 0.8 * documentNestedLevels.tileScale) <
+        0.01
+    );
+    expect(serviceTile, 'the Service’s tile').toBeDefined();
+    expect(goodTile, 'the good’s tile').toBeDefined();
+    expect(partTile, 'the part’s tile').toBeDefined();
+    expect(goodTile!.x).toBeCloseTo(serviceTile!.x, 2);
+    expect(partTile!.x).toBeCloseTo(serviceTile!.x, 2);
     // The bar counts the one Service, and still states the footage and pieces supplied under
     // it — 120 lf of fascia beside the work, never added to the Each it was done in.
     expect(page).toContain('1 item(s)');
@@ -319,6 +412,238 @@ describe('a Service Quote’s document', () => {
     expect(runs.filter((run) => run.text === 'incl.')).toHaveLength(2);
     // The block carries no caption of its own: the table's six headers are the only ones.
     expect(page.match(/Price/g) ?? []).toHaveLength(2); // `Price` under `Total Price`, and that is all.
+  });
+
+  it('lights a Component’s row above the Product row it belongs to, in tint and in ink', async () => {
+    // A Service with a Product beneath it and a Component beneath that. The Product keeps the
+    // block's own tint and inks; the Component's row wears the tint 30% lighter and its inks
+    // one step lighter, so the two levels part cleanly inside the one field — a separation
+    // the size step alone cannot give, both rows being read at a glance as belonging to the
+    // one block.
+    const pdf = await buildServiceQuotePdf(
+      quote({
+        // $250.00 of work with a $7.50 extra sold on top: $257.50, by hand.
+        total_cents: 25_750,
+        items: [
+          serviceLine({ product_name: 'Fascia Install' }),
+          good({ product_name: 'Fascia' }),
+          good({
+            product_name: 'Brackets',
+            depth: 2,
+            quantity: 6,
+            line_total_cents: 750,
+            in_total: 1,
+            material_type: 'Cedar',
+            color_name: null,
+            color_hex: null,
+            product_price_per_lf_cents: 125,
+          }),
+        ],
+      })
+    );
+
+    // The block still paints its one field in its own tint, and the Component's band is
+    // painted over it 30% lighter — both read back from the produced bytes.
+    const fills = rectFills(pdf).flat();
+    expect(fills).toContain(documentColours.componentTint.toUpperCase());
+    expect(fills).toContain(nestedLevelTint(2));
+
+    // The band itself: from the accent's inner edge to just inside the frame's right rule, as
+    // tall as the Component's three-line row — and only one such band, the Product's row
+    // painting none of its own.
+    const bandW = contentWidth() - documentComponentBlock.accentWidth - documentRules.hairline / 2;
+    const bands = paintedRects(pdf)
+      .flat()
+      .filter(
+        (rect) => Math.abs(rect.w - bandW) < 0.01 && Math.abs(rect.h - nestedRowHeight(2, 3)) < 0.01
+      );
+    expect(bands).toHaveLength(1);
+    expect(bands[0].x).toBeCloseTo(documentPage.margin + documentComponentBlock.accentWidth, 2);
+
+    // Every word of the Component's row prints one step lighter than the Product row's above
+    // it — the name, the spec, the Price per Unit, the count and the amount — while the
+    // Product's row reads exactly as it always has.
+    const runs = textRuns(pdf).flat();
+    const inkOf = (text: string): string | undefined => runs.find((run) => run.text === text)?.ink;
+    expect(inkOf('Fascia · Charcoal')).toBe(documentColours.textDark);
+    expect(inkOf('Brackets')).toBe(nestedLevelInk(documentColours.textDark, 2));
+    expect(inkOf('Aluminum (26 ga 5" x 10\')')).toBe(documentColours.brandBlue);
+    expect(inkOf('Cedar (26 ga 5" x 10\')')).toBe(nestedLevelInk(documentColours.brandBlue, 2));
+    expect(inkOf('($5.00/lf)')).toBe(documentColours.textMuted);
+    expect(inkOf('($1.25/lf)')).toBe(nestedLevelInk(documentColours.textMuted, 2));
+    // The count each row asks for: a good billed by the foot asks for none, so both print the
+    // dash — the Product's in the block's own ink, the Component's one step lighter, in the
+    // order the rows are drawn.
+    const dashes = runs.filter((run) => run.text === '—');
+    expect(dashes.map((run) => run.ink)).toEqual([
+      documentColours.textDark,
+      nestedLevelInk(documentColours.textDark, 2),
+    ]);
+    expect(inkOf('incl.')).toBe(documentColours.textMuted);
+    expect(inkOf('$7.50')).toBe(nestedLevelInk(documentColours.brandGreen, 2));
+  });
+
+  it('fits the Service column to the widest image+text printed in it, a good’s included', async () => {
+    // The Service's own name is short; the Product beneath it carries the widest image+text in
+    // the column. The column grows to hold the good's stack whole — no ellipsis, never into
+    // the Price column — and the stack centres on the one axis the Service's text is centred on.
+    const pdf = await buildServiceQuotePdf(
+      quote({ total_cents: 74_000, items: [fittingService(), fittingGood()] })
+    );
+    const edges = columnEdges(pdf);
+    expect(edges).toHaveLength(7);
+    const serviceLeft = edges[1];
+    const serviceRight = edges[2];
+    const runs = textRuns(pdf)[0];
+    const doc = createDocument();
+    const widthOf = (run: { text: string; family: string; size: number }): number => {
+      doc.font(run.family).fontSize(run.size);
+      return doc.widthOfString(run.text);
+    };
+    const centreOf = (run: { text: string; family: string; size: number; x: number }): number =>
+      run.x + widthOf(run) / 2;
+
+    // The good's whole name prints — no ellipsised cut — so the column grew to hold it.
+    const goodName = runs.find((run) => run.text === 'Soffit (Vented) · Bright White')!;
+    expect(goodName, 'the good’s whole name').toBeDefined();
+    const serviceName = runs.find((run) => run.text === 'Gutter Cleaning')!;
+
+    // The stack stays inside the Service column, never into the Price column…
+    expect(goodName.x).toBeGreaterThanOrEqual(serviceLeft - 0.01);
+    expect(goodName.x + widthOf(goodName)).toBeLessThanOrEqual(serviceRight + 0.01);
+    // …and centres on the one axis the Service's own text is centred on.
+    expect(centreOf(goodName)).toBeCloseTo(centreOf(serviceName), 1);
+  });
+
+  it('funds the Service column’s growth moderately: Notes gives 35%, the rest proportionally', async () => {
+    // The same Service with its long note, without and with the wide good beneath it. The good
+    // asks the Service column for more room than the fit gave it, and the difference is funded
+    // the way the document asks: Notes gives 35% of it, the remaining columns the rest.
+    const base = columnEdges(
+      await buildServiceQuotePdf(quote({ total_cents: 74_000, items: [fittingService()] }))
+    );
+    const wide = columnEdges(
+      await buildServiceQuotePdf(quote({ total_cents: 74_000, items: [fittingService(), fittingGood()] }))
+    );
+    const widths = (edges: number[]): number[] => edges.slice(1).map((x, i) => x - edges[i]);
+    const baseW = widths(base);
+    const wideW = widths(wide);
+    const delta = wideW[1] - baseW[1];
+    expect(delta, 'the room the good asks for').toBeGreaterThan(0);
+    // Notes gives exactly 35% of the difference…
+    const notesGive = baseW[4] - wideW[4];
+    expect(notesGive).toBeCloseTo(delta * 0.35, 2);
+    // …and the remaining columns fund the rest between them, each above its own floor.
+    const othersGive =
+      baseW[0] - wideW[0] + (baseW[2] - wideW[2]) + (baseW[3] - wideW[3]) + (baseW[5] - wideW[5]);
+    expect(othersGive).toBeCloseTo(delta - notesGive, 2);
+    expect(wideW[0]).toBeGreaterThanOrEqual(24 - 0.01);
+    expect(wideW[2]).toBeGreaterThanOrEqual(64 - 0.01);
+    expect(wideW[3]).toBeGreaterThanOrEqual(52 - 0.01);
+    expect(wideW[5]).toBeGreaterThanOrEqual(61 - 0.01);
+    // The table still ends exactly on the right margin.
+    expect(wide[6]).toBeCloseTo(documentPage.width - documentPage.margin, 2);
+  });
+
+  it('re-wraps the note into the narrower Notes column when Notes funds the Service column', async () => {
+    // The wide good asks the Service column for room and Notes gives part of it, so the note
+    // must re-wrap into the narrower column: every word still prints, and no line leaves it.
+    const pdf = await buildServiceQuotePdf(
+      quote({ total_cents: 74_000, items: [fittingService(), fittingGood()] })
+    );
+    const edges = columnEdges(pdf);
+    const notesLeft = edges[4];
+    const notesRight = edges[5];
+    const words = ['Zebra', 'crossing', 'markings', 'along', 'northern', 'kerb', 'eastern', 'driveway'];
+    const page = printedText(pdf).join('\n');
+    for (const word of words) expect(page).toContain(word);
+    const doc = createDocument();
+    const noteRuns = textRuns(pdf)[0].filter((run) => words.some((word) => run.text.includes(word)));
+    expect(noteRuns.length).toBeGreaterThan(1);
+    for (const run of noteRuns) {
+      doc.font(run.family).fontSize(run.size);
+      const right = run.x + doc.widthOfString(run.text);
+      expect(run.x).toBeGreaterThanOrEqual(notesLeft - 0.01);
+      expect(right).toBeLessThanOrEqual(notesRight + 0.01);
+    }
+  });
+
+  it('centres a good’s stack on the Service text’s axis, its tile on the Service tile’s edge', async () => {
+    // A good whose title is narrow enough to centre on the Service text's axis without reaching
+    // its tile: the stack lands exactly under the Service's name and Type, and its Photo stands
+    // where the Service's Photo stands, a fifth smaller than its level's scale alone sets.
+    const pdf = await buildServiceQuotePdf(
+      quote({
+        items: [
+          serviceLine({ product_name: 'Fascia Install' }),
+          good({
+            material_type: null,
+            width_in: null,
+            gauge: null,
+            length_ft: null,
+            product_price_per_lf_cents: null,
+          }),
+        ],
+      })
+    );
+    const runs = textRuns(pdf)[0];
+    const probe = createDocument();
+    const centreOf = (run: { text: string; family: string; size: number; x: number }): number => {
+      probe.font(run.family).fontSize(run.size);
+      return run.x + probe.widthOfString(run.text) / 2;
+    };
+    const serviceName = runs.find((run) => run.text === 'Fascia Install')!;
+    const serviceType = runs.find((run) => run.text === 'All-inclusive')!;
+    const goodTitle = runs.find((run) => run.text === 'Fascia · Charcoal')!;
+    // The Service's own two lines share one centre; the good's title lands on it exactly.
+    expect(centreOf(serviceType)).toBeCloseTo(centreOf(serviceName), 1);
+    expect(centreOf(goodTitle)).toBeCloseTo(centreOf(serviceName), 1);
+
+    const tiles = paintedRects(pdf)[0].filter(
+      (rect) => rect.stroked && Math.abs(rect.w - rect.h) < 0.01
+    );
+    const serviceTile = tiles.find(
+      (rect) => Math.abs(rect.w - documentTable.thumbnail.width) < 0.01
+    )!;
+    const goodTile = tiles.find(
+      (rect) =>
+        Math.abs(rect.w - documentTable.thumbnail.width * 0.9 * documentNestedLevels.tileScale) <
+        0.01
+    )!;
+    expect(goodTile, 'the good’s tile').toBeDefined();
+    expect(goodTile.x).toBeCloseTo(serviceTile.x, 2);
+  });
+
+  it('parts the goods with a dashed rule only where a Product’s Components begin', async () => {
+    // Two Products, then two Components beneath the second, then a third Product: read top to
+    // bottom, the rules between the rows are solid between two Products, dashed where the
+    // Components begin, solid between two Components, and solid again where the next Product
+    // begins — that parting separates two Products' groups, not a Product from its own parts.
+    const pdf = await buildServiceQuotePdf(
+      quote({
+        items: [
+          serviceLine({ product_name: 'Fascia Install' }),
+          good({ product_name: 'Fascia' }),
+          good({ product_name: 'Soffit' }),
+          good({ product_name: 'Brackets', depth: 2 }),
+          good({ product_name: 'Hangers', depth: 2 }),
+          good({ product_name: 'End Caps' }),
+        ],
+      })
+    );
+    // The block's own rules run from the brand accent's inner edge to the table's right edge;
+    // no other rule on the page keeps those two ends.
+    const left = documentPage.margin + documentComponentBlock.accentWidth;
+    const right = documentPage.width - documentPage.margin;
+    const rules = horizontalRules(pdf)[0].filter(
+      (rule) => Math.abs(rule.x0 - left) < 0.01 && Math.abs(rule.x1 - right) < 0.01
+    );
+    expect(rules).toHaveLength(4);
+    expect(rules.map((rule) => rule.dash)).toEqual([null, [2, 2], null, null]);
+    // Each rule sits below the one above it, in the order the goods print.
+    for (let i = 1; i < rules.length; i++) {
+      expect(rules[i].y).toBeGreaterThan(rules[i - 1].y);
+    }
   });
 
   it('breaks the goods beneath a Service across pages rather than off the paper', async () => {
@@ -344,10 +669,10 @@ describe('a Service Quote’s document', () => {
     }
   });
 
-  it('wraps a long name inside its own band, off its Color and off the good below it', async () => {
-    // A Product's name is legal up to 120 characters. The row is measured from what it prints:
-    // the name wraps in a band that ends where its Color begins, and the row grows to hold the
-    // spec beneath it — so no word of it can land on the Color, and the next good starts below.
+  it('ellipsises a long name inside its own band, off the good below it', async () => {
+    // A Product's name is legal up to 120 characters. The title — the name with its Color after
+    // a middle dot — is one ellipsised line inside the band beside the tile, so no word of it
+    // can land on the good below, and the spec prints whole on the line under it.
     const longName =
       'Pressure-Treated Cedar Raised Garden Bed Kit With Corner Brackets And Liner And A Great Many Other Words, All Told Whole';
     const secondName =
@@ -365,8 +690,8 @@ describe('a Service Quote’s document', () => {
       })
     );
 
-    // No two runs of text share a point on the page: not the name and the Color beside it, not
-    // its spec and the good below it. Measured in the face and size each run was drawn in.
+    // No two runs of text share a point on the page: not the title and its spec, not the spec
+    // and the good below it. Measured in the face and size each run was drawn in.
     const probe = createDocument();
     textRuns(pdf).forEach((runs, page) => {
       const boxes = runs.map((run) => {
@@ -391,24 +716,27 @@ describe('a Service Quote’s document', () => {
       }
     });
 
-    // Each good's spec prints whole, under its own name and above the good that follows it: the
-    // row grew to hold it rather than letting it run onto the next row. Both names open on the
-    // same word, so the first line of each is the run that says which good is which.
+    // Each good's title is cut to one line — shorter than the 120 characters it was dealt — and
+    // its spec prints whole under it, above the good that follows. Both titles open on the same
+    // word, so the first line of each is the run that says which good is which.
     const firstPage = textRuns(pdf)[0];
     const firstLines = firstPage.filter((run) => run.text.startsWith('Pressure-Treated'));
     const specs = firstPage.filter((run) => run.text === 'Cedar (26 ga 5" x 10\')');
     expect(firstLines).toHaveLength(2);
     expect(specs).toHaveLength(2);
+    for (const title of firstLines) {
+      expect(title.text.length).toBeLessThan(120);
+    }
     expect(firstLines[0].y).toBeGreaterThan(specs[0].y);
     expect(specs[0].y).toBeGreaterThan(firstLines[1].y);
     expect(firstLines[1].y).toBeGreaterThan(specs[1].y);
   });
 
-  it('keeps a Component’s spec whole beside a twenty-six character name', async () => {
-    // A Component's row sets its name and its spec on one line. The name's band ends where that
-    // row's Color begins, less the gap it keeps off it — so the spec keeps the room up to the
-    // Color, and a 26-character name prints its Material Type, gauge and size whole instead of
-    // cutting them off after `5"`.
+  it('keeps a Component’s spec whole under a twenty-six character name', async () => {
+    // A Component's row reads exactly as a good's does, one level smaller: the title — the name
+    // with its Color after a middle dot — on the first line, and the spec whole on the line
+    // under it, so a 26-character name prints its Material Type, gauge and size in full instead
+    // of cutting them off after `5"`.
     const name = 'Aluminum Fascia Panel 5 in';
     expect(name).toHaveLength(26);
     const pdf = await buildServiceQuotePdf(
@@ -469,9 +797,9 @@ describe('a Service Quote’s document', () => {
 
   it('takes more pages as the goods grow, and prints every one of them once, in order', async () => {
     // A quote may hold two hundred rows, nested ones included, so the document is asked for a
-    // block of 18, 30, 60 and the 199 goods that fill it to the last: each is longer than the
+    // block of 18, 40, 90 and the 199 goods that fill it to the last: each is longer than the
     // last, and no good is dropped, repeated, or printed out of the order the payload keeps.
-    const counts = [18, 30, 60, 199];
+    const counts = [18, 40, 90, 199];
     const pages: number[] = [];
     for (const pieces of counts) {
       const pdf = await buildServiceQuotePdf(quote({ items: serviceWithGoods(pieces) }));
@@ -491,14 +819,15 @@ describe('a Service Quote’s document', () => {
   });
 
   it('closes the tint and reopens it at every seam, whole goods only', async () => {
-    // Every good beneath a Service prints at the first level's height, one 34.5pt row each. A
-    // segment of the block is `padY` above and below and a whole number of those rows between:
-    // a height of 9 + k·34.5 is a height no row was cut to reach, and the segments' rows add up
-    // to every good — so the block continues across the break without losing one.
+    // Every good beneath a Service prints at the first level's height, one 41.4pt row each —
+    // the name, its spec and its Price per Unit stacked beside the tile. A segment of the block
+    // is `padY` above and below and a whole number of those rows between: a height of 9 + k·41.4
+    // is a height no row was cut to reach, and the segments' rows add up to every good — so the
+    // block continues across the break without losing one.
     const pieces = 60;
     const pdf = await buildServiceQuotePdf(quote({ items: serviceWithGoods(pieces) }));
 
-    const rowHeight = nestedRowHeight(1, 2);
+    const rowHeight = nestedRowHeight(1, 3);
     const padY = documentNestedLevels.padY;
     /** How many whole goods a rectangle of this height holds — or null if it holds a cut one. */
     const rowsIn = (height: number): number | null => {
@@ -550,17 +879,26 @@ describe('a Service Quote’s document', () => {
         items: [
           serviceLine({ product_name: 'Fascia Install' }),
           good(),
-          good({ product_name: 'Brackets', unit: 'qty', quantity: 6, line_total_cents: 750, depth: 2 }),
+          good({
+            product_name: 'Brackets',
+            unit: 'qty',
+            quantity: 6,
+            line_total_cents: 750,
+            depth: 2,
+            product_price_per_lf_cents: 125,
+          }),
         ],
       })
     );
 
-    // The first level's row is a name over its spec, and that is 34.5pt whatever the code does;
-    // the second level's is one line. The block is `padY` above and below and those two between,
+    // The first level's row stacks the name, its spec and its Price per Unit beside the tile,
+    // and that is 41.4pt whatever the code does; the second level's stack is the same three
+    // lines at its own scale, 37.8pt. The block is `padY` above and below and those two between,
     // so the two rectangles it paints are one field and one accent, exactly that tall.
-    expect(nestedRowHeight(1, 2)).toBe(34.5);
+    expect(nestedRowHeight(1, 3)).toBeCloseTo(41.4, 10);
+    expect(nestedRowHeight(2, 3)).toBeCloseTo(37.8, 10);
     const height =
-      documentNestedLevels.padY * 2 + nestedRowHeight(1, 2) + nestedRowHeight(2, 1);
+      documentNestedLevels.padY * 2 + nestedRowHeight(1, 3) + nestedRowHeight(2, 3);
     const rects = paintedRects(pdf).flat();
     const fields = rects.filter(
       (rect) => Math.abs(rect.w - contentWidth()) < 0.01 && Math.abs(rect.h - height) < 0.01
@@ -620,7 +958,14 @@ describe('a Service Quote’s document', () => {
         items: [
           serviceLine({ product_name: 'Fascia Install' }),
           good(),
-          good({ product_name: 'Brackets', unit: 'qty', quantity: 6, line_total_cents: 750, depth: 2 }),
+          good({
+            product_name: 'Brackets',
+            unit: 'qty',
+            quantity: 6,
+            line_total_cents: 750,
+            depth: 2,
+            product_price_per_lf_cents: 125,
+          }),
         ],
       })
     );

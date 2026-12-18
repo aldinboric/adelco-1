@@ -544,6 +544,32 @@ export interface DocumentColumnSpec {
 }
 
 /**
+ * The floor below which a column is never shrunk: its own `minW` and its header — measured
+ * with the tracking the head prints it in, so a label cannot wrap inside a column that was
+ * fitted without it. Shared by `fitColumns` and by builders that rebalance widths after the
+ * fit, so a column giving room away never drops below what its own head and minimum need.
+ */
+export function columnFloors(
+  doc: PDFKit.PDFDocument,
+  specs: ReadonlyArray<DocumentColumnSpec>
+): number[] {
+  return specs.map((spec) =>
+    Math.max(
+      spec.minW,
+      // The head prints its label in the case the column declares it, so the floor measures
+      // exactly the words that land in the band.
+      measureTextWidth(
+        doc,
+        spec.label,
+        spec.headerFont,
+        spec.headerSize,
+        documentTracking.tableHeadLabel
+      ) + spec.padX
+    )
+  );
+}
+
+/**
  * Fits columns to the page: every column is at least as wide as its widest single-line
  * content and as wide as its own header — measured with the tracking the head prints it in,
  * so a label cannot wrap inside a column that was fitted without it. When that overflows,
@@ -555,19 +581,7 @@ export function fitColumns(
   usableWidth: number,
   specs: DocumentColumnSpec[]
 ): DocumentColumn[] {
-  const headerWidths = specs.map(
-    (spec) =>
-      // The head prints its label in the case the column declares it, so the fit measures
-      // exactly the words that land in the band.
-      measureTextWidth(
-        doc,
-        spec.label,
-        spec.headerFont,
-        spec.headerSize,
-        documentTracking.tableHeadLabel
-      ) + spec.padX
-  );
-  const minWidths = specs.map((spec, i) => Math.max(spec.minW, headerWidths[i]));
+  const minWidths = columnFloors(doc, specs);
   const widths = specs.map((spec, i) => {
     const widestCell = spec.cells.reduce(
       (widest, cell) =>
@@ -1306,6 +1320,30 @@ export function drawNestedBlock(
   doc.restore();
 
   return height;
+}
+
+/**
+ * The band one nested row wears inside its block, in the tint its level calls for: a
+ * Component's row painted one step lighter than the Product row it belongs to, so the two
+ * levels part cleanly inside the one field. It runs from the brand accent's inner edge to
+ * just inside the frame's right rule — the accent and the frame stay unbroken down the
+ * block's side — and the caller paints it before the rule parting the row from the one
+ * above, so that rule strokes on top of the band's edge rather than under it.
+ */
+export function drawNestedRowTint(
+  doc: PDFKit.PDFDocument,
+  topY: number,
+  height: number,
+  tint: string
+): void {
+  if (height === 0) return;
+
+  const left = documentPage.margin + documentComponentBlock.accentWidth;
+  const right = documentPage.width - documentPage.margin - documentRules.hairline / 2;
+
+  doc.save();
+  doc.rect(left, topY, right - left, height).fill(tint);
+  doc.restore();
 }
 
 /**

@@ -242,6 +242,7 @@ export function computeProductRows<T extends QuoteDraftProductLine = QuoteDraftP
         colorOptions: componentColorOptions,
         colorRequired: componentColorRequired,
         unit: componentUnit,
+        basePriceCents: componentBasePriceCents,
         quantity: componentQuantity,
         inTotal: component.in_total,
         priceable: componentPriceable,

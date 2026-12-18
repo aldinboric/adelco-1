@@ -10,32 +10,45 @@
 // a Component's row: the name block spans the Service and Type columns together — up to the
 // Products & Components column, which holds the good's own control — and the Include in Price
 // control, the quantity and the amount stand under Products & Components, Quantity and Total
-// Price. The Price column stands empty beneath a good, which carries no price of its own. The
-// table sizes its columns from content, as the Product table does, so no width is declared
-// anywhere for these rows to mirror.
+// Price. The Price column stands empty beneath a good, whose own Price rides in its name block
+// rather than in a column. The table sizes its columns from content, as the Product table does,
+// so no width is declared anywhere for these rows to mirror.
+//
+// A good's name block reads the way the Products table reads a Product: its Photo tile on the
+// left, and to the right of it one above the other — the name with its Color after a middle
+// dot, the Material Type and Size, and the Price per Unit. The Color carries no swatch of its
+// own; it rides in the one title with the name, the dot the only thing between them.
 //
 // The rows are handed in already priced, and every edit leaves as the row key it was made on, so
 // this draws a Service's goods the way `ProductLineTable` draws a quote's Lines.
 
 import { Fragment } from 'react';
 import { formatMaterialSizeLine } from '../../shared/size.ts';
-import { formatLineQuantity, NO_QUANTITY, type QuoteLineUnit } from '../../shared/unit.ts';
+import {
+  formatLineQuantity,
+  NO_QUANTITY,
+  priceWords,
+  type QuoteLineUnit,
+} from '../../shared/unit.ts';
 import { goodComponentBills } from '../../shared/serviceGoods.ts';
 import type { QuoteDraftServiceGood } from '../types';
 import { componentNameLabel } from '../utils/components';
 import { formatCAD } from '../utils/format';
 import { IncludeInPricePill } from './IncludeInPricePill';
+import { ProductThumbnail } from './ProductThumbnail';
 import type { ProductLineRow } from './ProductLineTable';
 
 /** One good as the card priced it: a Product Line, with its billing state. */
 export type ServiceGoodRow = Omit<ProductLineRow, 'item'> & { item: QuoteDraftServiceGood };
 
 /**
- * How far a level indents and how small it is set. The three tiers are the document's own —
- * `documentNestedLevels` scales 100%, 85% and 70% — so a row reads on the screen at the size it
- * prints at on paper.
+ * How far a level indents. The three tiers' sizes are the document's own — `documentNestedLevels`
+ * scales 100%, 90% and 80% — so a row reads on the screen at the size it prints at on paper.
  */
 const LEVEL_INDENT: Record<1 | 2, string> = { 1: 'pl-6', 2: 'pl-12' };
+
+/** The Photo tile a level draws, stepped down with its content from the Service row's own. */
+const LEVEL_TILE: Record<1 | 2, string> = { 1: 'h-8 w-8', 2: 'h-7 w-7' };
 
 export interface ServiceGoodsRowsProps {
   /** The goods beneath one Service, each already priced against the catalog as it stands. */
@@ -73,7 +86,7 @@ export function ServiceGoodsRows({
     <>
       {rows.map((row) => (
         <Fragment key={row.item.rowKey}>
-          <tr className="ui-table-subrow bg-white text-[0.85em]">
+          <tr className="ui-table-subrow bg-white text-[0.9em]">
             {leading}
             {/* The name block takes the room the Service's own name and Type take: the columns
                 before the Products & Components column, which holds the good's own control. */}
@@ -83,15 +96,16 @@ export function ServiceGoodsRows({
             >
               <NestedName
                 name={goodName(row)}
+                imagePath={row.product?.image_path}
                 specLine={specLineOf(row)}
+                priceLine={priceLineOf(row.basePriceCents, row.unit)}
                 colorName={row.color?.name ?? ''}
-                colorHex={row.color?.hex_code ?? ''}
                 level={1}
               />
             </td>
             {/* The Include in Price control stands under Products & Components, the column that
-                opened the goods. A good carries no Price of its own, so that column stands empty
-                beneath it — its amount answers to Total Price. */}
+                opened the goods. A good carries no column of its own for its Price, so that
+                column stands empty beneath it — its amount answers to Total Price. */}
             <td className="px-4 py-2 align-middle">
               <IncludeInPricePill
                 inTotal={row.item.in_total}
@@ -123,7 +137,7 @@ export function ServiceGoodsRows({
             return (
               <tr
                 key={`${row.item.rowKey}-part-${index}`}
-                className="ui-table-subrow bg-slate-50/60 text-[0.7em]"
+                className="ui-table-subrow bg-slate-50/60 text-[0.8em]"
               >
                 {leading}
                 <td
@@ -132,9 +146,10 @@ export function ServiceGoodsRows({
                 >
                   <NestedName
                     name={partName(component)}
+                    imagePath={component.product?.image_path}
                     specLine={partSpecLine(component)}
+                    priceLine={priceLineOf(component.basePriceCents, component.unit)}
                     colorName={component.color?.name ?? ''}
-                    colorHex={component.color?.hex_code ?? ''}
                     level={2}
                   />
                 </td>
@@ -200,37 +215,48 @@ function partSpecLine(component: ServiceGoodRow['components'][number]): string |
 }
 
 /**
- * What a nested row states about itself, in the room the Service's name occupies: the name, its
- * Material Type and Size on a muted line beneath, and the Color it is sold in beside it.
+ * A good's Price per Unit, written as the Products table writes it beside a Product's name —
+ * `($5.00/lf)`, with no suffix at all on a Fixed Price good. Null while the catalog offers no
+ * price to read, so the line is left off rather than stated empty.
+ */
+function priceLineOf(cents: number | null, unit: QuoteLineUnit): string | null {
+  return cents === null ? null : `(${formatCAD(cents)}${priceWords(unit).suffix})`;
+}
+
+/**
+ * What a nested row states about itself, in the room the Service's name occupies: the Photo
+ * tile, and to its right one above the other — the name with its Color after a middle dot (the
+ * Color carries no swatch of its own), the Material Type and Size on a muted line, and the Price
+ * per Unit beneath that. The two levels read alike; only the indent and the size say them apart.
  */
 function NestedName({
   name,
+  imagePath,
   specLine,
+  priceLine,
   colorName,
-  colorHex,
   level,
 }: {
   name: string;
+  imagePath: string | null | undefined;
   specLine: string | null;
+  priceLine: string | null;
   colorName: string;
-  colorHex: string;
   level: 1 | 2;
 }) {
   return (
-    <div className={`flex min-w-0 items-center gap-3 ${LEVEL_INDENT[level]}`}>
+    <div className={`flex min-w-0 items-center gap-2.5 ${LEVEL_INDENT[level]}`}>
+      <ProductThumbnail imagePath={imagePath} alt={name} sizeClass={LEVEL_TILE[level]} />
       <div className="min-w-0">
-        <div className="truncate font-medium text-slate-800">{name}</div>
-        {specLine && <div className="mt-0.5 truncate text-slate-500">{specLine}</div>}
-      </div>
-      {colorName !== '' && (
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          <span
-            className="inline-block h-3 w-4 shrink-0 rounded border border-slate-300/70"
-            style={{ backgroundColor: colorHex }}
-          />
-          <span className="text-slate-600">{colorName}</span>
+        <div className="truncate font-medium text-slate-800">
+          <span>{name}</span>
+          {colorName !== '' && <span>{` · ${colorName}`}</span>}
         </div>
-      )}
+        {specLine && <div className="mt-0.5 truncate text-slate-500">{specLine}</div>}
+        {priceLine && (
+          <div className="mt-0.5 truncate font-mono text-slate-500">{priceLine}</div>
+        )}
+      </div>
     </div>
   );
 }

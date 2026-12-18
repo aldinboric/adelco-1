@@ -169,6 +169,7 @@ function bracketsRow(over: Partial<ProductLineComponentRow> = {}): ProductLineCo
     colorOptions: [charcoal],
     colorRequired: true,
     unit: 'qty',
+    basePriceCents: 125,
     quantity: 40,
     inTotal: true,
     priceable: true,

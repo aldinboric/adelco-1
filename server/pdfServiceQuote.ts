@@ -9,7 +9,21 @@
  * the same face, size and ink a Product Quote sets a Product's Material Type under its name —
  * the amount stands with the range it was picked for beneath it, and the goods the job uses are
  * drawn as a block under the Service instead of as columns of their own, a level smaller for
- * each level down (ADR-0021, ADR-0023).
+ * each level down (ADR-0021, ADR-0023), and a Component's row wearing the block's tint 30%
+ * lighter and its inks one step lighter than the Product row it belongs to, so the two levels
+ * part cleanly inside the one field. A good reads the way a Product Quote reads a Product:
+ * its Photo tile, and beside it one above the other — the name with its Color after a middle
+ * dot, the Material Type and Size, and the Price per Unit. Every good's Photo stands on the one
+ * tile edge the Service's own Photo stands on, whatever its level, and its lines are centred
+ * one under another on the axis the Service's text is centred on — shifted only as far as the
+ * row's widest line needs to clear its tile, so no line prints over a Photo and nothing is cut
+ * that fits. The Service column is fitted to the widest image+text printed in it — a Service's
+ * own or a good's beneath it, in the same column — and when that asks for more room than the
+ * fit gave, Notes gives at most 35% of the difference and the remainder comes proportionally
+ * from the remaining columns above their floors; a good's words never run out of the Service
+ * column into the Price column. A hairline parting two goods is solid everywhere except where
+ * a Product's Components begin beneath it — there the parting is dashed, so the parts read as
+ * belonging to the Product above them.
  *
  * Nothing here carries a colour, a family or a size of its own: what a row wears comes from
  * `shared/documentStyle.ts` by role, and the sizes the goods step down by with them.
@@ -21,31 +35,37 @@ import { seniorDiscountLines, type GrandTotalLine } from '../shared/seniorDiscou
 import { formatMaterialSizeLine } from '../shared/size.ts';
 import { serviceLinePriceText, serviceTypeLabel, type ServiceType } from '../shared/service.ts';
 import { serviceLineCountText } from '../shared/serviceLine.ts';
-import { formatQuantityTotals, type QuoteLineUnit } from '../shared/unit.ts';
+import { formatQuantityTotals, priceWords, type QuoteLineUnit } from '../shared/unit.ts';
 import {
   cellPadX,
   documentColours,
+  documentComponentBlock,
   documentContentTop,
   documentContinuationTop,
   documentFonts,
   documentInsets,
   documentMoney,
   documentNestedLevels,
+  documentPage,
+  documentRules,
   documentSizes,
   documentTable,
   nestedRowHeight,
+  nestedLevelScale,
   nestedLevelSize,
+  nestedLevelInk,
+  nestedLevelTint,
+  nestedLevelTintLighten,
   rowHeightFor,
 } from '../shared/documentStyle.ts';
 import {
   IN_TOTAL_ABSENT,
-  NO_COLOR,
   centredTileColumn,
+  columnFloors,
   drawCellText,
-  drawInlineRuns,
   drawNestedBlock,
+  drawNestedRowTint,
   drawRowBand,
-  drawSwatch,
   drawTableHead,
   drawThumbnail,
   loadImageBuffer,
@@ -96,6 +116,14 @@ const NOTE_ROW_PADDING = 10;
 const RETIRED_TYPE_W = 60;
 /** The Notes column's place in the fitted table, and the one column the room above widens. */
 const NOTES_COLUMN = 4;
+/** The Service column's place in the fitted table — the one column every row prints in. */
+const SERVICE_COLUMN = 1;
+/**
+ * The most the Notes column gives toward the Service column's growth: 35% of the difference
+ * the Service column needs, never below its own floor. The remainder comes proportionally
+ * from the remaining columns' room above their floors.
+ */
+const NOTES_SHARE = 0.35;
 
 /**
  * One row of a Service Quote's document: a Service Line, or a good the work uses drawn beneath
@@ -106,9 +134,8 @@ export interface ExportServiceQuoteItem {
   /** The name the row is read by: the Service's, or the good's. */
   product_name: string;
   /**
-   * The Photo the Service is recognized by, drawn beside its name where a Product's is. A good
-   * beneath a Service keeps the path the archive holds but prints no tile: the goods read as a
-   * block of words and figures under the work, not as rows of the table.
+   * The Photo the row is recognized by, drawn beside its name: the Service's on its own row, and
+   * a good's on its nested row, where the tile steps down with the level it stands at.
    */
   product_image_path: string | null;
   /** What the amount already contains, on the Service Line that states it. */
@@ -136,6 +163,12 @@ export interface ExportServiceQuoteItem {
   length_ft?: number | null;
   color_name?: string | null;
   color_hex?: string | null;
+  /**
+   * A nested good's Price per Unit, printed under its Material Type and Size the way a Product
+   * Quote prints a Line's — `($5.00/lf)`. No Service Line carries one, and a good the archive
+   * holds without one prints no price line.
+   */
+  product_price_per_lf_cents?: number | null;
 }
 
 export interface ExportServiceQuotePayload extends QuoteDocumentHeader {
@@ -227,6 +260,62 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
       : []),
   ];
 
+  /**
+   * A nested good's Price per Unit, written as a Product Quote writes a Line's beside its name —
+   * `($5.00/lf)`, with no suffix at all on a Fixed Price good. Null where the row carries no
+   * price, so the line is left off rather than stated empty.
+   */
+  const nestedPriceText = (item: ExportServiceQuoteItem): string | null => {
+    const cents = item.product_price_per_lf_cents;
+    return cents === null || cents === undefined
+      ? null
+      : `(${formatCAD(cents)}${priceWords(item.unit).suffix})`;
+  };
+
+  /**
+   * The lines a good's stack prints beside its Photo: the name with its Color after a middle
+   * dot (the Color carries no swatch of its own), then the Material Type and Size, and the
+   * Price per Unit — each at its level's own size, and in the ink its level wears. One source
+   * for the column's fitting, the row's measurement and the drawing, so the three cannot
+   * disagree about how wide a good's image+text is.
+   */
+  const nestedStackLines = (item: ExportServiceQuoteItem) => {
+    const level = item.depth;
+    const nameSize = nestedLevelSize(documentSizes.quoteLineName, level);
+    const detailSize = nestedLevelSize(documentSizes.quoteLineDetail, level);
+    const spec = formatMaterialSizeLine(item.material_type, item);
+    const price = nestedPriceText(item);
+    const colorName = item.color_name?.trim() ?? '';
+    return [
+      {
+        text: colorName ? `${item.product_name} · ${colorName}` : item.product_name,
+        font: documentFonts.bodySemibold,
+        size: nameSize,
+        ink: nestedLevelInk(documentColours.textDark, level),
+      },
+      ...(spec
+        ? [
+            {
+              text: spec,
+              font: documentFonts.body,
+              size: detailSize,
+              ink: nestedLevelInk(documentColours.brandBlue, level),
+            },
+          ]
+        : []),
+      ...(price
+        ? [
+            {
+              text: price,
+              font: documentFonts.body,
+              size: detailSize,
+              ink: nestedLevelInk(documentColours.textMuted, level),
+            },
+          ]
+        : []),
+    ];
+  };
+
   // Only a Service Line holds a column: the goods beneath one are drawn in a block, so they
   // neither fill a cell nor widen a column of this table.
   const serviceRows = quote.items.filter((item) => !isNested(item));
@@ -304,9 +393,66 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     },
   ];
 
+  /**
+   * The room the Service column must hold: the widest image+text printed in it — a Service
+   * Line's own name and Type, or a good's stack beneath it, each measured at the size it
+   * prints at — plus the tile, the gap and the insets the column reserves, with the
+   * half-point slack the text band keeps so a line measured to its exact width cannot break
+   * on the boundary.
+   */
+  const serviceColumnRoom = (): number => {
+    let widest = 0;
+    for (const item of quote.items) {
+      for (const line of isNested(item) ? nestedStackLines(item) : serviceLines(item)) {
+        doc.font(line.font).fontSize(line.size);
+        widest = Math.max(widest, doc.widthOfString(line.text));
+      }
+    }
+    return Math.max(specs[SERVICE_COLUMN].minW, widest + THUMBNAIL_PAD + 0.5);
+  };
+
+  /**
+   * Widens the Service column to the room its content needs, taking the room moderately:
+   * Notes — the widest column besides it — gives at most NOTES_SHARE of the difference and
+   * never below its own floor, and the remainder comes proportionally from the remaining
+   * columns' room above their floors, the same shrink rule `fitColumns` uses. The table still
+   * ends exactly on the right margin. Every measurement downstream — the head, the notes'
+   * wrapping, the tile band, the money edge — reads these columns, so a note re-wraps into
+   * the narrower Notes column and its row grows rather than the words overflowing. When the
+   * columns cannot fund the whole difference, the Service column keeps what it was given and
+   * the widest line ellipsises inside its band rather than spilling into the Price column.
+   */
+  const giveServiceColumnRoom = (): void => {
+    const required = serviceColumnRoom();
+    const service = cols[SERVICE_COLUMN];
+    if (service.w >= required) return;
+    const delta = required - service.w;
+    const floors = columnFloors(doc, specs);
+    const rooms = cols.map((col, i) => Math.max(0, col.w - floors[i]));
+    const notesGive = Math.min(delta * NOTES_SHARE, rooms[NOTES_COLUMN]);
+    const remainder = delta - notesGive;
+    const others = cols.map((_, i) => i).filter((i) => i !== SERVICE_COLUMN && i !== NOTES_COLUMN);
+    const totalRoom = others.reduce((sum, i) => sum + rooms[i], 0);
+    const factor = totalRoom > 0 ? Math.min(1, remainder / totalRoom) : 0;
+    const gives = others.map((i) => rooms[i] * factor);
+    service.w += notesGive + gives.reduce((sum, give) => sum + give, 0);
+    cols[NOTES_COLUMN].w -= notesGive;
+    others.forEach((column, k) => {
+      cols[column].w -= gives[k];
+    });
+    let x = documentPage.margin;
+    for (const col of cols) {
+      col.x = x;
+      x += col.w;
+    }
+  };
+
   // The Type column is gone; the room it held widens Notes and, a third of it, the columns
   // that remain — the same sharing the Product Quote gives its retired Additional Costs column.
   const cols = fitColumnsSharingRoom(doc, specs, RETIRED_TYPE_W, NOTES_COLUMN);
+  // The Service column then grows to hold the widest image+text printed in it — a Service's
+  // own or a good's beneath it — funded as above.
+  giveServiceColumnRoom();
   const totalCol = cols[cols.length - 1];
 
   // Every figure that prints in the Total Price column — a Line's own, a good's beneath it, and
@@ -345,13 +491,16 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     quote.items.map((item) => loadImageBuffer(item.product_image_path))
   );
   const thumbnail = documentTable.thumbnail;
-  // The Service column sets one tile edge for every row, as the Product column does.
+  // The Service column sets one tile edge and one text band for every row that prints in it —
+  // the Services and the goods beneath them — measured across all of them, so the widest
+  // image+text in the column sets the band and a good's stack centres on the same axis the
+  // Service's text does.
   const serviceCell = centredTileColumn(
     doc,
-    cols[1],
+    cols[SERVICE_COLUMN],
     documentInsets.cellDense,
     thumbnail,
-    quote.items.flatMap((item) => (isNested(item) ? [] : [serviceLines(item)]))
+    quote.items.map((item) => (isNested(item) ? nestedStackLines(item) : serviceLines(item)))
   );
 
   /**
@@ -376,165 +525,134 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
   };
 
   /**
-   * The band a good's name is set in: past the Service column's inset, one step further in at
-   * each level, and ending where the good's own Color begins, less the gap it keeps off it. The
-   * name stops before the Color starts, so a long one wraps onto its own rows instead of printing
-   * over the colour the good was sold in — and a deeper row, which sets its spec beside the name
-   * on one line, keeps the room up to where the Color begins instead of losing it.
+   * The axis the Service column's text is centred on: every line a Service row prints — its
+   * name and its Type — is centred in the one text band, so the band's centre is the axis the
+   * goods' stacks are centred on too.
    */
-  const nestedNameBand = (level: number): { x: number; width: number } => {
-    const x = cols[1].x + documentInsets.cellDense + documentNestedLevels.indent * level;
-    const colourX = cols[2].x + documentInsets.cellDense + documentNestedLevels.indent * level;
-    return { x, width: colourX - documentNestedLevels.gap - x };
+  const serviceTextCentre = serviceCell.textX + serviceCell.textW / 2;
+
+  /**
+   * Where a good's row sets its Photo tile and how far its words may run. The tile stands on
+   * the one left edge the Service's own Photo stands on — `serviceCell.tileX` — whatever the
+   * level, and steps down in size with the level and again by `tileScale`. The words run from
+   * the tile's right edge, past the same gap the Service's text keeps from its tile, to the
+   * right edge of the column's one text band — as far as a nested row's words may run, so a
+   * stack never prints over its Photo or out of the Service column into the Price column.
+   */
+  const nestedTile = (level: number) => {
+    const scale = nestedLevelScale(level);
+    const tileSize = thumbnail.width * scale * documentNestedLevels.tileScale;
+    const tileX = serviceCell.tileX;
+    const leftLimit = tileX + tileSize + thumbnail.gap * scale;
+    const rightLimit = serviceCell.textX + serviceCell.textW;
+    return { scale, tileSize, tileX, leftLimit, rightLimit };
   };
 
   /**
-   * A good's row, measured once: the height it takes, and the two stacks the first level prints
-   * inside it, so the height the block is cut by and the words drawn in it come from one
-   * measurement and cannot disagree.
-   */
-  interface MeasuredNestedRow {
-    height: number;
-    /** The name's own height, in the face and size the row sets it in. */
-    nameH: number;
-    /** The spec's, when the row has one to print beneath the name. */
-    specH: number;
-  }
-
-  /**
-   * The height a good's row takes, measured from what it prints: a name that wraps to three
-   * lines takes the three, and the spec beneath it stays inside the same band. It is never
-   * below the height its level asks for — so a short-named good keeps exactly the row it has
-   * always had.
+   * A good's row, measured once: the height it takes and the shape its stack has, so the height
+   * the block is cut by and the words drawn in it come from one measurement and cannot disagree.
+   * Every line of the stack is a single ellipsised line, so the row's height is arithmetic — the
+   * taller of the tile and the stack, with the level's own air around it — and never below the
+   * height its level asks for.
    *
    * A row is capped to the room a page has *inside a block segment* — the page's own room less
    * the `padY` the segment opens and closes with — so the row of any content still fits the page
    * it continues on, inside its own tint. Past that it is ellipsised, like every other row that
-   * cannot fit. A part below the first level prints its name and spec on one line, ellipsised
-   * inside the band, so its row keeps its level's height however long the name is.
+   * cannot fit.
    */
+  interface MeasuredNestedRow {
+    height: number;
+    /** How many lines the stack beside the tile prints: the name, then spec and price when present. */
+    lineCount: number;
+    /** The Photo tile's edge, stepped down with the level and again by `tileScale`. */
+    tileSize: number;
+  }
+
   const measureNestedRow = (item: ExportServiceQuoteItem): MeasuredNestedRow => {
     const level = item.depth;
-    if (level !== 1) return { height: nestedRowHeight(level, 1), nameH: 0, specH: 0 };
-
-    const band = nestedNameBand(level);
+    const { scale, tileSize } = nestedTile(level);
+    const lineCount = nestedStackLines(item).length;
+    const stackH = lineCount * documentNestedLevels.lineHeight * scale;
     const padY = documentNestedLevels.padY;
-    const spec = formatMaterialSizeLine(item.material_type, item);
-    doc
-      .font(documentFonts.bodySemibold)
-      .fontSize(nestedLevelSize(documentSizes.quoteLineName, level));
-    const nameH = measureCellHeight(doc, item.product_name, { width: band.width });
-    doc.font(documentFonts.body).fontSize(nestedLevelSize(documentSizes.quoteLineDetail, level));
-    const specH = spec ? measureCellHeight(doc, spec, { width: band.width }) : 0;
-    const stackH = nameH + (spec ? 2 + specH : 0);
     return {
+      lineCount,
+      tileSize,
       height: rowHeightFor(
-        Math.ceil(padY * 2 + stackH),
-        nestedRowHeight(level, spec ? 2 : 1),
+        padY * 2 + Math.max(tileSize, stackH),
+        nestedRowHeight(level, lineCount),
         contentBottom - padY * 2
       ),
-      nameH,
-      specH,
     };
   };
 
   /**
-   * One good in the block under a Service: its name with its Material Type and Size — under it
-   * at the first level, beside it at the second — then its Color, its quantity and its amount.
-   * Every level is indented past the one above and set a step smaller: nothing else carries the
-   * hierarchy, since no level below the first has a column of its own.
+   * One good in the block under a Service, read the way a Product Quote reads a Product: its
+   * Photo tile on the one edge the Service's own tile stands on, and beside it one above the
+   * other — the name with its Color after a middle dot (the Color carries no swatch of its
+   * own), the Material Type and Size, and the Price per Unit — then its quantity and its
+   * amount under the headers they answer to. Every level is set a step smaller than the one
+   * above; the levels share their tile edge and their text axis, so the size step, the tint
+   * and the rules parting the rows carry the hierarchy, since no level below the first has a
+   * column of its own — and below the Product, a row wears the block's tint 30% lighter and
+   * its inks one step lighter than the level above it, so a Component parts cleanly from the
+   * Product row it belongs to. Every ink the row prints goes through `nestedLevelInk`, which
+   * is the identity at the Product level, so a Product row reads exactly as it always has.
    */
-  const drawNestedRow = (index: number, top: number, measured: MeasuredNestedRow): void => {
+  const drawNestedRow = (
+    index: number,
+    top: number,
+    measured: MeasuredNestedRow,
+    image: Buffer | null
+  ): void => {
     const item = quote.items[index];
     const level = item.depth;
-    const { height, nameH, specH } = measured;
-    const nameSize = nestedLevelSize(documentSizes.quoteLineName, level);
-    const detailSize = nestedLevelSize(documentSizes.quoteLineDetail, level);
+    const { height, lineCount, tileSize } = measured;
     const figureSize = nestedLevelSize(documentSizes.money, level);
-    const indent = documentNestedLevels.indent * level;
-    const { x: nameX, width: nameW } = nestedNameBand(level);
-    const spec = formatMaterialSizeLine(item.material_type, item);
+    const { scale, tileX, leftLimit, rightLimit } = nestedTile(level);
 
-    if (level === 1) {
-      // The name over the spec: the good is named first and described beneath, as a Product is.
-      const stackH = nameH + (spec ? 2 + specH : 0);
-      let cursorY = top + Math.max(documentNestedLevels.padY, (height - stackH) / 2);
+    // The Photo tile, centred in the row band on the one edge every row's tile stands on.
+    drawThumbnail(doc, tileX, top + (height - tileSize) / 2, image, tileSize);
 
-      doc
-        .font(documentFonts.bodySemibold)
-        .fontSize(nameSize)
-        .fillColor(documentColours.textDark);
-      doc.text(item.product_name, nameX, cursorY, { width: nameW, height: nameH + 2, ellipsis: true });
-      cursorY += nameH + 2;
-      if (spec) {
-        doc.font(documentFonts.body).fontSize(detailSize).fillColor(documentColours.brandBlue);
-        doc.text(spec, nameX, cursorY, { width: nameW, height: specH + 2, ellipsis: true });
+    // The stack beside the tile: the name with its Color after a middle dot, then the spec and
+    // the price when the row carries them. The lines are centred one under another on one
+    // axis — the Service text's own centre — shifted right only as far as the row's widest
+    // line needs to clear its tile, and left only as far as the column's text band allows, so
+    // no line prints over its Photo or out of the Service column, and nothing is cut that fits.
+    const lines = nestedStackLines(item);
+    let widest = 0;
+    for (const line of lines) {
+      doc.font(line.font).fontSize(line.size);
+      widest = Math.max(widest, doc.widthOfString(line.text));
+    }
+    const room = Math.max(0, rightLimit - leftLimit);
+    const rowW = Math.min(widest, room);
+    const axis = Math.min(Math.max(serviceTextCentre, leftLimit + rowW / 2), rightLimit - rowW / 2);
+
+    const lineH = documentNestedLevels.lineHeight * scale;
+    const stackH = lineCount * lineH;
+    let cursorY = top + Math.max(documentNestedLevels.padY, (height - stackH) / 2);
+    // A column too narrow to hold a word beside its tile prints no stack rather than one
+    // that runs loose across the page.
+    if (room > 0) {
+      for (const line of lines) {
+        doc.font(line.font).fontSize(line.size).fillColor(line.ink);
+        // Half a point of slack: a line measured to its exact width must not break on the boundary.
+        const boxW = Math.min(doc.widthOfString(line.text) + 0.5, room);
+        drawCellText(doc, line.text, axis - boxW / 2, cursorY, lineH, {
+          width: boxW,
+          align: 'center',
+          ellipsis: true,
+          height: lineH - 2,
+        });
+        cursorY += lineH;
       }
-    } else {
-      // The name and its spec on one line, the name taking it alone when the spec would be cut
-      // too short to say anything.
-      doc.font(documentFonts.bodySemibold).fontSize(nameSize);
-      const specFits =
-        spec !== null &&
-        nameW - doc.widthOfString(item.product_name) - documentNestedLevels.gap >=
-          documentNestedLevels.specMinWidth;
-      drawInlineRuns(
-        doc,
-        [
-          {
-            text: item.product_name,
-            font: documentFonts.bodySemibold,
-            size: nameSize,
-            ink: documentColours.textDark,
-          },
-          ...(specFits
-            ? [
-                {
-                  text: spec,
-                  font: documentFonts.body,
-                  size: detailSize,
-                  ink: documentColours.brandBlue,
-                },
-              ]
-            : []),
-        ],
-        nameX,
-        top,
-        height,
-        nameW,
-        documentNestedLevels.gap
-      );
     }
-
-    // The Color, where the table's next column begins: a square of the colour with its name
-    // beside it, under no caption of its own and given the room a name needs to stay on one
-    // line — the colour answers to no column, so it keeps the room up to the Quantity column.
-    const swatchSize = nestedLevelSize(documentNestedLevels.swatchSize, level);
-    const colourX = cols[2].x + documentInsets.cellDense + indent;
-    const colourRight = cols[3].x - documentInsets.cellDense;
-    if (item.color_hex) {
-      drawSwatch(doc, colourX, top + (height - swatchSize) / 2, item.color_hex, {
-        width: swatchSize,
-        height: swatchSize,
-      });
-    }
-    const colourNameX = item.color_hex ? colourX + swatchSize + documentNestedLevels.gap : colourX;
-    doc
-      .font(documentFonts.body)
-      .fontSize(detailSize)
-      .fillColor(documentColours.textDark);
-    drawCellText(doc, item.color_name?.trim() || NO_COLOR, colourNameX, top, height, {
-      width: colourRight - colourNameX,
-      height: height - documentInsets.cellText,
-      align: 'left',
-      ellipsis: true,
-    });
 
     if (blankColumns) return;
 
     // The quantity under the head it answers to, and the amount on the column's one right edge:
     // green inside the price, grey outside it, or the word that says it came inside.
-    doc.font(documentFonts.mono).fontSize(figureSize).fillColor(documentColours.textDark);
+    doc.font(documentFonts.mono).fontSize(figureSize).fillColor(nestedLevelInk(documentColours.textDark, level));
     drawCellText(doc, serviceLineCountText(item.quantity, item.unit), cols[3].x + documentInsets.cellDense, top, height, {
       width: cols[3].w - PAD_X,
       align: 'center',
@@ -544,16 +662,37 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
 
     if (isCarried(item)) {
       // The good came inside the amount above it: the cell says so instead of pricing it twice.
-      drawAmount(IN_TOTAL_ABSENT, top, height, documentColours.textMuted, figureSize);
+      drawAmount(IN_TOTAL_ABSENT, top, height, nestedLevelInk(documentColours.textMuted, level), figureSize);
     } else {
       drawAmount(
         formatCAD(item.line_total_cents),
         top,
         height,
-        documentColours.brandGreen,
+        nestedLevelInk(documentColours.brandGreen, level),
         figureSize
       );
     }
+  };
+
+  /**
+   * The rule parting two goods inside the block: dashed where a Product's Components begin
+   * beneath it — the parts read as belonging to the Product above — and a solid hairline
+   * everywhere else, between two rows of one level and where one Product's group gives way
+   * to the next Product. It runs from the brand accent's inner edge to the table's right
+   * edge, so the accent stays unbroken down the block's side.
+   */
+  const drawNestedSeparator = (top: number, dashed: boolean): void => {
+    const left = documentPage.margin + documentComponentBlock.accentWidth;
+    const right = documentPage.width - documentPage.margin;
+    doc.save();
+    if (dashed) doc.dash([...documentNestedLevels.levelDash]);
+    doc
+      .moveTo(left, top)
+      .lineTo(right, top)
+      .lineWidth(documentRules.hairline)
+      .strokeColor(documentColours.hairline)
+      .stroke();
+    doc.restore();
   };
 
   for (let i = 0; i < quote.items.length; i++) {
@@ -738,7 +877,25 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
         let nestedTop = y + nestedPadY;
         for (let k = 0; k < segment.count; k++) {
           const row = segment.first + k;
-          drawNestedRow(nestedIndexes[row], nestedTop, nestedRows[row]);
+          const itemIndex = nestedIndexes[row];
+          const item = quote.items[itemIndex];
+          // A row below the Product wears the block's tint lighter than the level above it —
+          // a Component's band 30% lighter than the Product row it belongs to — painted
+          // before the rule that parts it from the row above, so the rule strokes on top of
+          // the band's edge rather than under it.
+          if (nestedLevelTintLighten(item.depth) > 0) {
+            drawNestedRowTint(doc, nestedTop, nestedRows[row].height, nestedLevelTint(item.depth));
+          }
+          // The rule parting this good from the one above it: dashed where a Product's
+          // Components begin beneath it, solid everywhere else — between two rows of one
+          // level, and where one Product's group gives way to the next Product. A segment's
+          // first row opens the block, which closes and reopens around it, so it carries no
+          // rule of its own.
+          if (k > 0) {
+            const above = quote.items[nestedIndexes[row - 1]];
+            drawNestedSeparator(nestedTop, item.depth > above.depth);
+          }
+          drawNestedRow(itemIndex, nestedTop, nestedRows[row], imageBuffers[itemIndex]);
           nestedTop += nestedRows[row].height;
         }
         // The block ends at the bottom of its last segment, wherever that segment landed.

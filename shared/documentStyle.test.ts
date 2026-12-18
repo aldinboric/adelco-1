@@ -9,7 +9,12 @@ import {
   documentFamilies,
   documentFontFaces,
   documentFonts,
+  documentNestedLevels,
   fontDirectory,
+  nestedLevelInk,
+  nestedLevelInkLighten,
+  nestedLevelTint,
+  nestedLevelTintLighten,
 } from './documentStyle.ts';
 
 const projectRoot = new URL('..', import.meta.url);
@@ -126,5 +131,37 @@ describe('the documents’ tokens', () => {
       woff2Total += woff2;
     }
     expect(woff2Total).toBeLessThan(ttfTotal / 2);
+  });
+});
+
+describe('the nested levels’ lightening steps', () => {
+  it('leaves the Service Line and the Product at the block’s own tint and inks', () => {
+    // The Product is the first level inside the block: it wears the block's own tint and
+    // inks, so both steps must be an exact identity there — the same string, not a near one.
+    expect(nestedLevelTintLighten(0)).toBe(0);
+    expect(nestedLevelTintLighten(1)).toBe(0);
+    expect(nestedLevelInkLighten(0)).toBe(0);
+    expect(nestedLevelInkLighten(1)).toBe(0);
+    expect(nestedLevelTint(1)).toBe(documentColours.componentTint);
+    expect(nestedLevelInk(documentColours.textDark, 1)).toBe(documentColours.textDark);
+    expect(nestedLevelInk(documentColours.brandGreen, 1)).toBe(documentColours.brandGreen);
+  });
+
+  it('prints a Component’s band 30% lighter and its inks one step below the Product row', () => {
+    expect(nestedLevelTintLighten(2)).toBe(documentNestedLevels.tintLighten[2]);
+    expect(nestedLevelInkLighten(2)).toBe(documentNestedLevels.inkLightenStep);
+    // The block's tint 30% toward white, channel by channel, worked out by hand:
+    // 245 + 10·0.3 = 248 (F8), 248 + 7·0.3 = 250.1 → 250 (FA), 253 + 2·0.3 = 253.6 → 254 (FE).
+    expect(nestedLevelTint(2)).toBe('#F8FAFE');
+    expect(nestedLevelInk(documentColours.textDark, 2)).toBe('#333A4A');
+  });
+
+  it('clamps a level deeper than the block carries to the deepest one declared', () => {
+    expect(nestedLevelTintLighten(9)).toBe(nestedLevelTintLighten(2));
+    expect(nestedLevelInkLighten(9)).toBe(nestedLevelInkLighten(2));
+    expect(nestedLevelTint(9)).toBe(nestedLevelTint(2));
+    expect(nestedLevelInk(documentColours.textDark, 9)).toBe(
+      nestedLevelInk(documentColours.textDark, 2)
+    );
   });
 });

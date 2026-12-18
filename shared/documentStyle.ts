@@ -14,6 +14,8 @@
  * numeric column then occupies the width it occupies today instead of a tenth more.
  */
 
+import { lightenHex } from './hex.ts';
+
 /** Families ship with the project and are served to the browser and embedded by the PDF. */
 export const documentFamilies = {
   /** Company name, headings. */
@@ -326,22 +328,50 @@ export function componentBlockHeight(lines: number): number {
 
 /**
  * The goods beneath a Service stand three levels deep, and their size is what says so: the
- * Service Line at 100%, a Product beneath it at 85%, a Component of that Product at 70%. No
- * level below the first has a column of its own, so a level's words, its figures and the air
- * around them all take that level's step — nothing else carries the hierarchy.
+ * Service Line at 100%, a Product beneath it at 90%, a Component of that Product at 80%. No
+ * level below the first has a column of its own, so a level's words, its figures, its Photo
+ * tile and the air around them all take that level's step. The levels share one tile edge — a
+ * good's Photo stands where the Service's own stands — and their text is centred on the axis
+ * the Service's text is centred on, so the hierarchy is carried by the size step, the tint and
+ * the rules parting the rows rather than by an indent — and, below the Product, by a band tint
+ * `tintLighten` lighter and inks one `inkLightenStep` lighter at each level, so a Component's
+ * row parts cleanly from the Product row it belongs to inside the one field.
  *
  * Nothing here is called a tier: a tier is what the glossary calls a Charge's band of work,
  * and these are levels of nesting.
  */
 export const documentNestedLevels = {
   /** The scale each level prints at, the Service Line's own first. */
-  scales: [1, 0.85, 0.7],
+  scales: [1, 0.9, 0.8],
+  /**
+   * How much lighter toward white each level's band prints than the block's own tint, as the
+   * fraction of the remaining way each colour channel moves: the Product — the first level
+   * inside the block — keeps the block's own tint, and a Component's row prints 30% lighter
+   * than the Product row it belongs to, so the two levels part cleanly inside the one field.
+   */
+  tintLighten: [0, 0, 0.3],
+  /**
+   * How much lighter each level below the Product prints its inks than the level above it, as
+   * the fraction of the remaining way each colour channel moves toward white: a Component's
+   * words read one step lighter than the Product row's above them. The Product keeps the
+   * roles' own inks.
+   */
+  inkLightenStep: 0.15,
+  /**
+   * A nested row's Photo tile prints this much smaller than its level's scale alone sets — a
+   * fifth smaller again — so a good's picture stays subordinate to the Service's own.
+   */
+  tileScale: 0.8,
   /** The height one line of a level takes, before its scale. */
-  lineHeight: 15,
+  lineHeight: 12,
   /** Air above a level's first line and under its last, before its scale. */
   padY: 4.5,
-  /** How far a level indents its name past the one above it. */
-  indent: 9,
+  /**
+   * The dash a separator prints with where a Product's Components begin beneath it inside the
+   * block — the parts read as belonging to the Product above — against the solid hairline
+   * every other parting of two goods carries.
+   */
+  levelDash: [2, 2],
   /** Between a name and the spec beside it, and between a colour square and its name. */
   gap: 4,
   /** The square a nested row prints its Color as, before its scale. */
@@ -368,6 +398,45 @@ export function nestedLevelScale(level: number): number {
 /** A size at a level: the Service Line's own size, stepped down by `nestedLevelScale`. */
 export function nestedLevelSize(size: number, level: number): number {
   return Math.round(size * nestedLevelScale(level) * 100) / 100;
+}
+
+/**
+ * How much lighter a level's band prints than the block's own tint, read from `tintLighten`:
+ * nothing at the Service Line and at the Product itself, the declared fraction at each level
+ * below it. Clamped like `nestedLevelScale`, so a document never invents a level nobody
+ * declared.
+ */
+export function nestedLevelTintLighten(level: number): number {
+  const clamped = Math.min(Math.max(Math.round(level), 0), DEEPEST_LEVEL);
+  return documentNestedLevels.tintLighten[clamped];
+}
+
+/**
+ * How much lighter a level's inks print than the Product's: nothing at the Service Line and
+ * at the Product itself, the `inkLightenStep` for each level below it — a Component one step,
+ * against the Product row it belongs to. Clamped like `nestedLevelScale`.
+ */
+export function nestedLevelInkLighten(level: number): number {
+  const clamped = Math.min(Math.max(Math.round(level), 0), DEEPEST_LEVEL);
+  return Math.max(0, clamped - 1) * documentNestedLevels.inkLightenStep;
+}
+
+/**
+ * The tint a nested row's band wears inside the block: the block's own tint at the Product
+ * level, lightened by `nestedLevelTintLighten` at each level below it — a Component's row
+ * 30% lighter than the Product row above it, so the two part cleanly inside the one field.
+ */
+export function nestedLevelTint(level: number): string {
+  return lightenHex(documentColours.componentTint, nestedLevelTintLighten(level));
+}
+
+/**
+ * The ink a nested row prints its words in: the role's own colour at the Product level,
+ * lightened by `nestedLevelInkLighten` at each level below it, so every line of a Component's
+ * row reads a shade lighter than the Product row's above it.
+ */
+export function nestedLevelInk(ink: string, level: number): string {
+  return lightenHex(ink, nestedLevelInkLighten(level));
 }
 
 /** The height one row of a level takes for the lines it holds. */

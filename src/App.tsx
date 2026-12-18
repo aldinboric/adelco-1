@@ -674,6 +674,7 @@ export default function App() {
                     colors={colors}
                     services={services}
                     canExport={canExport}
+                    canViewIssued={canViewIssued}
                     onQuoteIssued={handleQuoteIssued}
                     onClearDraftConfirmed={() => setConfirmClearDraftOpen(true)}
                     onNotify={notify}

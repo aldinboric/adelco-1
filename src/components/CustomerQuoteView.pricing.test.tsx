@@ -27,14 +27,21 @@ import type {
 } from '../types';
 import { CustomerQuoteView } from './CustomerQuoteView';
 
-// The one call the screen makes to the server. Mocked so the test reads the payload the
+// The calls the screen makes to the server. Mocked so the test reads the payload the
 // screen would send, without a quote being issued anywhere.
-const { apiFetchMock } = vi.hoisted(() => ({ apiFetchMock: vi.fn() }));
-vi.mock('../utils/api', () => ({ apiFetch: apiFetchMock }));
+const { apiFetchMock, downloadProtectedFileMock } = vi.hoisted(() => ({
+  apiFetchMock: vi.fn(),
+  downloadProtectedFileMock: vi.fn(),
+}));
+vi.mock('../utils/api', () => ({
+  apiFetch: apiFetchMock,
+  downloadProtectedFile: downloadProtectedFileMock,
+}));
 
 afterEach(() => {
   cleanup();
   apiFetchMock.mockReset();
+  downloadProtectedFileMock.mockReset();
 });
 
 const STAMP = '2026-03-15T00:00:00.000Z';
@@ -344,6 +351,7 @@ interface HarnessProps {
   onQuoteIssued?: (detail: IssuedQuoteDetail) => void;
   onNotify?: (type: 'success' | 'error', text: string) => void;
   onClearDraftConfirmed?: () => void;
+  canViewIssued?: boolean;
 }
 
 /** The screen as App mounts it: it owns the draft, and every edit comes back through it. */
@@ -353,6 +361,7 @@ function Harness({
   onQuoteIssued,
   onNotify,
   onClearDraftConfirmed,
+  canViewIssued = true,
 }: HarnessProps) {
   const [current, setCurrent] = useState(initial);
   return (
@@ -365,6 +374,7 @@ function Harness({
       products={products}
       colors={colors}
       services={services}
+      canViewIssued={canViewIssued}
       onQuoteIssued={onQuoteIssued ?? (() => {})}
       onClearDraftConfirmed={onClearDraftConfirmed ?? (() => {})}
       onNotify={onNotify ?? (() => {})}
@@ -378,6 +388,19 @@ function renderQuote(
 ): { container: HTMLElement } {
   const { container } = render(<Harness initial={initial} {...props} />);
   return { container };
+}
+
+/**
+ * A Save whose issue half succeeds: the issue answers with its quote, and the download of the
+ * issued quote's PDF goes through the mocked `downloadProtectedFile`. The quote the issue
+ * answers with must carry its `id`, which is what the download's URL is built from.
+ */
+function mockSaveSuccess(quote: Record<string, unknown>): void {
+  apiFetchMock.mockResolvedValue({
+    ok: true,
+    json: async () => ({ quote, items: [] }),
+  });
+  downloadProtectedFileMock.mockResolvedValue(undefined);
 }
 
 /** The whole footer as text — its summary, unit totals and the Grand Total block. */
@@ -578,7 +601,7 @@ describe('the Customer Quote screen, priced', () => {
     fireEvent.change(screen.getByLabelText('Quantity (lf)'), { target: { value: '' } });
     expect(footerText(container)).toContain('Grand Total:$0.00');
 
-    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
     expect(
       screen.getByText('Line #1: Please enter linear feet greater than 0.')
     ).toBeInTheDocument();
@@ -600,7 +623,7 @@ describe('the Customer Quote screen, priced', () => {
       })
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
     expect(screen.getByText('Line #1: Please enter a whole number of pieces.')).toBeInTheDocument();
     expect(apiFetchMock).not.toHaveBeenCalled();
   });
@@ -684,13 +707,7 @@ describe('the Customer Quote screen, priced', () => {
   it('issues the choices the table priced, with the note and both percentages', async () => {
     const onQuoteIssued = vi.fn();
     const onNotify = vi.fn();
-    apiFetchMock.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        quote: { quote_number: '2026-0042', total_cents: 7350 },
-        items: [],
-      }),
-    });
+    mockSaveSuccess({ id: 42, quote_number: '2026-0042', total_cents: 7350 });
 
     const { container } = renderQuote(
       draft({
@@ -716,12 +733,18 @@ describe('the Customer Quote screen, priced', () => {
     expect(footerText(container)).toContain('Grand Total:$123.50');
     expect(footerText(container)).toContain('(-20%):$98.80');
 
-    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => expect(onQuoteIssued).toHaveBeenCalledTimes(1));
 
+    // One click, both halves: the issue first, then the issued quote's own PDF from the archive.
     expect(apiFetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = apiFetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/quotes');
+    expect(downloadProtectedFileMock).toHaveBeenCalledTimes(1);
+    expect(downloadProtectedFileMock).toHaveBeenCalledWith(
+      '/api/quotes/42/export/pdf',
+      'AdelCo-Quote-2026-0042.pdf'
+    );
     expect(init.method).toBe('POST');
     expect(JSON.parse(String(init.body))).toEqual({
       kind: 'product',
@@ -753,6 +776,54 @@ describe('the Customer Quote screen, priced', () => {
         },
       ],
     });
+    expect(onNotify).toHaveBeenCalledWith(
+      'success',
+      'Quote 2026-0042 issued and saved, PDF exported.'
+    );
+  });
+
+  it('still issues the quote when the PDF export fails after it', async () => {
+    const onQuoteIssued = vi.fn();
+    const onNotify = vi.fn();
+    apiFetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        quote: { id: 42, quote_number: '2026-0042', total_cents: 7350 },
+        items: [],
+      }),
+    });
+    downloadProtectedFileMock.mockRejectedValueOnce(new Error('Export failed.'));
+
+    renderQuote(draft({ items: [line({ rowKey: 'a', quantity_input: '10' })] }), {
+      onQuoteIssued,
+      onNotify,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    // The quote is issued either way; only its PDF failed, and the seller hears that.
+    await waitFor(() => expect(onQuoteIssued).toHaveBeenCalledTimes(1));
+    expect(onNotify).toHaveBeenCalledWith('error', 'Export failed.');
+  });
+
+  it('downloads no draft-stamped PDF for a seller who cannot read the issued archive', async () => {
+    const onQuoteIssued = vi.fn();
+    const onNotify = vi.fn();
+    mockSaveSuccess({ id: 42, quote_number: '2026-0042', total_cents: 7350 });
+
+    renderQuote(draft({ items: [line({ rowKey: 'a', quantity_input: '10' })] }), {
+      onQuoteIssued,
+      onNotify,
+      canViewIssued: false,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    // The issue still happens; the PDF half is skipped rather than answered with a document
+    // stamped DRAFT, which is what the draft export would print after an issue.
+    await waitFor(() => expect(onQuoteIssued).toHaveBeenCalledTimes(1));
+    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+    expect(downloadProtectedFileMock).not.toHaveBeenCalled();
     expect(onNotify).toHaveBeenCalledWith('success', 'Quote 2026-0042 issued and saved.');
   });
 
@@ -768,8 +839,10 @@ describe('the Customer Quote screen, priced', () => {
       HTMLButtonElement
     );
     // Each choice arrives with the rules of its own table, not one paragraph serving neither.
-    expect(screen.getByText(/choose the product, material type, size, components, and color/i)).toBeTruthy();
+    expect(screen.getByText(/the goods a customer buys/i)).toBeTruthy();
     expect(screen.getByText(/how many times the work is done/i)).toBeTruthy();
+    // The one rule both choices sit under is said above them, before the choice is made.
+    expect(screen.getByText(/chosen once/i)).toBeTruthy();
     // No table is drawn before a choice: the columns are the kind's, and the kind is not chosen.
     expect(screen.queryByRole('table')).toBeNull();
   });
@@ -850,7 +923,7 @@ describe('the Customer Quote screen, priced', () => {
     // instead of showing an empty picker (ADR-0013).
     expect(screen.getByText('No available colors')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
     expect(
       screen.getByText(
         'Line #1: Component "Hooded Vent" offers no available colors, so it cannot be quoted right now - make one of its Colors available again, or remove it in Components.'
@@ -884,7 +957,7 @@ describe('the Customer Quote screen, priced', () => {
     expect(screen.getByText('No longer declared for this Product')).toBeInTheDocument();
     expect(footerText(container)).toContain('Grand Total:$50.00');
 
-    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
     expect(
       screen.getByText(
         'Line #1: Component "Downpipes" is no longer declared by this Product - declare it again in Products, or remove it in Components.'
@@ -990,7 +1063,7 @@ describe('the Customer Quote screen, priced', () => {
         /Product “Ribbed Roof Panel” has no material types - a Preview cannot be quoted./
       )
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
   });
 
   it('says a Copied Quote re-priced from today, and asks for a replacement for a lost Size', () => {
@@ -1019,7 +1092,7 @@ describe('the Customer Quote screen, priced', () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/no longer available, please select a new one/)).toBeInTheDocument();
     // An unresolved Size is not priced by guesswork, so the quote cannot be issued.
-    expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
   });
 
   it('marks a Copied Line whose Material Type was renamed, and asks for a replacement by its old name', () => {
@@ -1052,7 +1125,7 @@ describe('the Customer Quote screen, priced', () => {
 
     // Nothing about the row is silently worth nothing: pressing Issue names the Material Type
     // the catalog lost, instead of letting the seller hear it from the server afterwards.
-    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
     expect(
       screen.getByText(
         'Line #1: Material Type "Galvanized" is no longer offered - please select a replacement.'
@@ -1117,6 +1190,8 @@ describe('a quote that records no quantity and no note', () => {
     URL.createObjectURL = vi.fn(() => 'blob:quote');
     URL.revokeObjectURL = vi.fn();
     apiFetchMock.mockResolvedValue({ ok: true, blob: async () => new Blob(['%PDF-1.7']) });
+    const onQuoteIssued = vi.fn();
+    const onNotify = vi.fn();
 
     renderQuote(
       draft({
@@ -1130,10 +1205,11 @@ describe('a quote that records no quantity and no note', () => {
             components: [component({ quantity_input: '40', in_total: true })],
           }),
         ],
-      })
+      }),
+      { onQuoteIssued, onNotify }
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
 
     const [url, init] = apiFetchMock.mock.calls[0] as [string, RequestInit];
@@ -1169,20 +1245,35 @@ describe('a quote that records no quantity and no note', () => {
         },
       ],
     });
+    // The switch turns Save into an export-only path: one call, no issue, and the seller is told.
+    expect(onQuoteIssued).not.toHaveBeenCalled();
+    expect(onNotify).toHaveBeenCalledWith(
+      'success',
+      'PDF exported. The quote remains a draft - it was not issued.'
+    );
   });
 
   it('exports a Service Quote’s own document, kind and all', async () => {
-    // The card offers the door, and the payload it posts names the kind whose table the server
-    // lays out: a Service Quote is never printed through a Product's columns.
+    // The switch-on Save is the one path that still posts a draft export, so it is where the
+    // payload's kind is read: it names the kind whose table the server lays out, so a Service
+    // Quote is never printed through a Product's columns. (A Save that issues downloads the
+    // issued quote's own PDF from the archive instead — no payload is posted for it.)
+    const onQuoteIssued = vi.fn();
+    const onNotify = vi.fn();
     URL.createObjectURL = vi.fn(() => 'blob:quote');
     URL.revokeObjectURL = vi.fn();
     apiFetchMock.mockResolvedValue({ ok: true, blob: async () => new Blob(['%PDF-1.7']) });
 
     renderQuote(
-      draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', quantity_input: '2' })] })
+      draft({
+        kind: 'service',
+        without_quantity_and_notes: true,
+        items: [serviceLine({ rowKey: 'a', quantity_input: '2' })],
+      }),
+      { onQuoteIssued, onNotify }
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
 
     const [url, init] = apiFetchMock.mock.calls[0] as [string, RequestInit];
@@ -1195,24 +1286,30 @@ describe('a quote that records no quantity and no note', () => {
       seller_name: null,
       down_payment_pct: null,
       senior_discount_pct: null,
+      without_quantity_and_notes: true,
       items: [
         {
           kind: 'service',
           service_id: 31,
           ceiling_qty: null,
-          quantity: 2,
+          quantity: null,
           note: null,
           products: [],
         },
       ],
     });
+    expect(onQuoteIssued).not.toHaveBeenCalled();
+    expect(downloadProtectedFileMock).not.toHaveBeenCalled();
   });
 
-  it('closes the Issue Quote button, because an issued Line is one that bills', () => {    renderQuote(
+  it('keeps Save open with the switch on, as the export-only path', () => {
+    renderQuote(
       draft({ without_quantity_and_notes: true, items: [line({ rowKey: 'a', quantity_input: '10' })] })
     );
 
-    expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
+    // An issued Line is one that bills, so the switch turns Save into an export-only path
+    // rather than closing it.
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
   });
 
   it('asks for every other column before exporting', () => {
@@ -1223,7 +1320,7 @@ describe('a quote that records no quantity and no note', () => {
       })
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
 
     expect(screen.getByText('Line #1: Please select a Material Type.')).toBeInTheDocument();
     expect(apiFetchMock).not.toHaveBeenCalled();
@@ -1354,13 +1451,7 @@ describe('the Customer Quote screen, priced in Each', () => {
   });
 
   it('sends a Service Quote payload: the kind, each Service, its count of work and its note', async () => {
-    apiFetchMock.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        quote: { id: 3, quote_number: '2026-0010', quote_date: '2026-03-15', total_cents: 75_000 },
-        items: [],
-      }),
-    });
+    mockSaveSuccess({ id: 3, quote_number: '2026-0010', quote_date: '2026-03-15', total_cents: 75_000 });
 
     renderQuote(
       draft({
@@ -1375,11 +1466,16 @@ describe('the Customer Quote screen, priced in Each', () => {
       })
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
 
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
     const [path, init] = apiFetchMock.mock.calls[0];
     expect(path).toBe('/api/quotes');
+    // The second half of the Save downloads the issued quote's own PDF from the archive.
+    expect(downloadProtectedFileMock).toHaveBeenCalledWith(
+      '/api/quotes/3/export/pdf',
+      'AdelCo-Quote-2026-0010.pdf'
+    );
 
     const sent = JSON.parse((init as RequestInit).body as string);
     expect(sent.kind).toBe('service');
@@ -1406,7 +1502,7 @@ describe('the Customer Quote screen, priced in Each', () => {
       draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', quantity_input: '1.5' })] })
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
 
     expect(await screen.findByText(/whole count of work/i)).toBeTruthy();
     expect(apiFetchMock).not.toHaveBeenCalled();
@@ -1418,18 +1514,18 @@ describe('the Customer Quote screen, priced in Each', () => {
     );
 
     // The kind is taken in the empty state, by the card that owns the draft. This card changes
-    // none of it, so nothing beside Clear Draft offers the other table (ADR-0021).
+    // none of it, so nothing beside Go Back offers the other table (ADR-0021).
     expect(screen.queryByRole('button', { name: /change the kind of quote/i })).toBeNull();
     expect(screen.queryByText(/^Change$/)).toBeNull();
   });
 
-  it('keeps Clear Draft in reach when the draft names a kind and holds no row', () => {
+  it('keeps Go Back in reach when the draft names a kind and holds no row', () => {
     const onClearDraftConfirmed = vi.fn();
     renderQuote(draft({ kind: 'product', items: [] }), { onClearDraftConfirmed });
 
     // A draft that holds only its kind has still chosen something to lose, and clearing it is
     // the one way back to the empty state where the other table is offered.
-    fireEvent.click(screen.getByRole('button', { name: /clear draft/i }));
+    fireEvent.click(screen.getByRole('button', { name: /go back/i }));
 
     expect(onClearDraftConfirmed).toHaveBeenCalledTimes(1);
   });
@@ -1555,13 +1651,7 @@ describe('the Customer Quote screen, priced by a Charge', () => {
   });
 
   it('sends the Charge each row picked, and no count where the row asks for none', async () => {
-    apiFetchMock.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        quote: { id: 8, quote_number: '2026-0011', quote_date: '2026-03-15', total_cents: 96_000 },
-        items: [],
-      }),
-    });
+    mockSaveSuccess({ id: 8, quote_number: '2026-0011', quote_date: '2026-03-15', total_cents: 96_000 });
 
     renderQuote(
       draft({
@@ -1573,7 +1663,7 @@ describe('the Customer Quote screen, priced by a Charge', () => {
       })
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
 
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
     const [, init] = apiFetchMock.mock.calls[0];
@@ -1586,13 +1676,7 @@ describe('the Customer Quote screen, priced by a Charge', () => {
   });
 
   it('prices a Service holding a single Charge, which leaves nothing to choose between', async () => {
-    apiFetchMock.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        quote: { id: 9, quote_number: '2026-0012', quote_date: '2026-03-15', total_cents: 30_000 },
-        items: [],
-      }),
-    });
+    mockSaveSuccess({ id: 9, quote_number: '2026-0012', quote_date: '2026-03-15', total_cents: 30_000 });
 
     const { container } = renderQuote(
       draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', service_id: 37 })] })
@@ -1606,7 +1690,7 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     expect(footerText(container)).toContain('$300.00');
 
     // The Charge travels as the point the row was priced at, even though nobody had to pick it.
-    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
     const [, init] = apiFetchMock.mock.calls[0];
     const sent = JSON.parse((init as RequestInit).body as string);
@@ -1641,7 +1725,7 @@ describe('the Customer Quote screen, priced by a Charge', () => {
       draft({ kind: 'service', items: [serviceLine({ rowKey: 'a', service_id: 36, quantity_input: '2' })] })
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
 
     expect(await screen.findByText(/Please pick the charge that prices this job/i)).toBeTruthy();
     expect(apiFetchMock).not.toHaveBeenCalled();
@@ -1655,7 +1739,7 @@ describe('the Customer Quote screen, priced by a Charge', () => {
       })
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
 
     expect(await screen.findByText(/whole number of workers/i)).toBeTruthy();
     expect(apiFetchMock).not.toHaveBeenCalled();
@@ -1677,8 +1761,9 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     // Under the switch it is the fifth cell: #, Service, Type, Products & Components, Price.
     expect(cells[4].textContent).toContain('1000 – 1500 sf');
     expect(cells[4].textContent).not.toContain('$280.00');
-    // An issued Line is one that bills, so the door stays closed while the switch is on.
-    expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
+    // An issued Line is one that bills, so with the switch on Save is the export-only path
+    // rather than a closed door.
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
   });
 });
 
@@ -1725,7 +1810,7 @@ describe('a Copied Service Quote', () => {
     ).toBeInTheDocument();
     // The row cannot go out as it stands: the server prices a Charge it holds, and this one it
     // does not.
-    expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
 
     // Picking the Charge the catalog does hold settles the row on today's figure — $340.00 a
     // worker, not the $400.00 the quote carries — and clears the flag with it.
@@ -1737,7 +1822,7 @@ describe('a Copied Service Quote', () => {
     expect(
       screen.queryByText('The catalog no longer holds this charge - please pick another.')
     ).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /issue quote/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
   });
 
   it('names a Service the catalog has lost, and asks for a replacement', () => {
@@ -1763,7 +1848,7 @@ describe('a Copied Service Quote', () => {
       'Service “Temporary Work” is no longer available - please select a replacement.'
     );
     expect(serviceLineTotal(row)).toContain('$0.00');
-    expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
   });
 
   it('flags a Service that changed how it charges, and prices it in today’s measure', () => {
@@ -1797,7 +1882,7 @@ describe('a Copied Service Quote', () => {
     // The row bills in the measure the catalog states today, so nothing on it is missing: the
     // notice is there to be read, and a measure-charged row refuses the issue itself until it is
     // given the Charge it now bills by.
-    expect(screen.getByRole('button', { name: /issue quote/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
   });
 
   it('flags a Service withdrawn from sale, and keeps the Charge it was sold at', () => {
@@ -1822,7 +1907,7 @@ describe('a Copied Service Quote', () => {
     expect(row.textContent).toContain(
       'Service “Holiday Lights” is no longer available - please select a replacement.'
     );
-    expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
   });
 });
 
@@ -1850,7 +1935,7 @@ describe('the products a Service carries', () => {
     });
   }
 
-  it('lists a Product beneath the Service, a cell under each header it answers to, at 85%', () => {
+  it('lists a Product beneath the Service, a cell under each header it answers to, at 90%', () => {
     const { container } = renderQuote(
       draft({
         kind: 'service',
@@ -1879,16 +1964,19 @@ describe('the products a Service carries', () => {
       Array.from(cell).reduce((sum, c) => sum + (c as HTMLTableCellElement).colSpan, 0)
     ).toBe(9);
 
-    // It is set at 85% of the Service's own row, and carries no caption of its own.
-    expect(goodRow.className).toContain('text-[0.85em]');
+    // It is set at 90% of the Service's own row, and carries no caption of its own.
+    expect(goodRow.className).toContain('text-[0.9em]');
 
-    // The name, with its Material Type and Size on a muted line beneath, then the Color.
-    expect(cell[1].textContent).toContain('Fascia');
+    // The name block reads as the Products table reads a Product: the Photo tile, and beside it
+    // one above the other — the name with its Color after a middle dot (no swatch of its own),
+    // the Material Type and Size, and the Price per Unit.
+    expect(within(cell[1]).getByLabelText('Fascia')).toBeInTheDocument();
+    expect(cell[1].textContent).toContain('Fascia · Charcoal Slate');
     expect(cell[1].textContent).toContain('Aluminum (26 ga 5" x 5\')');
-    expect(cell[1].textContent).toContain('Charcoal Slate');
-    // The control under Products & Components, an empty Price cell (a good carries no price of
-    // its own), its quantity under Quantity, an empty note, and its amount under Total Price —
-    // grey, because it is out of the price.
+    expect(cell[1].textContent).toContain('($5.00/lf)');
+    // The control under Products & Components, an empty Price cell (a good's own Price rides in
+    // its name block, not in a column), its quantity under Quantity, an empty note, and its
+    // amount under Total Price — grey, because it is out of the price.
     expect(
       within(cell[2]).getByRole('button', { name: /include in price for fascia/i })
     ).toBeInTheDocument();
@@ -2042,9 +2130,9 @@ describe('the products a Service carries', () => {
     );
 
     const [goodRow, partRow] = nestedRows(container);
-    // Three tiers on screen, as on paper: the Service, the good at 85%, its part at 70%.
-    expect(goodRow.className).toContain('text-[0.85em]');
-    expect(partRow.className).toContain('text-[0.7em]');
+    // Three tiers on screen, as on paper: the Service, the good at 90%, its part at 80%.
+    expect(goodRow.className).toContain('text-[0.9em]');
+    expect(partRow.className).toContain('text-[0.8em]');
     expect(partRow.textContent).toContain('Brackets');
     // 6 brackets at $1.25 each is $7.50, drawn grey: a cost sits inside one amount at a time.
     const partAmount = within(partRow).getByText('$7.50');
@@ -2096,12 +2184,13 @@ describe('the products a Service carries', () => {
     const [goodRow, partRow] = nestedRows(container);
     const goodName = within(goodRow).getByText('Fascia');
     const partName = within(partRow).getByText('Brackets');
-    // Three levels at the sizes the document prints them: the good at 85%, its part at 70%.
-    expect(goodRow.className).toContain('text-[0.85em]');
-    expect(partRow.className).toContain('text-[0.7em]');
-    // The name sits inside the indent the level gives it: the good one step in, the part two.
-    expect(goodName.parentElement!.parentElement!.className).toContain('pl-6');
-    expect(partName.parentElement!.parentElement!.className).toContain('pl-12');
+    // Three levels at the sizes the document prints them: the good at 90%, its part at 80%.
+    expect(goodRow.className).toContain('text-[0.9em]');
+    expect(partRow.className).toContain('text-[0.8em]');
+    // The name sits inside the indent the level gives it: the good one step in, the part two —
+    // three elements up from the name span: the title, the stack, the indented row block.
+    expect(goodName.parentElement!.parentElement!.parentElement!.className).toContain('pl-6');
+    expect(partName.parentElement!.parentElement!.parentElement!.className).toContain('pl-12');
     // 12 lf of fascia at $5.00, and 6 brackets at $1.25: both sit inside the Service's $250.00,
     // so both read grey and the Grand Total is the Service alone.
     expect(within(goodRow).getByText('$60.00').className).toContain('text-slate-400');
@@ -2193,13 +2282,7 @@ describe('the products a Service carries', () => {
   });
 
   it('sends the goods each Service carries, with their own Include in Price and parts', async () => {
-    apiFetchMock.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        quote: { id: 7, quote_number: '2026-0011', quote_date: '2026-03-15', total_cents: 60_000 },
-        items: [],
-      }),
-    });
+    mockSaveSuccess({ id: 7, quote_number: '2026-0011', quote_date: '2026-03-15', total_cents: 60_000 });
 
     renderQuote(
       draft({
@@ -2221,7 +2304,7 @@ describe('the products a Service carries', () => {
       })
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /issue quote/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
 
     const [, init] = apiFetchMock.mock.calls[0];
@@ -2274,9 +2357,13 @@ describe('the products a Service carries', () => {
     );
 
     // A good the catalog cannot sell closes the door that issues, exactly as a broken product
-    // row does — and the export states why, naming the good and the Service it hangs beneath.
-    expect(screen.getByRole('button', { name: /issue quote/i })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
+    // row does.
+    expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
+
+    // The export still states why, naming the good and the Service it hangs beneath: with the
+    // switch on, Save is the export-only path, and its validation names the good.
+    fireEvent.click(screen.getByLabelText('Without quantity and notes'));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
 
     expect(await screen.findByText(/Line #1: Product "Ribbed Roof Panel":/)).toBeInTheDocument();
     expect(apiFetchMock).not.toHaveBeenCalled();

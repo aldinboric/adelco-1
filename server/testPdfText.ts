@@ -155,8 +155,10 @@ export function textRuns(pdf: Buffer): TextRun[][] {
     // when its `BT` opens.
     let fill = '';
     let ink = '';
+    // The glyph array stops at its own `]`: a dash pattern (`[2 2] 0 d`) opens a bracket too,
+    // and a pattern that ran on to a later `] TJ` would swallow the text block in between.
     for (const op of content.matchAll(
-      /(?<fill>[\d.]+ [\d.]+ [\d.]+ (?:rg|scn))|(?<tm>1 0 0 1 [\d.-]+ [\d.-]+ Tm)|\/(?<font>F\d+) (?<size>[\d.]+) Tf|\[(?<glyphs>[\s\S]*?)\]\s*TJ|(?<bt>\bBT\b)/g
+      /(?<fill>[\d.]+ [\d.]+ [\d.]+ (?:rg|scn))|(?<tm>1 0 0 1 [\d.-]+ [\d.-]+ Tm)|\/(?<font>F\d+) (?<size>[\d.]+) Tf|\[(?<glyphs>[^\]]*?)\]\s*TJ|(?<bt>\bBT\b)/g
     )) {
       const groups = op.groups ?? {};
       if (groups.fill !== undefined) {
@@ -271,6 +273,69 @@ export function strokePaths(pdf: Buffer): Array<Array<Array<[number, number]>>> 
       }
     }
     pages.push(stroked);
+  }
+  return pages;
+}
+
+/** One horizontal rule a page stroked: its ends, and the dash pattern in force when it was drawn. */
+export interface HorizontalRule {
+  /** The rule's y, in points from the page's top edge. */
+  y: number;
+  /** The rule's two ends, in points from the page's left edge. */
+  x0: number;
+  x1: number;
+  /** The dash pattern active when the rule was stroked, or null for a solid rule. */
+  dash: number[] | null;
+}
+
+/**
+ * Every two-point horizontal path a page stroked, each with the dash pattern in force when it
+ * was stroked — the rules a nested block parts its rows with, read back from the bytes rather
+ * than from how they were drawn. Vertical dividers and multi-point frames are not rules here.
+ */
+export function horizontalRules(pdf: Buffer): HorizontalRule[][] {
+  const pages: HorizontalRule[][] = [];
+
+  for (const { content } of pageContents(pdf)) {
+    const rules: HorizontalRule[] = [];
+    let dash: number[] | null = null;
+    // A dash set inside `q … Q` is undone by the `Q`, so the pattern in force is a stack.
+    const dashStack: Array<number[] | null> = [];
+    let path: Array<[number, number]> = [];
+    for (const line of content.split('\n')) {
+      if (/TJ|Tf|Tm|BT|ET/.test(line)) continue;
+      const trimmed = line.trim();
+      if (trimmed === 'q') {
+        dashStack.push(dash);
+        continue;
+      }
+      if (trimmed === 'Q') {
+        dash = dashStack.pop() ?? null;
+        continue;
+      }
+      const dashSet = line.match(/^\[([\d.\s]*)\]\s+[\d.]+\s+d$/);
+      if (dashSet) {
+        const pattern = dashSet[1].trim();
+        dash = pattern ? pattern.split(/\s+/).map(Number) : null;
+        continue;
+      }
+      const parts = trimmed.split(/\s+/);
+      const op = parts[parts.length - 1];
+      const nums = parts.slice(0, -1).map(Number);
+      if (op === 'm' && nums.length === 2) {
+        path = [[nums[0], nums[1]]];
+      } else if (op === 'l' && nums.length === 2) {
+        path.push([nums[0], nums[1]]);
+      } else if (op === 'S') {
+        if (path.length === 2 && path[0][1] === path[1][1]) {
+          rules.push({ y: path[0][1], x0: path[0][0], x1: path[1][0], dash });
+        }
+        path = [];
+      } else if (op === 'f' || op === 'n' || op === 're' || op === 'B' || op === 'b') {
+        path = [];
+      }
+    }
+    pages.push(rules);
   }
   return pages;
 }

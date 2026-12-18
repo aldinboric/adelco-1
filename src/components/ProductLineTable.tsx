@@ -59,6 +59,8 @@ export interface ProductLineComponentRow {
   colorRequired: boolean;
   /** The Unit the part's own Product sells in, or null where it is Fixed Price (ADR-0011). */
   unit: ProductUnit;
+  /** What the part prices at per Unit, or null while it has nothing to price itself from. */
+  basePriceCents: number | null;
   quantity: number | null;
   /** Whether the part is charged on top of its Product, or already inside its amount. */
   inTotal: boolean;

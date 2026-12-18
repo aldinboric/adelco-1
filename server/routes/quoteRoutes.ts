@@ -199,6 +199,7 @@ function buildDraftServicePayloadForExport(
           length_ft: good.length_ft,
           color_name: good.color_name,
           color_hex: good.color_hex,
+          product_price_per_lf_cents: good.product_price_per_lf_cents,
         },
         ...good.components.map((component) => ({
           product_name: component.product_name,
@@ -218,6 +219,7 @@ function buildDraftServicePayloadForExport(
           length_ft: component.length_ft,
           color_name: component.color_name,
           color_hex: component.color_hex,
+          product_price_per_lf_cents: component.product_price_per_lf_cents,
         })),
       ]),
     ]),
@@ -885,24 +887,30 @@ export function createQuoteRouter(): Router {
           // Services it opened, and the goods they carried. Nothing is dropped, so a good whose
           // Service is gone still prints where it was sold. An Each Service's amount is its
           // Price and holds no Charges, so no range prints under it.
-          items: items.map((row) => ({
-            product_name: row.product_name,
-            product_image_path: row.product_image_path,
-            service_type: row.service_type,            unit: row.unit,
-            service_price_cents: row.service_price_cents,
-            service_range: row.service_range,
-            quantity: row.quantity,
-            note: row.note,
-            line_total_cents: row.line_total_cents,
-            depth: archivedLineLevel(row, parentOf(row)),
-            in_total: row.in_total,
-            material_type: row.material_type,
-            width_in: row.width_in,
-            gauge: row.gauge,
-            length_ft: row.length_ft,
-            color_name: row.color_name,
-            color_hex: row.color_hex,
-          })),
+          items: items.map((row) => {
+            const depth = archivedLineLevel(row, parentOf(row));
+            return {
+              product_name: row.product_name,
+              product_image_path: row.product_image_path,
+              service_type: row.service_type,
+              unit: row.unit,
+              service_price_cents: row.service_price_cents,
+              service_range: row.service_range,
+              quantity: row.quantity,
+              note: row.note,
+              line_total_cents: row.line_total_cents,
+              depth,
+              in_total: row.in_total,
+              material_type: row.material_type,
+              width_in: row.width_in,
+              gauge: row.gauge,
+              length_ft: row.length_ft,
+              color_name: row.color_name,
+              color_hex: row.color_hex,
+              // A nested good prints its Price per Unit under its spec; a Service Line carries none.
+              product_price_per_lf_cents: depth > 0 ? row.product_price_per_lf_cents : null,
+            };
+          }),
         };
         void sendExport(res, 'application/pdf', `AdelCo-Quote-${quote.quote_number}.pdf`, () =>
           buildServiceQuotePdf(payload)

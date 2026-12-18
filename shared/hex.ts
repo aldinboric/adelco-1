@@ -36,3 +36,19 @@ export function hexToRgb(hex: string): { r: number; g: number; b: number } {
     b: parseInt(clean.slice(4, 6), 16),
   };
 }
+
+/**
+ * A `#RRGGBB` colour lightened toward white by `fraction` (0…1): each channel moves that
+ * fraction of the remaining way to 255, so 0 returns the colour unchanged and 1 returns
+ * white. This is the step a document level prints lighter by — a Component's row a shade
+ * above the Product row it belongs to — and any screen mirroring it takes the same helper.
+ */
+export function lightenHex(hex: string, fraction: number): string {
+  const { r, g, b } = hexToRgb(hex);
+  const step = Math.min(Math.max(fraction, 0), 1);
+  const channel = (value: number): string =>
+    Math.round(value + (255 - value) * step)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${channel(r)}${channel(g)}${channel(b)}`.toUpperCase();
+}

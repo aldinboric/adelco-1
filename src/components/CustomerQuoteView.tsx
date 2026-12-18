@@ -1,7 +1,6 @@
 import {
   AlertCircle,
   CheckCircle2,
-  FileText,
   Plus,
   RotateCcw,
   Trash2,
@@ -51,7 +50,7 @@ import type {
   QuotePayloadServiceGood,
   Service,
 } from '../types';
-import { apiFetch } from '../utils/api';
+import { apiFetch, downloadProtectedFile } from '../utils/api';
 import { downloadBlobResponse, formatCAD, splitCAD } from '../utils/format';
 import { computeProductRows, productRowRefusal, type ProductRowCatalog } from '../utils/productRows';
 import { pickerWidthFloors, servicePickerLabel, servicePickerWidthFloors } from '../utils/quotePickerWidths';
@@ -83,14 +82,22 @@ function quotableNow(service: Service): boolean {
  * `Quote products`, and again over the table once the kind is chosen.
  */
 const PRODUCT_TABLE_INSTRUCTIONS =
-  "Add one or more products from your catalog. For each line, choose the product, material type, size, components, and color, then enter the quantity in the product's own unit - linear feet, square feet, pieces, or pounds - to calculate the total price. Fixed-price products have no quantity.";
+  'The goods a customer buys. On each line: the product, its material type, size, color and quantity.';
 
 /**
  * What the Service table asks, which is not what the Product table asks: a Service carries no
  * Material Type, Size or Color, and its amount is the catalog's, so there is no rate to type.
  */
 const SERVICE_TABLE_INSTRUCTIONS =
-  'Add one or more services from your catalog. For each line, choose the service and enter how many times the work is done - a wall washed twice is 2 ea - and the row bills the price the catalog states for it in Each, that many times. A note tells the customer what the work is.';
+  'The work you do for them. On each line: the service, and how many times the work is done.';
+
+/**
+ * The one rule both choices sit under, said above them so it is read before the choice rather
+ * than after it: the kind is taken once, and the other table is reached by clearing the draft
+ * (ADR-0021).
+ */
+const KIND_TAKEN_ONCE_WARNING =
+  'A quote is one kind, chosen once. To fill the other table, clear the draft and start a new quote.';
 
 /**
  * One of the two tables the empty state offers: the button that starts it, and the instructions
@@ -110,7 +117,7 @@ function KindChoice({
   onChoose: () => void;
 }) {
   return (
-    <div className="flex flex-col rounded-xl border border-slate-200 bg-white p-4">
+    <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-white p-4 text-center">
       <button
         type="button"
         onClick={onChoose}
@@ -154,6 +161,12 @@ interface CustomerQuoteViewProps {
    */
   services?: Service[];
   canExport?: boolean;
+  /**
+   * Whether the seller may read the Issued Quotes archive. The issued quote's own PDF is
+   * served by an endpoint that requires it, so a Save that issues downloads that PDF only
+   * when this holds — otherwise no PDF is downloaded rather than a draft-stamped one.
+   */
+  canViewIssued?: boolean;
   onQuoteIssued: (detail: IssuedQuoteDetail) => void;
   onClearDraftConfirmed: () => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
@@ -166,12 +179,12 @@ export function CustomerQuoteView({
   colors,
   services = [],
   canExport = true,
+  canViewIssued = false,
   onQuoteIssued,
   onClearDraftConfirmed,
   onNotify,
 }: CustomerQuoteViewProps) {
-  const [issuing, setIssuing] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
   // The Product Line whose Components window is open, by rowKey; null while it is closed.
@@ -757,19 +770,54 @@ export function CustomerQuoteView({
     return payloadItems;
   };
 
-  const handleIssueQuote = async () => {
-    setValidationError(null);
-    // An issued Line is one that bills, and a Line with no quantity bills nothing: the switch
-    // has its own export, and the button that issues is closed while it is on.
-    if (withoutQuantityAndNotes) {
-      setValidationError('Turn "Without quantity and notes" off to issue this quote.');
-      return;
+  /**
+   * The draft PDF, downloaded only while the quote remains a draft: the switch-on Save that
+   * exports without issuing. The document prints DRAFT where an issued quote prints its
+   * number, which is honest here and would be wrong after an issue — that half of a Save
+   * downloads the issued quote's own PDF from the archive instead.
+   */
+  const exportDraftPdf = async (items: QuotePayloadLine[]): Promise<void> => {
+    const res = await apiFetch('/api/quotes/draft/export/pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      // The draft export prints its Quantity, Notes and Total Price columns empty when the
+      // quote records neither, so the switch travels with the payload.
+      body: JSON.stringify(quotePayload(items, withoutQuantityAndNotes)),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || 'Export failed.');
     }
+    const blob = await res.blob();
+    downloadBlobResponse(blob, `AdelCo-Draft-Quote-${draft.quote_date}.pdf`);
+  };
+
+  /**
+   * One click does what the Issue Quote and Export PDF buttons did separately. With the switch
+   * off, Save issues the quote and then downloads the issued quote's own PDF — the document
+   * that carries the number it was issued under, read from the archive before the issued quote
+   * replaces the draft on screen; a seller without the Issued Quotes permission cannot read
+   * that endpoint, so no PDF is downloaded for them rather than a draft-stamped one. With the
+   * switch on, an issued Line would bill, so Save only exports the draft PDF and the quote
+   * stays a draft. The export is skipped for a seller without the exports permission, exactly
+   * as its button was hidden from them.
+   */
+  const handleSave = async () => {
+    setValidationError(null);
     const items = validateBeforeSubmit();
     if (!items) return;
 
-    setIssuing(true);
+    setSaving(true);
     try {
+      if (withoutQuantityAndNotes) {
+        if (canExport) {
+          await exportDraftPdf(items);
+          onNotify('success', 'PDF exported. The quote remains a draft - it was not issued.');
+        }
+        return;
+      }
+
+      // Issue first: a failed issue abandons the save before anything is downloaded.
       const res = await apiFetch('/api/quotes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -779,44 +827,31 @@ export function CustomerQuoteView({
       if (!res.ok) {
         throw new Error(data.error || 'Failed to issue quote.');
       }
-      onNotify('success', `Quote ${data.quote.quote_number} issued and saved.`);
+
+      // Then the issued quote's own PDF, downloaded from the archive before the issued quote
+      // replaces the draft on screen. The quote is issued either way, so a failed export is
+      // reported without undoing the issue.
+      if (canExport && canViewIssued) {
+        try {
+          await downloadProtectedFile(
+            `/api/quotes/${data.quote.id}/export/pdf`,
+            `AdelCo-Quote-${data.quote.quote_number}.pdf`
+          );
+          onNotify('success', `Quote ${data.quote.quote_number} issued and saved, PDF exported.`);
+        } catch (exportErr) {
+          const msg = exportErr instanceof Error ? exportErr.message : 'Export failed.';
+          onNotify('error', msg);
+        }
+      } else {
+        onNotify('success', `Quote ${data.quote.quote_number} issued and saved.`);
+      }
       onQuoteIssued(data as IssuedQuoteDetail);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to issue quote.';
       setValidationError(msg);
       onNotify('error', msg);
     } finally {
-      setIssuing(false);
-    }
-  };
-
-  const handleExportDraft = async () => {
-    setValidationError(null);
-    const items = validateBeforeSubmit();
-    if (!items) return;
-
-    setExporting(true);
-    try {
-      const res = await apiFetch('/api/quotes/draft/export/pdf', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        // The draft export prints its Quantity, Notes and Total Price columns empty when the
-        // quote records neither, so the switch travels with the payload.
-        body: JSON.stringify(quotePayload(items, withoutQuantityAndNotes)),
-      });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || 'Export failed.');
-      }
-      const blob = await res.blob();
-      downloadBlobResponse(blob, `AdelCo-Draft-Quote-${draft.quote_date}.pdf`);
-      onNotify('success', 'Draft quote exported to PDF.');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Export failed.';
-      setValidationError(msg);
-      onNotify('error', msg);
-    } finally {
-      setExporting(false);
+      setSaving(false);
     }
   };
 
@@ -884,7 +919,7 @@ export function CustomerQuoteView({
                       the footer's controls, ahead of the two shares of a Grand Total. */}
                   <label
                     className="flex shrink-0 cursor-pointer items-center gap-2 text-xs text-slate-600"
-                    title="Hide Quantity, Notes and Total Price on this quote, and export its PDF without them. An issued quote always bills, so this switch closes the Issue Quote button."
+                    title="Hide Quantity, Notes and Total Price on this quote. Save then only exports its PDF without them and leaves the quote unissued - an issued Line is one that bills."
                   >
                     <input
                       type="checkbox"
@@ -1080,8 +1115,8 @@ export function CustomerQuoteView({
 
           <div className="flex flex-wrap items-center gap-2.5">
             {/* The kind is taken once, in the empty state below, and is not changed from here:
-                Clear Draft is the one way back to it, so it stands whenever the draft holds
-                anything to clear — its rows, or the kind alone (ADR-0021). */}
+                Go Back is the one way back to that empty state, so the button stands whenever
+                the draft holds anything to clear — its rows, or the kind alone (ADR-0021). */}
             {(draft.items.length > 0 || draft.kind !== null) && (
               <button
                 type="button"
@@ -1089,37 +1124,24 @@ export function CustomerQuoteView({
                 className="ui-btn-secondary"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Clear Draft
+                Go Back
               </button>
             )}
             {draft.items.length > 0 && (
-              <>
-                {canExport && (
-                  <button
-                    type="button"
-                    disabled={exporting}
-                    onClick={handleExportDraft}
-                    className="ui-btn-secondary"
-                  >
-                    <FileText className="h-3.5 w-3.5 text-[#084091]" />
-                    {exporting ? 'Exporting...' : 'Export PDF'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={issuing || hasAnySelectionError || withoutQuantityAndNotes}
-                  onClick={handleIssueQuote}
-                  title={
-                    withoutQuantityAndNotes
-                      ? 'Turn "Without quantity and notes" off to issue this quote: an issued Line is one that bills.'
-                      : undefined
-                  }
-                  className="ui-btn-green border border-[#21572e] shadow-2xs disabled:border-slate-300"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  {issuing ? 'Issuing Quote...' : 'Issue Quote'}
-                </button>
-              </>
+              <button
+                type="button"
+                // With the switch off, Save issues and so closes on a broken copied row, as the
+                // Issue Quote button did; with it on, Save only exports, as the Export PDF
+                // button did, and needs the exports permission that button was shown for.
+                disabled={
+                  saving || (withoutQuantityAndNotes ? !canExport : hasAnySelectionError)
+                }
+                onClick={handleSave}
+                className="ui-btn-green border border-[#21572e] shadow-2xs disabled:border-slate-300"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {saving ? 'Saving...' : 'Save'}
+              </button>
             )}
           </div>
         </div>
@@ -1139,7 +1161,7 @@ export function CustomerQuoteView({
         <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
           <div>
-            <span className="font-semibold">Action required before issuing:</span> One or more
+            <span className="font-semibold">Action required before saving:</span> One or more
             items from the copied quote are no longer available or were deleted. Please select a
             replacement in the highlighted red cells below.
           </div>
@@ -1160,13 +1182,12 @@ export function CustomerQuoteView({
             {draft.kind === null ? (
               <>
                 <h3 className="text-xl font-semibold text-slate-900">Start a Customer Quote</h3>
-                <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-slate-500">
-                  A quote is one kind: the goods a customer buys, or the work you do for them.
-                  Choose the table you are about to fill, and the instructions beside it are the
-                  rules of that table. The kind is taken once — to fill the other table, start a
-                  new quote.
+                {/* The one rule both choices sit under, above them, so it is read before the
+                    choice is made (ADR-0021). */}
+                <p className="mt-4 max-w-lg rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-800">
+                  {KIND_TAKEN_ONCE_WARNING}
                 </p>
-                <div className="mt-6 grid w-full max-w-3xl gap-4 text-left sm:grid-cols-2">
+                <div className="mt-6 grid w-full max-w-3xl gap-4 sm:grid-cols-2">
                   <KindChoice
                     label="Quote products"
                     instructions={PRODUCT_TABLE_INSTRUCTIONS}

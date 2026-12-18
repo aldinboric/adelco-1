@@ -3,7 +3,7 @@
 // generated for this run — never a word someone could look up and sign in with.
 
 import crypto from 'crypto';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { startTestApp } from './routes/testServer.ts';
 
 const { api, baseUrl, login, getDb } = await startTestApp({
@@ -126,6 +126,89 @@ describe('a stored password hash', () => {
     // As far as a hash is judged with no password to try: no 64 bytes are distinguishable from a
     // real digest, so this is the limit of what the archive can be asked, not a gap in the rule.
     expect(isVerifiablePasswordHash(`abcd:${'ab'.repeat(64)}`)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// A session's last seen time
+//
+// The throttle is a minute wide, and the server answering the requests runs in this process: the
+// test does not wait for the minute, it ages the row behind the API's back and lets the next
+// request be the one that must notice. The sign-in here is a real one and it gives its lockout
+// attempt back, so it spends none of the address budget the block below counts out.
+// ---------------------------------------------------------------------------------------------
+
+describe("a signed-in session's last seen time", () => {
+  const username = 'session-throttle';
+  const password = 'their-password-123';
+  let cookie: string;
+
+  beforeAll(async () => {
+    await seedAccount(username, password);
+    cookie = await login(username, password);
+  });
+
+  /** The session row this account holds, read behind the API's back. */
+  function lastSeenAt(): string {
+    const row = getDb()
+      .prepare(
+        `SELECT s.last_seen_at AS last_seen_at
+         FROM user_sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE u.username = ?`
+      )
+      .get(username) as { last_seen_at: string };
+    return row.last_seen_at;
+  }
+
+  /** Ages the session by two minutes, so the next request is the one that must advance it. */
+  function ageSessionByTwoMinutes(): string {
+    const stale = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    getDb()
+      .prepare(
+        `UPDATE user_sessions SET last_seen_at = ?
+         WHERE user_id = (SELECT id FROM users WHERE username = ?)`
+      )
+      .run(stale, username);
+    return stale;
+  }
+
+  /** How many rows this connection has written since it opened — the writes a request commits. */
+  function rowsWritten(): number {
+    const counted = getDb().prepare('SELECT total_changes() AS written').get() as { written: number };
+    return counted.written;
+  }
+
+  it('advances once a minute, not once a request', async () => {
+    const stale = ageSessionByTwoMinutes();
+
+    // The request that arrives after the minute advances it.
+    expect((await api('/auth/me', { cookie })).status).toBe(200);
+    const advanced = lastSeenAt();
+    expect(Date.parse(advanced)).toBeGreaterThan(Date.parse(stale));
+
+    // The request right after it, still inside that minute, leaves it where the first one put it —
+    // and leaves the database untouched, which a rewrite carrying the same millisecond would not.
+    const written = rowsWritten();
+    expect((await api('/auth/me', { cookie })).status).toBe(200);
+    expect(lastSeenAt()).toBe(advanced);
+    expect(rowsWritten()).toBe(written);
+
+    // Another minute gone, and the next request advances it again.
+    const staleAgain = ageSessionByTwoMinutes();
+    expect((await api('/auth/me', { cookie })).status).toBe(200);
+    expect(Date.parse(lastSeenAt())).toBeGreaterThan(Date.parse(staleAgain));
+  });
+
+  it('answers with the account, not with the row it was read from', async () => {
+    const me = await api('/auth/me', { cookie });
+
+    expect(me.status).toBe(200);
+    // The session columns the read needed to answer at all stay where they were read.
+    expect(me.body.user).not.toHaveProperty('last_seen_at');
+    expect(me.body.user).not.toHaveProperty('session_id');
+    expect(me.body.user).not.toHaveProperty('session_expires_at');
+    expect(me.body.user.username).toBe(username);
   });
 });
 

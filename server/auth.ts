@@ -363,9 +363,12 @@ function getAuthenticatedUserFromRequest(req: Request): { user: PublicAuthUser; 
   const tokenHash = hashSessionToken(rawToken);
   const nowIso = new Date().toISOString();
 
+  // The throttle below compares against the session's own `last_seen_at`, so the read has to carry
+  // it: `u.*` holds `last_login_at` and nothing like it.
   const row = db
     .prepare(
-      `SELECT u.*, s.expires_at AS session_expires_at, s.id AS session_id
+      `SELECT u.*, s.expires_at AS session_expires_at, s.id AS session_id,
+              s.last_seen_at AS last_seen_at
        FROM user_sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?`

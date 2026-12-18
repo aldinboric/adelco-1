@@ -1,5 +1,7 @@
 // Integration test for the validation a restored archive must pass: an archive that leaves nobody
-// able to sign in is refused, and the catalog the seller already had stays live.
+// able to sign in, or that lacks a table the catalog has always carried, is refused — and the
+// catalog the seller already had stays live. An archive from before a card existed is not refused
+// for its age: the schema writes the table that card would have, and the app answers from it.
 
 import AdmZip from 'adm-zip';
 import Database from 'better-sqlite3';
@@ -15,7 +17,8 @@ const { api, apiBuffer, login, getDb } = await startTestApp({
   routers: async () => {
     const { createBackupRouter } = await import('./backupRoutes.ts');
     const { createCatalogRouter } = await import('./catalogRoutes.ts');
-    return [createCatalogRouter(), createBackupRouter()];
+    const { createServicesRouter } = await import('./servicesRoutes.ts');
+    return [createCatalogRouter(), createServicesRouter(), createBackupRouter()];
   },
 });
 
@@ -38,10 +41,11 @@ async function colorNames(cookie: string): Promise<string[]> {
 }
 
 /**
- * The same archive, with its `users` table rewritten by `mutate` before it is zipped back up. Every
- * other entry — the photos included — is the one the download wrote.
+ * The same archive, with its database rewritten by `mutate` before it is zipped back up — how a
+ * catalog from another time, or another state, is built out of a real download. Every other entry
+ * — the photos included — is the one the download wrote.
  */
-function archiveWithCraftedUsers(
+function archiveWithDatabase(
   zipBuffer: Buffer,
   mutate: (db: Database.Database) => void
 ): Buffer {
@@ -64,16 +68,28 @@ function archiveWithCraftedUsers(
   }
 }
 
+/**
+ * The archive a catalog from before Services existed would have written: the same catalog with the
+ * two Services tables dropped. The card arrived after the backup route did, so an archive naming
+ * neither table is early rather than broken — the schema that opens the restored file writes them.
+ */
+function archiveFromBeforeServices(zipBuffer: Buffer): Buffer {
+  return archiveWithDatabase(zipBuffer, (db) => {
+    db.exec('DROP TABLE service_charges;');
+    db.exec('DROP TABLE services;');
+  });
+}
+
 /** The same archive with every account disabled, so no administrator could sign in after it. */
 function archiveWithoutActiveAdmin(zipBuffer: Buffer): Buffer {
-  return archiveWithCraftedUsers(zipBuffer, (db) => {
+  return archiveWithDatabase(zipBuffer, (db) => {
     db.prepare('UPDATE users SET is_active = 0').run();
   });
 }
 
 /** The same archive with its administrators' stored hashes replaced by `storedHash`. */
 function archiveWithAdminHash(zipBuffer: Buffer, storedHash: string): Buffer {
-  return archiveWithCraftedUsers(zipBuffer, (db) => {
+  return archiveWithDatabase(zipBuffer, (db) => {
     db.prepare("UPDATE users SET password_hash = ? WHERE role = 'admin' AND is_active = 1").run(
       storedHash
     );
@@ -174,8 +190,61 @@ describe('POST /api/backup/restore validation', () => {
     expect(await login('admin', 'admin')).toBeTruthy();
   });
 
-  // Kept last: it is the one case whose archive lands, and it leaves nobody signed in — the
-  // account the archive carries is signed in to from here, with the password it carried.
+  it('refuses an archive missing a table that carries the catalog, and names it', async () => {
+    const cookie = await login('admin', 'admin');
+    const mine = await api('/colors', {
+      method: 'POST',
+      cookie,
+      body: { name: 'Survives Missing Table', hex_code: '#555555' },
+    });
+    expect(mine.status).toBe(201);
+
+    const zip = await backupZip(cookie);
+    const refused = await restore(
+      cookie,
+      archiveWithDatabase(zip, (db) => {
+        db.exec('DROP TABLE metal_colors;');
+      })
+    );
+
+    // A Colors card with no table behind it is a catalog with no Colors: the archive is judged
+    // for the table it lacks, and the sentence says which one.
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toContain('missing table metal_colors');
+    expect(await colorNames(cookie)).toContain('Survives Missing Table');
+  });
+
+  it('accepts an archive from before Services, and the schema writes the tables it lacks', async () => {
+    const cookie = await login('admin', 'admin');
+    const zip = await backupZip(cookie);
+
+    const restored = await restore(cookie, archiveFromBeforeServices(zip));
+
+    expect(restored.status, JSON.stringify(restored.body)).toBe(200);
+    expect(restored.body).toEqual({ restored: true });
+
+    // A restore signs everybody out, so every read below is made with a session made after it.
+    const afterRestore = await login('admin', 'admin');
+
+    // The archive was written when the card did not exist, so the catalog it carries holds no
+    // Service — early, not corrupt.
+    const listed = await api('/services', { cookie: afterRestore });
+    expect(listed.status).toBe(200);
+    expect(listed.body).toEqual([]);
+
+    // And the migration still ran: the table is there, and takes a Service the panel saves.
+    const form = new FormData();
+    form.append('name', 'Window Cleaning');
+    form.append('type', 'inclusive');
+    form.append('unit', 'ea');
+    form.append('price_cents', '9000');
+    const saved = await api('/services', { method: 'POST', form, cookie: afterRestore });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    expect(saved.body).toMatchObject({ name: 'Window Cleaning', price_cents: 9000 });
+  });
+
+  // Kept last: of the archives that land, this is the one that changes the password the rest of
+  // the suite signs in with — the account it carries signs in from here with what it carried.
   it('accepts an archive whose administrator carries a legacy salt:hex hash', async () => {
     const cookie = await login('admin', 'admin');
     const zip = await backupZip(cookie);

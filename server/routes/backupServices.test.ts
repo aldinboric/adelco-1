@@ -2,9 +2,10 @@
 // photos — beside the Products catalog it has always carried (ADR-0018).
 //
 // What a caller sees is what these tests read: the entries an archive holds, the services and
-// photos a restore brings back, a refusal's sentence, and the catalog the running app answers
-// with afterwards. The services tables travel inside `adelco.db`, so the archive's own copy is
-// opened read-only to say what the download carried.
+// photos a restore brings back, an archive from before the card existing restoring rather than
+// being refused, and the catalog the running app answers with afterwards. The services tables
+// travel inside `adelco.db`, so the archive's own copy is opened read-only to say what the
+// download carried.
 
 import AdmZip from 'adm-zip';
 import Database from 'better-sqlite3';
@@ -237,9 +238,9 @@ describe('restoring an archive that carries Services', () => {
     expect(Buffer.compare(served.buf, stored!)).toBe(0);
   });
 
-  it('refuses an archive that predates the Services tables, naming the table it lacks', async () => {
+  it('restores an archive that predates the Services tables, and one with a Charge saves after', async () => {
     const cookie = await login('admin', 'admin');
-    const windowCleaning = await saveService(cookie, {
+    await saveService(cookie, {
       name: 'Window Cleaning',
       type: 'inclusive',
       unit: 'ea',
@@ -247,20 +248,31 @@ describe('restoring an archive that carries Services', () => {
     });
     const zip = await backupZip(cookie);
 
-    // A catalog from before Services existed: the archive names no Services table at all.
-    const earlyArchive = archiveWith(zip, (db) => {
+    // A catalog from before Services existed: the archive names no Services table at all. The card
+    // arrived after the backup route did, so this archive is early, not broken.
+    const fromBeforeServices = archiveWith(zip, (db) => {
       db.exec('DROP TABLE service_charges;');
       db.exec('DROP TABLE services;');
     });
 
-    const refused = await restore(cookie, earlyArchive);
+    const restored = await restore(cookie, fromBeforeServices);
+    expect(restored.status, JSON.stringify(restored.body)).toBe(200);
 
-    expect(refused.status).toBe(400);
-    expect(refused.body.error).toContain('missing table services');
+    // A restore signs everybody out, so every read below is made with a session made after it.
+    const afterRestore = await login('admin', 'admin');
+    // Nothing in the archive billed as work, so the card draws the archive's Services catalog,
+    // which is empty rather than absent.
+    expect(await services(afterRestore)).toEqual([]);
 
-    // The catalog the seller already had is the one still being served.
-    const rows = await services(cookie);
-    expect(rows.find((row) => row.id === windowCleaning.id)?.name).toBe('Window Cleaning');
+    // Both tables were written by the schema that opened the restored file: a Service carrying a
+    // Charge saves, and its schedule is read back with it.
+    const pressureWashing = await saveService(afterRestore, {
+      name: 'Pressure Washing',
+      type: 'inclusive',
+      unit: 'sf',
+      charges: JSON.stringify([{ ceiling_qty: 1000, price_cents: 15000 }]),
+    });
+    expect(pressureWashing.charges).toMatchObject([{ ceiling_qty: 1000, price_cents: 15000 }]);
   });
 
   it('carries the Services table, their Charges, and the services image folder', async () => {

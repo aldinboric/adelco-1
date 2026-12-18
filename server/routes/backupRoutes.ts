@@ -211,16 +211,19 @@ function validateRestoredArchive(zipBuffer: Buffer, stagingDir: string): string 
   testDb.close();
 
   const tableNames = new Set(tables.map((t) => t.name));
-  // The tables no catalog is empty of: every Color, Product, Service, issued quote and account is
-  // written in one of them, so an archive missing one holds no catalog to restore. It is refused,
-  // and the refusal names the table. The tables a catalog may legitimately hold nothing in — the
-  // material ones, the Charges — are carried when present and not named here: an archive taken
-  // before a catalog held any of them is early rather than corrupt, and the schema that opens the
-  // restored file puts back whatever table it does not find.
+  // The tables a catalog has carried since the first release: every Color, Product, issued quote
+  // and account is written in one of them, and the quote counters and the settings live in the
+  // other two. An archive that names all but one of these is not this catalog, and the refusal
+  // names the table it lacks.
+  //
+  // It is not a list of every table the schema holds. A card added since — the material tables,
+  // the Services and their Charges — arrived after the archives taken before it existed
+  // (ADR-0018, ADR-0020), and `initSchema` writes whichever table the restored file does not find.
+  // So an archive naming no `services` predates the card rather than losing it: those tables
+  // travel when the archive carries them, and are supplied when it does not.
   const required = [
     'metal_colors',
     'metal_products',
-    'services',
     'issued_quotes',
     'issued_quote_items',
     'quote_sequences',

@@ -56,6 +56,12 @@ export interface TestApp {
   }>;
   /** Signs in, expecting the password to be accepted, and returns the session cookie. */
   login(username: string, password: string): Promise<string>;
+  /**
+   * Posts `zip` to `/backup/restore` as the archive a seller picked, behind `cookie`. Five suites
+   * restore an archive, and the route knows one shape of request: the multipart field is named
+   * here so no suite has to remember it.
+   */
+  restoreBackup(cookie: string, zip: Buffer): Promise<ApiResponse>;
   /** The throwaway server's origin, for the few tests that need to call fetch themselves. */
   baseUrl: string;
   /** The throwaway data directory this app was booted against. */
@@ -177,6 +183,16 @@ export async function startTestApp({ label, routers, dataDir: adopted }: TestApp
     return res.cookie!;
   }
 
+  async function restoreBackup(cookie: string, zip: Buffer): Promise<ApiResponse> {
+    const form = new FormData();
+    form.append(
+      'backup',
+      new Blob([new Uint8Array(zip)], { type: 'application/zip' }),
+      'backup.zip'
+    );
+    return api('/backup/restore', { method: 'POST', form, cookie });
+  }
+
   async function cleanup(): Promise<void> {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     closeDb();
@@ -187,5 +203,5 @@ export async function startTestApp({ label, routers, dataDir: adopted }: TestApp
   // by forgetting an `afterAll`. `cleanup` is returned as well for a suite that needs it early.
   afterAll(cleanup);
 
-  return { api, apiBuffer, login, baseUrl, dataDir, getDb, cleanup };
+  return { api, apiBuffer, login, restoreBackup, baseUrl, dataDir, getDb, cleanup };
 }

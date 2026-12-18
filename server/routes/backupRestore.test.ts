@@ -6,12 +6,14 @@
 // Each is read through the real catalog route, because "the database is still there" only counts
 // if the running app can still answer from it.
 
+import AdmZip from 'adm-zip';
 import fs from 'fs';
 import path from 'path';
+import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { startTestApp } from './testServer.ts';
 
-const { api, apiBuffer, login, dataDir } = await startTestApp({
+const { api, apiBuffer, login, restoreBackup, dataDir } = await startTestApp({
   // Not prefixed `adelco-backup-`: the download suite counts temporary directories by that
   // prefix, and a second suite living under it would appear to that count as leaked debris.
   label: 'adelco-restore-route-',
@@ -26,12 +28,6 @@ async function backupZip(cookie: string): Promise<Buffer> {
   const res = await apiBuffer('/backup/download', cookie);
   expect(res.status).toBe(200);
   return res.buf;
-}
-
-function restore(cookie: string, zip: Buffer) {
-  const form = new FormData();
-  form.append('backup', new Blob([new Uint8Array(zip)], { type: 'application/zip' }), 'backup.zip');
-  return api('/backup/restore', { method: 'POST', form, cookie });
 }
 
 async function colorNames(cookie: string): Promise<string[]> {
@@ -75,7 +71,7 @@ describe('POST /api/backup/restore', () => {
     });
     let failed;
     try {
-      failed = await restore(cookie, zip);
+      failed = await restoreBackup(cookie, zip);
     } finally {
       rename.mockRestore();
       rm.mockRestore();
@@ -112,7 +108,7 @@ describe('POST /api/backup/restore', () => {
     });
     expect(dropped.status).toBe(201);
 
-    const restored = await restore(cookie, zip);
+    const restored = await restoreBackup(cookie, zip);
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
     expect(restored.body.restored).toBe(true);
 
@@ -121,6 +117,59 @@ describe('POST /api/backup/restore', () => {
     const names = await colorNames(await login('admin', 'admin'));
     expect(names).toContain('Kept In Backup');
     expect(names).not.toContain('Written After Backup');
+  });
+
+  // The invariant this route exists for, asked of a real download: a backup the app writes is a
+  // backup the app can restore. The export writes one entry per quote photo, and restore used to
+  // refuse an archive carrying more than a thousand of them — so a catalog of some 270 issued
+  // quotes downloaded a file its own app would not read back, and nothing said so until the day
+  // it mattered. The photos folder is this case's alone to fill; no other case here reads it.
+  it('restores an archive carrying more photos than the app once refused', async () => {
+    const cookie = await login('admin', 'admin');
+
+    // The count restore refused at before `server/backupLimits.ts` owned the cap and set it above
+    // what the upload cap can carry. Kept as a constant of this case alone, and deliberately not
+    // read from that module: it is what the app used to answer, which the module is not the record
+    // of.
+    const entriesTheOldRestoreRefusedAt = 1000;
+
+    // Photographs as the catalog stores them, written by the store itself: the folder an issued
+    // quote keeps its own copy of each line's photo in (ADR-0023). One is put through
+    // `processCatalogImage` and copied, so the archive below weighs what an archive of real photos
+    // weighs — some 6 KB each, not the 300 bytes a flat square would.
+    const { processCatalogImage } = await import('../catalogImage.ts');
+    const quotesDir = path.join(dataDir, 'images', 'quotes');
+    const source = Buffer.alloc(200 * 150 * 3);
+    for (let y = 0, at = 0; y < 150; y += 1) {
+      for (let x = 0; x < 200; x += 1) {
+        source[at++] = Math.floor((x * 1.2) / 32) * 32;
+        source[at++] = Math.min(255, Math.floor((y * 1.6) / 32) * 32);
+        source[at++] = Math.min(255, Math.floor(((x + y) * 0.8) / 32) * 32);
+      }
+    }
+    const stored = await processCatalogImage(
+      await sharp(source, { raw: { width: 200, height: 150, channels: 3 } }).png().toBuffer(),
+      quotesDir
+    );
+    const photo = fs.readFileSync(path.join(dataDir, 'images', stored));
+    expect(photo.length, 'a stored photo weighs what a photograph weighs').toBeGreaterThan(4 * 1024);
+
+    for (let index = 0; index < 1200; index += 1) {
+      fs.writeFileSync(path.join(quotesDir, `quote-${index}.png`), photo);
+    }
+
+    const zip = await backupZip(cookie);
+    // The archive in hand is above the count the old restore refused at, so this is the file that
+    // used to download and then be turned away.
+    expect(new AdmZip(zip).getEntries().length).toBeGreaterThan(entriesTheOldRestoreRefusedAt);
+
+    const restored = await restoreBackup(cookie, zip);
+    expect(restored.status, JSON.stringify(restored.body)).toBe(200);
+    expect(restored.body).toEqual({ restored: true });
+
+    // The archive is the truth about the photos too: they are all here afterwards, in the folder
+    // the catalog serves them from.
+    expect(fs.readdirSync(path.join(dataDir, 'images', 'quotes'))).toHaveLength(1201);
   });
 
   // The archive is a copy of the whole database, `user_sessions` with it, so a cookie revoked
@@ -148,7 +197,7 @@ describe('POST /api/backup/restore', () => {
     // after the archive was taken, so the archive holds no row of it at all — it dies with the
     // swap, and the session that ran the restore is not kept either.
     const restorer = await login('admin', 'admin');
-    const restored = await restore(restorer, zip);
+    const restored = await restoreBackup(restorer, zip);
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
     expect(restored.body.restored).toBe(true);
 

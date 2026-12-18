@@ -18,7 +18,7 @@ import { isServicePreview, type ServiceType } from '../../shared/service.ts';
 import type { ServiceUnit } from '../../shared/unit.ts';
 import { startTestApp } from './testServer.ts';
 
-const { api, apiBuffer, login, getDb, dataDir } = await startTestApp({
+const { api, apiBuffer, login, restoreBackup, getDb, dataDir } = await startTestApp({
   label: 'adelco-restore-services-',
   routers: async () => {
     const { createBackupRouter } = await import('./backupRoutes.ts');
@@ -48,12 +48,6 @@ async function backupZip(cookie: string): Promise<Buffer> {
   const res = await apiBuffer('/backup/download', cookie);
   expect(res.status).toBe(200);
   return res.buf;
-}
-
-function restore(cookie: string, zip: Buffer) {
-  const form = new FormData();
-  form.append('backup', new Blob([new Uint8Array(zip)], { type: 'application/zip' }), 'backup.zip');
-  return api('/backup/restore', { method: 'POST', form, cookie });
 }
 
 /**
@@ -224,7 +218,7 @@ describe('restoring an archive that carries Services', () => {
     expect(gone.status).toBe(200);
     expect(storedPhoto(photoPath)).toBeNull();
 
-    const restored = await restore(cookie, zip);
+    const restored = await restoreBackup(cookie, zip);
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
 
     // A restore signs everybody out, so every read below is made with a session made after it.
@@ -255,7 +249,7 @@ describe('restoring an archive that carries Services', () => {
       db.exec('DROP TABLE services;');
     });
 
-    const restored = await restore(cookie, fromBeforeServices);
+    const restored = await restoreBackup(cookie, fromBeforeServices);
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
 
     // A restore signs everybody out, so every read below is made with a session made after it.
@@ -403,7 +397,7 @@ describe('restoring an archive that carries Services', () => {
     expect(edited.body.charges).toHaveLength(1);
     expect(edited.body.image_path).toBeNull();
 
-    const restored = await restore(cookie, zip);
+    const restored = await restoreBackup(cookie, zip);
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
 
     // Every Service back as saved — their Charges in the order they were written, their
@@ -444,7 +438,7 @@ describe('restoring an archive that carries Services', () => {
       db.exec('DELETE FROM service_charges;');
     });
 
-    const restored = await restore(cookie, noCharges);
+    const restored = await restoreBackup(cookie, noCharges);
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
 
     const afterRestore = await login('admin', 'admin');
@@ -474,7 +468,7 @@ describe('restoring an archive that carries Services', () => {
       db.exec('DROP TABLE service_charges;');
     });
 
-    const restored = await restore(cookie, earlyArchive);
+    const restored = await restoreBackup(cookie, earlyArchive);
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
 
     const afterRestore = await login('admin', 'admin');
@@ -502,7 +496,7 @@ describe('restoring an archive that carries Services', () => {
       pressureWashing.id
     );
 
-    const restored = await restore(cookie, zip);
+    const restored = await restoreBackup(cookie, zip);
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
 
     // The tables the archive carried are the tables the running app holds — the same shape,

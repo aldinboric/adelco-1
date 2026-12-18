@@ -15,7 +15,7 @@ import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { startTestApp } from './testServer.ts';
 
-const { api, apiBuffer, login, getDb, dataDir } = await startTestApp({
+const { api, apiBuffer, login, restoreBackup, getDb, dataDir } = await startTestApp({
   label: 'adelco-restore-atomicity-',
   routers: async () => {
     const { createBackupRouter } = await import('./backupRoutes.ts');
@@ -38,12 +38,6 @@ async function backupZip(cookie: string): Promise<Buffer> {
   const res = await apiBuffer('/backup/download', cookie);
   expect(res.status).toBe(200);
   return res.buf;
-}
-
-function restore(cookie: string, zip: Buffer) {
-  const form = new FormData();
-  form.append('backup', new Blob([new Uint8Array(zip)], { type: 'application/zip' }), 'backup.zip');
-  return api('/backup/restore', { method: 'POST', form, cookie });
 }
 
 async function colorNames(cookie: string): Promise<string[]> {
@@ -212,7 +206,7 @@ describe('POST /api/backup/restore atomicity', () => {
     });
     let failed;
     try {
-      failed = await restore(cookie, zip);
+      failed = await restoreBackup(cookie, zip);
     } finally {
       cp.mockRestore();
     }
@@ -246,7 +240,7 @@ describe('POST /api/backup/restore atomicity', () => {
     });
     let failed;
     try {
-      failed = await restore(cookie, zip);
+      failed = await restoreBackup(cookie, zip);
     } finally {
       write.mockRestore();
     }
@@ -286,7 +280,7 @@ describe('POST /api/backup/restore atomicity', () => {
     }) as typeof fs.renameSync);
     let failed;
     try {
-      failed = await restore(cookie, zip);
+      failed = await restoreBackup(cookie, zip);
     } finally {
       rename.mockRestore();
     }
@@ -327,7 +321,7 @@ describe('POST /api/backup/restore atomicity', () => {
     }) as typeof fs.renameSync);
     let failed;
     try {
-      failed = await restore(cookie, zip);
+      failed = await restoreBackup(cookie, zip);
     } finally {
       rename.mockRestore();
     }
@@ -355,7 +349,7 @@ describe('POST /api/backup/restore atomicity', () => {
     const later = await saveProduct(cookie, 'Added After Backup', await pngBytes());
     expect(later.imagePath).toBeTruthy();
 
-    const restored = await restore(cookie, zip);
+    const restored = await restoreBackup(cookie, zip);
 
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
     expect(restored.body).toEqual({ restored: true });
@@ -378,7 +372,7 @@ describe('POST /api/backup/restore atomicity', () => {
     const later = await saveProduct(cookie, 'Photographed Later', await pngBytes());
     expect(later.imagePath).toBeTruthy();
 
-    const restored = await restore(cookie, archiveWithoutPhotos(zip));
+    const restored = await restoreBackup(cookie, archiveWithoutPhotos(zip));
 
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
     expect(restored.body).toEqual({ restored: true });

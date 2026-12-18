@@ -14,6 +14,12 @@ import {
   requireAuth,
   requirePermission,
 } from '../auth.ts';
+import {
+  BACKUP_LIMITS,
+  OVERSIZED_ENTRY_REFUSAL,
+  TOO_MANY_ENTRIES_REFUSAL,
+  UNCOMPRESSED_TOO_LARGE_REFUSAL,
+} from '../backupLimits.ts';
 import { isComponentNestingAllowed, parseComponentFlag, setComponentNestingAllowed } from '../components.ts';
 import {
   cleanQuotePrefix,
@@ -29,15 +35,15 @@ import {
 import { discard, RESTORE_FILES, settleInterruptedRestore } from '../restoreSettle.ts';
 import { sendBufferDownload } from '../validation.ts';
 
-const MAX_ZIP_ENTRIES = 1000;
-const MAX_SINGLE_ENTRY_BYTES = 50 * 1024 * 1024;
-const MAX_TOTAL_UNCOMPRESSED_BYTES = 150 * 1024 * 1024;
 const ALLOWED_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 
+// What an archive may weigh is `../backupLimits.ts`'s to say, all four numbers together: the caps
+// are only safe as a set — the entry cap is set above what the upload cap can carry — so the route
+// reads them and keeps no copy of its own.
 const uploadBackupZip = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 25 * 1024 * 1024, // 25 MB compressed archive limit
+    fileSize: BACKUP_LIMITS.maxUploadBytes,
     files: 1,
   },
 });
@@ -46,8 +52,8 @@ function safelyExtractBackupArchive(zipBuffer: Buffer, destDir: string): string 
   const zip = new AdmZip(zipBuffer);
   const entries = zip.getEntries();
 
-  if (entries.length > MAX_ZIP_ENTRIES) {
-    throw new Error('Backup archive contains too many entries.');
+  if (entries.length > BACKUP_LIMITS.maxEntries) {
+    throw new Error(TOO_MANY_ENTRIES_REFUSAL);
   }
 
   let totalUncompressed = 0;
@@ -64,12 +70,12 @@ function safelyExtractBackupArchive(zipBuffer: Buffer, destDir: string): string 
     }
 
     const entrySize = entry.header.size;
-    if (entrySize > MAX_SINGLE_ENTRY_BYTES) {
-      throw new Error('Backup archive contains an oversized entry.');
+    if (entrySize > BACKUP_LIMITS.maxSingleEntryBytes) {
+      throw new Error(OVERSIZED_ENTRY_REFUSAL);
     }
     totalUncompressed += entrySize;
-    if (totalUncompressed > MAX_TOTAL_UNCOMPRESSED_BYTES) {
-      throw new Error('Backup archive exceeds maximum uncompressed size limit.');
+    if (totalUncompressed > BACKUP_LIMITS.maxTotalUncompressedBytes) {
+      throw new Error(UNCOMPRESSED_TOO_LARGE_REFUSAL);
     }
 
     const normalized = entry.entryName.replace(/\\/g, '/').replace(/^\/+/, '');

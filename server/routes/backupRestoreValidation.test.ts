@@ -12,7 +12,7 @@ import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { startTestApp } from './testServer.ts';
 
-const { api, apiBuffer, login, getDb } = await startTestApp({
+const { api, apiBuffer, login, restoreBackup, getDb } = await startTestApp({
   label: 'adelco-restore-validation-',
   routers: async () => {
     const { createBackupRouter } = await import('./backupRoutes.ts');
@@ -26,12 +26,6 @@ async function backupZip(cookie: string): Promise<Buffer> {
   const res = await apiBuffer('/backup/download', cookie);
   expect(res.status).toBe(200);
   return res.buf;
-}
-
-function restore(cookie: string, zip: Buffer) {
-  const form = new FormData();
-  form.append('backup', new Blob([new Uint8Array(zip)], { type: 'application/zip' }), 'backup.zip');
-  return api('/backup/restore', { method: 'POST', form, cookie });
 }
 
 async function colorNames(cookie: string): Promise<string[]> {
@@ -146,7 +140,7 @@ describe('POST /api/backup/restore validation', () => {
     expect(mine.status).toBe(201);
 
     const zip = await backupZip(cookie);
-    const refused = await restore(cookie, archiveWithoutActiveAdmin(zip));
+    const refused = await restoreBackup(cookie, archiveWithoutActiveAdmin(zip));
 
     expect(refused.status).toBe(400);
     expect(refused.body.error).toContain('no active administrator');
@@ -165,7 +159,7 @@ describe('POST /api/backup/restore validation', () => {
     const zip = await backupZip(cookie);
     const before = liveCatalogImage();
 
-    const refused = await restore(cookie, archiveWithAdminHash(zip, 'lost-hash'));
+    const refused = await restoreBackup(cookie, archiveWithAdminHash(zip, 'lost-hash'));
 
     expect(refused.status).toBe(400);
     expect(refused.body.error).toContain('no active administrator');
@@ -183,7 +177,7 @@ describe('POST /api/backup/restore validation', () => {
     const cookie = await login('admin', 'admin');
     const zip = await backupZip(cookie);
 
-    const refused = await restore(cookie, archiveWithAdminHash(zip, 'abcd:zz'));
+    const refused = await restoreBackup(cookie, archiveWithAdminHash(zip, 'abcd:zz'));
 
     expect(refused.status).toBe(400);
     expect(refused.body.error).toContain('no active administrator');
@@ -200,7 +194,7 @@ describe('POST /api/backup/restore validation', () => {
     expect(mine.status).toBe(201);
 
     const zip = await backupZip(cookie);
-    const refused = await restore(
+    const refused = await restoreBackup(
       cookie,
       archiveWithDatabase(zip, (db) => {
         db.exec('DROP TABLE metal_colors;');
@@ -218,7 +212,7 @@ describe('POST /api/backup/restore validation', () => {
     const cookie = await login('admin', 'admin');
     const zip = await backupZip(cookie);
 
-    const restored = await restore(cookie, archiveFromBeforeServices(zip));
+    const restored = await restoreBackup(cookie, archiveFromBeforeServices(zip));
 
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
     expect(restored.body).toEqual({ restored: true });
@@ -249,7 +243,7 @@ describe('POST /api/backup/restore validation', () => {
     const cookie = await login('admin', 'admin');
     const zip = await backupZip(cookie);
 
-    const restored = await restore(
+    const restored = await restoreBackup(
       cookie,
       archiveWithAdminHash(zip, legacyHash('legacy-password'))
     );

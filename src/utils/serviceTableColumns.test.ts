@@ -25,13 +25,12 @@ describe("the Service table's columns", () => {
     ).toBe(true);
   });
 
-  it('stands the Products & Components column between the Type and the Price', () => {
+  it('stands the Products & Components column between the Type and the Quantity', () => {
     expect(SERVICE_TABLE_COLUMNS.map((column) => column.key)).toEqual([
       'row',
       'service',
       'type',
       'goods',
-      'price',
       'quantity',
       'notes',
       'total',
@@ -45,15 +44,18 @@ describe("the Service table's columns", () => {
     // and runs up to the Products & Components column, which holds the good's own control.
     expect(leading).toBe(1);
     expect(nameSpan).toBe(2);
-    // The lead, the name block and one cell per remaining column — goods, price, quantity,
-    // note, total, remove — cover the table exactly.
-    expect(leading + nameSpan + 6).toBe(SERVICE_TABLE_COLUMN_COUNT);
+    // The lead, the name block and one cell per remaining column — goods, quantity, note,
+    // total, remove — cover the table exactly.
+    expect(leading + nameSpan + 5).toBe(SERVICE_TABLE_COLUMN_COUNT);
   });
 
-  it('turns the quantity, the note and the total off together, with the footer switch', () => {
+  it('turns the note and the total off together, with the footer switch, and leaves Quantity its Charge picker', () => {
+    // The Quantity column stands in every switch state: it holds the Charge picker a
+    // measure-charged Line is priced from, which the server asks for whether or not the quote
+    // records a quantity (ADR-0027).
     expect(SERVICE_TABLE_COLUMNS.filter((column) => serviceColumnShown(column.key, true))).toEqual(
       SERVICE_TABLE_COLUMNS.filter((column) =>
-        ['row', 'service', 'type', 'goods', 'price', 'remove'].includes(column.key)
+        ['row', 'service', 'type', 'goods', 'quantity', 'remove'].includes(column.key)
       )
     );
     // Every column is drawn while the quote records a quantity and a note.
@@ -64,7 +66,8 @@ describe("the Service table's columns", () => {
 
   it('spans the row beneath a Service across the columns the table actually drew', () => {
     // The switch leaves some columns out, and the row still has to reach the right edge: under
-    // it the remaining cells are the goods control, the empty Price column and the remove column.
+    // it the remaining cells are the goods control, the good's Quantity cell and the remove
+    // column.
     const shown = SERVICE_TABLE_COLUMNS.filter((column) => serviceColumnShown(column.key, true));
     const { leading, nameSpan } = serviceGoodsRowSpans(shown);
     expect(leading).toBe(1);

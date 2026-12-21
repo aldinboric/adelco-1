@@ -840,7 +840,7 @@ describe('the Customer Quote screen, priced', () => {
     );
     // Each choice arrives with the rules of its own table, not one paragraph serving neither.
     expect(screen.getByText(/the goods a customer buys/i)).toBeTruthy();
-    expect(screen.getByText(/how many times the work is done/i)).toBeTruthy();
+    expect(screen.getByText(/the charge range that prices it/i)).toBeTruthy();
     // The one rule both choices sit under is said above them, before the choice is made.
     expect(screen.getByText(/chosen once/i)).toBeTruthy();
     // No table is drawn before a choice: the columns are the kind's, and the kind is not chosen.
@@ -1418,7 +1418,6 @@ describe('the Customer Quote screen, priced in Each', () => {
       'Service',
       'Type',
       'Products & Components',
-      'Price',
       'Quantity',
       'Notes',
       'Total Price',
@@ -1439,15 +1438,16 @@ describe('the Customer Quote screen, priced in Each', () => {
     expect(container.querySelectorAll('colgroup col')).toHaveLength(0);
 
     // The two pickers hold their columns to the longest choice the catalog offers, read from
-    // the same labels the pickers state: the Service picker and the Charge picker.
+    // the same labels the pickers state: the Service picker and the Charge picker, which lives
+    // in the Quantity column and states the range alone (ADR-0027).
     const floors = Array.from(
       container.querySelectorAll('thead th span[aria-hidden="true"]')
     ).map((span) => span.textContent);
-    expect(floors).toEqual(['Gutter Cleaning ($180.00/ea)', '1000 – 1500 sf · $280.00']);
+    expect(floors).toEqual(['Gutter Cleaning ($180.00/ea)', '1000 – 1500 sf']);
 
     // The footer covers exactly the columns the header declares: no implicit extra column for
     // the Grand Total to drift into.
-    expect(tableColumns(container)).toEqual({ head: 9, body: 9, foot: 9 });
+    expect(tableColumns(container)).toEqual({ head: 8, body: 8, foot: 8 });
   });
 
   it('sends a Service Quote payload: the kind, each Service, its count of work and its note', async () => {
@@ -1542,7 +1542,7 @@ describe('the Customer Quote screen, priced in Each', () => {
     expect(recorded.items[0].kind).toBe('service');
   });
 
-  it('keeps the Type read, and blanks the Price cell when the quote records no figures', () => {
+  it('keeps the Type read, and leaves the Quantity column without a count when the quote records no figures', () => {
     const { container } = renderQuote(
       draft({
         kind: 'service',
@@ -1552,19 +1552,19 @@ describe('the Customer Quote screen, priced in Each', () => {
     );
 
     const headers = headerLabels(container);
-    // The switch turns the quantity, the note and the total off together.
-    expect(headers).toEqual(['#', 'Service', 'Type', 'Products & Components', 'Price', '']);
+    // The switch turns the note and the total off together and leaves the Quantity column
+    // standing: it holds the Charge picker a measure-charged Line is priced from (ADR-0027).
+    expect(headers).toEqual(['#', 'Service', 'Type', 'Products & Components', 'Quantity', '']);
     expect(tableColumns(container)).toEqual({ head: 6, body: 6, foot: 6 });
 
-    // The Price column is where a Service's money stands, so a quote that states no figure
-    // states none there: the amount is blank, and the Type still says what the work is.
+    // The Type still says what the work is, and the goods door stands in its own column.
     const cells = Array.from(container.querySelectorAll('tbody tr td'));
     expect(cells).toHaveLength(6);
     expect(cells[2].textContent).toBe('All-inclusive');
-    // The goods door stands between the Type and the Price, in its own column.
     expect(cells[3].textContent).toContain('Add products');
+    // An Each Line names no range and the switch asks for no count, so its Quantity cell
+    // states nothing: no picker, no input, and none of the catalog's figures.
     expect(cells[4].textContent?.trim()).toBe('');
-    // The figure that would have stood there is the catalog's, and the row states none of it.
     expect(cells[4].textContent).not.toContain('$250.00');
   });
 });
@@ -1591,15 +1591,18 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     );
 
     const [row] = serviceRows();
-    // Two workers on the 3 – 4 wh Charge at $340.00 owe $680.00 by hand, and the Price cell says
-    // which Charge bought that figure.
-    expect(row.textContent).toContain('3 – 4 wh · $340.00');
+    // Two workers on the 3 – 4 wh Charge at $340.00 owe $680.00 by hand, and the Quantity
+    // column's picker says which Charge bought that figure — by its range alone, with no
+    // amount beside it (ADR-0027).
+    expect(row.textContent).toContain('3 – 4 wh');
+    expect(row.textContent).not.toContain('$340.00');
     expect(serviceLineTotal(row)).toContain('$680.00');
     expect(footerText(container)).toContain('$680.00');
-    // The Type says what the amount already contains, and the crew is drawn as a crew.
+    // The Type says what the amount already contains, and the crew is drawn as a crew beneath
+    // the range picker.
     expect(row.textContent).toContain('Labor');
-    expect(within(row).getByLabelText('Crew (workers)')).toHaveValue(2);
-    expect(row.textContent).toContain('×');
+    expect(within(row).getByLabelText('Workers')).toHaveValue(2);
+    expect(row.textContent).toContain('Workers ×');
     // A crew is a composition of the work and not an amount of it, so the bar counts no measure.
     expect(footerText(container)).not.toContain('2 wh');
     expect(footerText(container)).not.toContain('2 ea');
@@ -1616,12 +1619,12 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     );
 
     const [row] = serviceRows();
-    // The picker offers the schedule, each point written as its range and its amount.
-    const picker = within(row).getByLabelText('Price') as HTMLSelectElement;
+    // The picker offers the schedule, each point written as its range alone.
+    const picker = within(row).getByLabelText('Charge range') as HTMLSelectElement;
     expect(Array.from(picker.options).map((option) => option.textContent)).toEqual([
       '-- Select charge --',
-      'Up to 3 wh · $200.00',
-      '3 – 4 wh · $340.00',
+      'Up to 3 wh',
+      '3 – 4 wh',
     ]);
 
     fireEvent.change(picker, { target: { value: '3' } });
@@ -1641,12 +1644,15 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     );
 
     const [row] = serviceRows();
-    // $280.00 covers 1000 – 1500 sf, and the 40 the row still holds multiplies nothing.
-    expect(row.textContent).toContain('1000 – 1500 sf · $280.00');
+    // $280.00 covers 1000 – 1500 sf, and the 40 the row still holds multiplies nothing. The
+    // picker states the range alone; the amount answers to Total Price (ADR-0027), so the one
+    // $280.00 on the row is the total, never a figure beside the range.
+    expect(row.textContent).toContain('1000 – 1500 sf');
+    expect(row.textContent?.match(/\$280\.00/g)).toHaveLength(1);
     expect(serviceLineTotal(row)).toContain('$280.00');
     expect(footerText(container)).toContain('$280.00');
     // There is no count to type, and no crew: the picked Charge is the whole of the row's money.
-    expect(within(row).queryByLabelText('Crew (workers)')).toBeNull();
+    expect(within(row).queryByLabelText('Workers')).toBeNull();
     expect(within(row).queryByLabelText('Quantity (ea)')).toBeNull();
   });
 
@@ -1683,10 +1689,10 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     );
 
     const [row] = serviceRows();
-    // The one Charge states its range and its amount, and the row bills it once.
-    expect(row.textContent).toContain('Up to 120 lf · $300.00');
+    // The one Charge states its range alone, and the row bills it once.
+    expect(row.textContent).toContain('Up to 120 lf');
     expect(serviceLineTotal(row)).toContain('$300.00');
-    expect(within(row).queryByLabelText('Price')).toBeNull();
+    expect(within(row).queryByLabelText('Charge range')).toBeNull();
     expect(footerText(container)).toContain('$300.00');
 
     // The Charge travels as the point the row was priced at, even though nobody had to pick it.
@@ -1708,7 +1714,7 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     fireEvent.change(screen.getByLabelText('Service'), { target: { value: '36' } });
 
     const [row] = serviceRows();
-    const picker = within(row).getByLabelText('Price');
+    const picker = within(row).getByLabelText('Charge range');
     // Nothing anywhere in the row is red and nothing is said: an unpicked Charge is not a mistake.
     expect(picker.className).not.toContain('border-red-500');
     expect(picker.closest('td')?.className).not.toContain('bg-red-50');
@@ -1717,7 +1723,7 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     expect(within(row).queryByText(/Pick the charge that prices this job/i)).toBeNull();
     // The picker still states every Charge the Service offers, one of them yet to be chosen.
     expect((picker as HTMLSelectElement).value).toBe('');
-    expect(picker.textContent).toContain('$340.00');
+    expect(picker.textContent).toContain('3 – 4 wh');
   });
 
   it('asks for a Charge before issuing, rather than billing a row nobody priced', async () => {
@@ -1757,8 +1763,9 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     );
 
     const cells = Array.from(container.querySelectorAll('tbody tr td'));
-    // The Price column is where a Service's money stands, so it keeps the range and states none.
-    // Under the switch it is the fifth cell: #, Service, Type, Products & Components, Price.
+    // The Quantity column keeps the range and states no amount. Under the switch it is the
+    // fifth cell — #, Service, Type, Products & Components, Quantity — and it holds the picker
+    // alone (ADR-0027).
     expect(cells[4].textContent).toContain('1000 – 1500 sf');
     expect(cells[4].textContent).not.toContain('$280.00');
     // An issued Line is one that bills, so with the switch on Save is the export-only path
@@ -1801,8 +1808,12 @@ describe('a Copied Service Quote', () => {
     );
 
     const [row] = serviceRows();
-    // Two workers on the amount the quote carries: $800.00 by hand, and the words it was sold at.
-    expect(row.textContent).toContain('3 – 4 wh · $400.00');
+    // Two workers on the amount the quote carries: $800.00 by hand, and the range it was sold
+    // at — stated alone, marked as the one the catalog no longer holds, with the carried
+    // amount never written beside it (ADR-0027).
+    expect(row.textContent).toContain('3 – 4 wh');
+    expect(row.textContent).toContain('(no longer held)');
+    expect(row.textContent).not.toContain('$400.00');
     expect(serviceLineTotal(row)).toContain('$800.00');
     expect(footerText(container)).toContain('$800.00');
     expect(
@@ -1814,9 +1825,9 @@ describe('a Copied Service Quote', () => {
 
     // Picking the Charge the catalog does hold settles the row on today's figure — $340.00 a
     // worker, not the $400.00 the quote carries — and clears the flag with it.
-    fireEvent.change(within(row).getByLabelText('Price'), { target: { value: '4' } });
+    fireEvent.change(within(row).getByLabelText('Charge range'), { target: { value: '4' } });
     const [settled] = serviceRows();
-    expect(settled.textContent).toContain('3 – 4 wh · $340.00');
+    expect(settled.textContent).toContain('3 – 4 wh');
     expect(settled.textContent).not.toContain('$400.00');
     expect(serviceLineTotal(settled)).toContain('$680.00');
     expect(
@@ -1876,7 +1887,7 @@ describe('a Copied Service Quote', () => {
     expect(
       screen.getByText(/This service bills by Each now, so the range it was sold at was dropped/)
     ).toBeInTheDocument();
-    expect(row.textContent).not.toContain('wh ·');
+    expect(row.textContent).not.toContain('wh');
     expect(serviceLineTotal(row)).toContain('$500.00');
     expect(footerText(container)).toContain('$500.00');
     // The row bills in the measure the catalog states today, so nothing on it is missing: the
@@ -1950,19 +1961,20 @@ describe('the products a Service carries', () => {
       })
     );
 
-    // Eight cells: the row number's column stands empty; the name block spans the Service and
-    // Type columns; then the Include in Price control under Products & Components, an empty
-    // Price cell, the quantity, an empty note, the amount — and the remove column.
+    // Seven cells: the row number's column stands empty; the name block spans the Service and
+    // Type columns; then the Include in Price control under Products & Components, the quantity
+    // under Quantity, an empty note, the amount — and the remove column. There is no Price
+    // column (ADR-0027).
     const [goodRow] = nestedRows(container);
     const cell = goodRow.querySelectorAll('td');
-    expect(cell).toHaveLength(8);
+    expect(cell).toHaveLength(7);
     expect(cell[0].textContent).toBe('');
     expect(cell[1].getAttribute('colspan')).toBe('2');
-    // The lead, the name block and the six cells after it cover the nine columns the table
+    // The lead, the name block and the five cells after it cover the eight columns the table
     // declares, so every figure stands under the header it answers to.
     expect(
       Array.from(cell).reduce((sum, c) => sum + (c as HTMLTableCellElement).colSpan, 0)
-    ).toBe(9);
+    ).toBe(8);
 
     // It is set at 90% of the Service's own row, and carries no caption of its own.
     expect(goodRow.className).toContain('text-[0.9em]');
@@ -1974,16 +1986,14 @@ describe('the products a Service carries', () => {
     expect(cell[1].textContent).toContain('Fascia · Charcoal Slate');
     expect(cell[1].textContent).toContain('Aluminum (26 ga 5" x 5\')');
     expect(cell[1].textContent).toContain('($5.00/lf)');
-    // The control under Products & Components, an empty Price cell (a good's own Price rides in
-    // its name block, not in a column), its quantity under Quantity, an empty note, and its
-    // amount under Total Price — grey, because it is out of the price.
+    // The control under Products & Components, its quantity under Quantity, an empty note, and
+    // its amount under Total Price — grey, because it is out of the price.
     expect(
       within(cell[2]).getByRole('button', { name: /include in price for fascia/i })
     ).toBeInTheDocument();
-    expect(cell[3].textContent).toBe('');
-    expect(cell[4].textContent).toContain('12 lf');
-    expect(cell[5].textContent).toBe('');
-    const amount = within(cell[6]).getByText('$60.00');
+    expect(cell[3].textContent).toContain('12 lf');
+    expect(cell[4].textContent).toBe('');
+    const amount = within(cell[5]).getByText('$60.00');
     expect(amount.className).toContain('text-slate-400');
     expect(amount.className).not.toContain('text-[#2a6f3b]');
 

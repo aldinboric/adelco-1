@@ -1,5 +1,7 @@
 # A Service Line bills the Charge the seller picks, and a Labor Line multiplies it by its workers
 
+_Amended by [ADR-0027](./0027-a-service-line-picks-its-charge-in-the-quantity-column.md): the pick is offered in the `Quantity` column, written as the range alone, and no `Price` column stands on any surface — the amount answers to `Total Price` alone. The billing below is unchanged._
+
 ADR-0020 built the **Charge Schedule** as a reading of the work: the seller states what a range of work costs, the ranges touch and rise, and one amount covers a job of that size. It was written while no quote carried a **Service**, and it assumes the quote will hand the schedule a quantity in the **Service**'s **Unit** and take the amount of the range that quantity falls in. Nothing is multiplied there — ADR-0020 refused the per-unit figure a quantity would multiply, on purpose — so the range must price the line either by being resolved from a quantity the seller types, or by being chosen.
 
 Resolving it puts the measurement before the quote, and the seller often does not have one: a quote is written to find out what a job costs, and the answer is a range of work nobody has surveyed yet. It also turns each range's ceiling into a refusal, because a job larger than the last range would have no amount at all and could not be quoted until another **Charge** was declared — which is a catalog edit performed at the counter, mid-quote, for one customer and every customer after him.

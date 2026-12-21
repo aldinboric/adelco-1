@@ -136,7 +136,8 @@ function draftQuoteHeader(body: Record<string, unknown>): DraftQuoteHeader {
       'Senior Discount'
     ),
     // A quote that records no quantity and no note is exported as one: nothing on its Lines is
-    // priced, and the document prints its Quantity, Notes and Total Price columns empty.
+    // priced, and the document prints no figures — a Service Quote keeps in its Quantity column
+    // the range it was quoted for (ADR-0027).
     without_quantity_and_notes:
       body.without_quantity_and_notes === true || body.without_quantity_and_notes === 'true',
   };
@@ -172,7 +173,6 @@ function buildDraftServicePayloadForExport(
         product_image_path: line.service_image_path,
         service_type: line.service_type,
         unit: line.unit,
-        service_price_cents: line.price_cents,
         service_range: line.service_range,
         quantity: line.quantity,
         note: line.note,
@@ -186,7 +186,6 @@ function buildDraftServicePayloadForExport(
           product_image_path: good.product_image_path,
           service_type: null,
           unit: good.unit,
-          service_price_cents: null,
           service_range: null,
           quantity: good.quantity,
           note: null,
@@ -206,7 +205,6 @@ function buildDraftServicePayloadForExport(
           product_image_path: component.product_image_path,
           service_type: null,
           unit: component.unit,
-          service_price_cents: null,
           service_range: null,
           quantity: component.quantity,
           note: null,
@@ -886,7 +884,7 @@ export function createQuoteRouter(): Router {
           // Every row the archive kept, at the level its own kind and parent link put it: the
           // Services it opened, and the goods they carried. Nothing is dropped, so a good whose
           // Service is gone still prints where it was sold. An Each Service's amount is its
-          // Price and holds no Charges, so no range prints under it.
+          // Price and holds no Charges, so no range prints for it.
           items: items.map((row) => {
             const depth = archivedLineLevel(row, parentOf(row));
             return {
@@ -894,7 +892,6 @@ export function createQuoteRouter(): Router {
               product_image_path: row.product_image_path,
               service_type: row.service_type,
               unit: row.unit,
-              service_price_cents: row.service_price_cents,
               service_range: row.service_range,
               quantity: row.quantity,
               note: row.note,

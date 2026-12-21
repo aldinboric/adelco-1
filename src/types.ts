@@ -273,9 +273,11 @@ export interface QuoteDraftState {
   /** Chosen Senior Discount percentage, or null when the quote leaves it unset. */
   senior_discount_pct: number | null;
   /**
-   * True when the quote records no quantity and no note on any Line: the table hides the
-   * Quantity, Notes and Total Price columns, nothing is billed, and the draft export prints
-   * those columns empty. Every other rule of the quote still holds.
+   * True when the quote records no quantity and no note on any Line: nothing is billed, and the
+   * draft export prints no figures. A Product Quote's table hides the Quantity, Notes and Total
+   * Price columns; a Service Quote's hides Notes and Total Price, and its Quantity column keeps
+   * the Charge picker a measure-charged Line is priced from (ADR-0027). Every other rule of the
+   * quote still holds.
    */
   without_quantity_and_notes: boolean;
   items: QuoteDraftLine[];

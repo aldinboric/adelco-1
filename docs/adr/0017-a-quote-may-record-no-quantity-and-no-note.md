@@ -1,5 +1,7 @@
 # A quote may record no quantity and no note, and then bills nothing
 
+_Amended by [ADR-0027](./0027-a-service-line-picks-its-charge-in-the-quantity-column.md): on a Service Quote the switch hides `Notes` and `Total Price` and leaves the `Quantity` column standing with its Charge picker, which the server asks for whether or not the quote records a quantity. A Product Quote hides all three, as below._
+
 A **Customer Quote** has always demanded a quantity on every **Line** and offered a note beside it, and both columns stood in the table and on the document. Some quotes are wanted before either is known: the seller names the **Products**, their **Material Types**, **Sizes**, **Colors** and **Components**, and the customer reads what is being quoted for without a figure against it. The footer therefore carries a switch, **Without quantity and notes**, leftmost of the shares it used to open on — ahead of the **Down Payment**.
 
 Turned on, the quote records neither. The table stops showing the Quantity and Notes columns, and the Total Price column with them, since a **Line** with no quantity has no total to state; the footer's span and the Grand Total block follow the columns that remain, the block keeping its labels and leaving its amounts out. Every other column is filled by the rules that always applied to it, and the table's Line still prices nothing.

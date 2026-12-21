@@ -353,9 +353,11 @@ export interface QuoteDocumentHeader {
   /** Senior Discount taken off the Grand Total; absent when none was agreed. */
   senior_discount_pct?: number | null;
   /**
-   * True for a quote that records no quantity and no note: its Quantity, Notes and Total Price
-   * columns print empty, and its totals bar keeps its labels without their amounts. Every other
-   * column prints what it always printed.
+   * True for a quote that records no quantity and no note: the columns its table turns off —
+   * Notes and Total Price on both kinds, and Quantity on a Product Quote, where a Service Quote
+   * keeps the range it was quoted for in its Quantity column (ADR-0027) — print empty, and its
+   * totals bar keeps its labels without their amounts. Every other column prints what it always
+   * printed.
    */
   without_quantity_and_notes?: boolean;
   total_cents: number;

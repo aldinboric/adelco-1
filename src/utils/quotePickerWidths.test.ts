@@ -201,13 +201,15 @@ describe('what the Service table pickers ask their columns for', () => {
       ]),
     ];
 
+    // The Charge picker lives in the Quantity column and states the range alone, with no amount
+    // beside it (ADR-0027); an Each Service names no range and asks the column for nothing.
     expect(servicePickerWidthFloors(services)).toEqual({
       service: 'Gutter Cleaning ($180.00/ea)',
-      charge: '1000 – 1500 sf · $280.00',
+      quantity: '1000 – 1500 sf',
     });
   });
 
   it('asks for nothing where a picker offers nothing', () => {
-    expect(servicePickerWidthFloors([])).toEqual({ service: '', charge: '' });
+    expect(servicePickerWidthFloors([])).toEqual({ service: '', quantity: '' });
   });
 });

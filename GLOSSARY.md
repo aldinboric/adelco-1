@@ -191,8 +191,8 @@ They are listed beneath their **Service** and are no **Lines** of their own; onl
 _Avoid_: Materials, Supplies, Kit, Add-ons
 
 **Without Quantity and Notes**:
-The state of a **Customer Quote** whose **Lines** record neither a quantity nor a note: the table shows no Quantity, Notes or Total Price column, nothing is billed, and the quote's document prints those three columns empty.
-Every other column is filled by the same rules as always: the **Line** still names its **Product**, **Material Type**, **Size** and **Color**, and a **Service Line** still states the range of its **Charge**, with the amount left off, the **Price** column being where a figure would stand.
+The state of a **Customer Quote** whose **Lines** record neither a quantity nor a note: nothing is billed, and the quote's document prints no figures.
+On a Product Quote the table shows no Quantity, Notes or Total Price column; on a Service Quote the Notes and Total Price columns go and the Quantity column stays — it holds the **Charge** picker a **Service Line** is priced from, which states the range of its **Charge** alone, with the amount left off (ADR-0027).
 Such a quote is exported, never issued: an **Issued Quote**'s **Line** is one that bills.
 _Avoid_: Unpriced quote, Price on request, Quote without prices
 

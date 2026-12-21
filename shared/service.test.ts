@@ -6,7 +6,6 @@ import {
   parseServiceUnit,
   serviceAmountLabel,
   serviceAmountLines,
-  serviceLinePriceText,
   servicePickerAmountLabel,
   servicePricePoint,
   servicePricePoints,
@@ -157,9 +156,11 @@ describe('a Service the quote table offers', () => {
 });
 
 describe('the price points a Service Line picks between', () => {
-  it('offers one per Charge, each written as its range and its amount', () => {
+  it('offers one per Charge, each read as the range it covers and no amount beside it', () => {
     // The seller picks the job's price out of the catalog's schedule, so the range names what
-    // the amount buys rather than being found by a quantity (ADR-0022).
+    // the amount buys rather than being found by a quantity (ADR-0022). The point states the
+    // range alone: the amount answers to Total Price and is never written beside the measure
+    // (ADR-0027).
     const crew = service({
       unit: 'wh',
       price_cents: null,
@@ -169,14 +170,14 @@ describe('the price points a Service Line picks between', () => {
       ],
     });
     expect(servicePricePoints(crew)).toEqual([
-      { ceilingQty: 3, label: 'Up to 3 wh · $200.00', rangeLabel: 'Up to 3 wh', priceCents: 20000 },
-      { ceilingQty: 4, label: '3 – 4 wh · $340.00', rangeLabel: '3 – 4 wh', priceCents: 34000 },
+      { ceilingQty: 3, rangeLabel: 'Up to 3 wh', priceCents: 20000 },
+      { ceilingQty: 4, rangeLabel: '3 – 4 wh', priceCents: 34000 },
     ]);
   });
 
-  it('offers the one Price of an Each Service, which names no ceiling', () => {
+  it('offers the one Price of an Each Service, which names no ceiling and no range', () => {
     expect(servicePricePoints(service({ price_cents: 25000 }))).toEqual([
-      { ceilingQty: null, label: '$250.00/ea', rangeLabel: null, priceCents: 25000 },
+      { ceilingQty: null, rangeLabel: null, priceCents: 25000 },
     ]);
   });
 
@@ -270,24 +271,5 @@ describe("a Service's amount in words", () => {
     expect(serviceAmountLabel(service({ unit: 'sf', price_cents: null, charges: [] }))).toBe(
       'No price yet'
     );
-  });
-});
-
-describe("a Service Line's amount, as the screen and the document write it", () => {
-  it('follows an Each Service’s Price with the measure it is per', () => {
-    expect(serviceLinePriceText(25_000, 'ea')).toBe('$250.00/ea');
-    expect(serviceLinePriceText(0, 'ea')).toBe('$0.00/ea');
-  });
-
-  it('states a picked Charge’s amount alone, because it is not a rate', () => {
-    // $340.00 covers 3 – 4 wh of work: it is per nothing, and `/wh` would announce an hourly
-    // figure nobody quoted (ADR-0022). The range prints beside it.
-    expect(serviceLinePriceText(34_000, 'wh')).toBe('$340.00');
-    expect(serviceLinePriceText(28_000, 'sf')).toBe('$280.00');
-    expect(serviceLinePriceText(15_000, 'lf')).toBe('$150.00');
-  });
-
-  it('prints the amount alone where a record names no measure', () => {
-    expect(serviceLinePriceText(25_000, null)).toBe('$250.00');
   });
 });

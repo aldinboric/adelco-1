@@ -1568,15 +1568,17 @@ describe('a Service Quote, priced end to end', () => {
       line_total_cents: 20_000,
     });
 
-    // The invoice the customer receives prints the range under the amount, and the crew beside it.
+    // The invoice the customer receives prints the range in the Quantity column with the crew
+    // beneath it, and no amount beside the range: the amount a Charge buys answers to Total
+    // Price alone (ADR-0027), so $340.00 never prints as a line figure — and never as
+    // $340.00/wh, which would state an hourly figure nobody quoted (ADR-0022).
     const printed = await quotePdfText(issued.body.quote.id);
-    // The amount a Charge buys alone, with the range it covers: not $340.00/wh, which would state
-    // an hourly figure nobody quoted (ADR-0022).
-    expect(printed).toContain('$340.00');
+    expect(printed).not.toContain('$340.00');
     expect(printed).not.toContain('$340.00/wh');
     expect(printed).toContain('3 – 4 wh');
     expect(printed).toContain('×2');
     expect(printed).toContain('Labor');
+    expect(printed).toContain('$680.00');
     expect(totalsPrinted(printed)).toEqual(['GRAND TOTAL:$880.00']);
 
     // Editing the catalog afterwards cannot rewrite an invoice already issued.
@@ -1788,16 +1790,19 @@ describe('a Service Quote, priced end to end', () => {
     // Two washings at $250.00 and one rack at $1,250.00: $1,750.00, worked out by hand.
     expect(issued.body.quote.total_cents).toBe(175_000);
 
-    // The invoice the customer receives prints what the archive states, column for column — six
-    // columns now: the Type prints under the Service's name, not in a column of its own.
+    // The invoice the customer receives prints what the archive states, column for column — five
+    // columns now: the Type prints under the Service's name, and there is no Price column
+    // (ADR-0027).
     const printed = await quotePdfText(issued.body.quote.id);
-    expect(printed).toContain('#ServicePriceQuantityNotesTotal');
+    expect(printed).toContain('#ServiceQuantityNotesTotal');
     expect(printed).toContain('Wall Washing Print');
     expect(printed).toContain('Rack Install Print');
     // Every Service this catalog can quote charges in Each, so every Type states All-inclusive.
     expect(printed).toContain('All-inclusive');
-    expect(printed).toContain('$250.00/ea');
-    expect(printed).toContain('$1,250.00/ea');
+    // No unit Price prints anywhere: the amounts answer to Total Price alone (ADR-0027).
+    expect(printed).not.toContain('/ea');
+    expect(printed).toContain('$500.00');
+    expect(printed).toContain('$1,250.00');
     expect(printed).toContain('2 ea');
     expect(printed).toContain('Front wall, two storeys');
     expect(printed).toContain('2 item(s)');
@@ -1816,7 +1821,9 @@ describe('a Service Quote, priced end to end', () => {
     });
     expect(draft).toContain('DRAFT');
     expect(draft).toContain('Wall Washing Print');
-    expect(draft).toContain('$250.00/ea');
+    // The draft prints no unit Price either: the amounts answer to Total Price alone (ADR-0027).
+    expect(draft).not.toContain('/ea');
+    expect(draft).toContain('$500.00');
     expect(totalsPrinted(draft)).toEqual(['GRAND TOTAL:$1,750.00']);
   });
 

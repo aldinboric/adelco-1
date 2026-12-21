@@ -11,7 +11,7 @@ import {
 } from './charge.ts';
 import { formatCAD } from './format.ts';
 import { productStatusLabel } from './preview.ts';
-import { priceWords, UNIT_WORDS, type QuoteLineUnit, type ServiceUnit } from './unit.ts';
+import { UNIT_WORDS, type ServiceUnit } from './unit.ts';
 
 /** What a Service's amount already contains: the workers and the products, or a worker's time. */
 export type ServiceType = 'inclusive' | 'labor';
@@ -171,9 +171,11 @@ export function servicePickerAmountLabel(service: ServiceAmounts): string {
 }
 
 /**
- * One figure a Service Line's `Price` column offers, which is what ADR-0022 calls a price point:
- * an Each Service's one Price, or one of the Charges a measure-charged Service bills by. The Line
- * picks a point by its ceiling; the amount is the catalog's, and the range is the work it buys.
+ * One figure a Service Line's `Quantity` column offers, which is what ADR-0022 calls a price
+ * point: an Each Service's one Price, or one of the Charges a measure-charged Service bills
+ * by. The Line picks a point by its ceiling; the amount is the catalog's, and the range is the
+ * work it buys. The point reads as its range alone — `Up to 1500 sf` — because the amount it
+ * bills answers to Total Price and is never stated beside the measure (ADR-0027).
  */
 export interface ServicePricePoint {
   /**
@@ -181,25 +183,22 @@ export interface ServicePricePoint {
    * archive; null for an Each Service's one Price, which is not a range of anything.
    */
   ceilingQty: number | null;
-  /** How the point reads in the picker: `1000 – 1500 sf · $280.00`, or `$250.00/ea`. */
-  label: string;
-  /** The range alone, which an issued quote keeps and prints under the amount; none in Each. */
+  /** The range alone, which an issued quote keeps and prints in its Quantity column; none in Each. */
   rangeLabel: string | null;
   /** The amount this point bills, in cents. */
   priceCents: number;
 }
 
 /**
- * Every price point a Service Line quoting this Service may pick, in the order the catalog states
- * them: the one Price of an Each Service, or one per Charge. A Service with nothing to bill with
- * offers none — it is a Preview, and a Preview is never quoted.
+ * Every price point a Service Line quoting this Service may pick, in the order the catalog
+ * states them: the one Price of an Each Service, or one per Charge. A Service with nothing to
+ * bill with offers none — it is a Preview, and a Preview is never quoted.
  */
 export function servicePricePoints(service: ServiceAmounts): ServicePricePoint[] {
   if (service.price_cents !== null) {
     return [
       {
         ceilingQty: null,
-        label: serviceLinePriceText(service.price_cents, service.unit),
         rangeLabel: null,
         priceCents: service.price_cents,
       },
@@ -207,7 +206,6 @@ export function servicePricePoints(service: ServiceAmounts): ServicePricePoint[]
   }
   return chargeRanges(service.charges).map((range) => ({
     ceilingQty: range.ceiling_qty,
-    label: `${chargeRangeLabel(range, service.unit)} · ${formatCAD(range.price_cents)}`,
     rangeLabel: chargeRangeLabel(range, service.unit),
     priceCents: range.price_cents,
   }));
@@ -227,16 +225,4 @@ export const SERVICE_PRICE_LABEL = 'Price';
 /** What follows the amount in that field, so the figure says what it is per: `/ea`. */
 export function servicePriceSuffix(unit: ServiceUnit): string {
   return `/${UNIT_WORDS[unit].symbol}`;
-}
-
-/**
- * A Service Line's amount as the screen and the document both write it. An Each Service bills a
- * Price per unit, so its figure reads `$250.00/ea`; a Service charged by a measure bills the
- * Charge the seller picked, which is not a rate — `$340.00` covers a range of work, and the range
- * prints beside it or beneath it (ADR-0020, ADR-0022). One reading, so the figure the seller
- * watched and the figure the customer reads are the same words.
- */
-export function serviceLinePriceText(priceCents: number, unit: QuoteLineUnit): string {
-  if (unit !== 'ea') return formatCAD(priceCents);
-  return `${formatCAD(priceCents)}${priceWords(unit).suffix}`;
 }

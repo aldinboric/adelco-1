@@ -86,10 +86,12 @@ const PRODUCT_TABLE_INSTRUCTIONS =
 
 /**
  * What the Service table asks, which is not what the Product table asks: a Service carries no
- * Material Type, Size or Color, and its amount is the catalog's, so there is no rate to type.
+ * Material Type, Size or Color, and its amount is the catalog's, so there is no rate to type —
+ * only the Charge range that prices the job, picked in the Quantity column, and the count its
+ * measure asks for (ADR-0027).
  */
 const SERVICE_TABLE_INSTRUCTIONS =
-  'The work you do for them. On each line: the service, and how many times the work is done.';
+  'The work you do for them. On each line: the service, the charge range that prices it, and the count where its measure asks for one.';
 
 /**
  * The one rule both choices sit under, said above them so it is read before the choice rather
@@ -213,9 +215,12 @@ export function CustomerQuoteView({
 
   // The footer's switch: the quote records no quantity and no note on any Line, so the columns
   // that would hold them — and the Total Price they feed — are not shown at all, nothing is
-  // billed, and the draft export prints those three columns empty. Every other column is filled
-  // by the same rules as always, and the quote cannot be issued while the switch is on: an
-  // issued Line is one that bills.
+  // billed, and the draft export prints those columns empty. On the Service table the Quantity
+  // column stands (ADR-0027): it holds the Charge picker a measure-charged Line is priced
+  // from, which the server asks for whether or not the quote records a quantity, so the switch
+  // leaves the column and the row draws only its picker in it. Every other column is filled by
+  // the same rules as always, and the quote cannot be issued while the switch is on: an issued
+  // Line is one that bills.
   const withoutQuantityAndNotes = draft.without_quantity_and_notes === true;
 
   // The kind this draft is: the one it records, or the product kind — the table a draft holding
@@ -482,15 +487,9 @@ export function CustomerQuoteView({
           missingCharge:
             service !== null && countKind !== 'count' && pickedPoint === null && carried === null,
           lineTotalCents: lineTotal ?? 0,
-          // What the Price column states: the point the seller picked, `$250.00/ea` or
-          // `3 – 4 wh · $340.00`; the amount the quote carries where the catalog holds none; and
-          // the range alone where the quote records no figure.
-          priceLabel:
-            carried === null
-              ? pickedPoint?.label ?? ''
-              : `${carried.rangeLabel === null ? '' : `${carried.rangeLabel} · `}${formatCAD(carried.priceCents)}`,
-          // The range that Charge covers, as the catalog writes it: what an issued quote keeps
-          // and what this column states where the quote records no figure.
+          // The range the picked Charge covers, as the catalog writes it: what the Quantity
+          // column's picker states, and what an issued quote keeps and prints (ADR-0022,
+          // ADR-0027). No amount stands beside it — the amount answers to Total Price alone.
           rangeLabel: carried === null ? pickedPoint?.rangeLabel ?? null : carried.rangeLabel,
         };
       }),
@@ -780,8 +779,9 @@ export function CustomerQuoteView({
     const res = await apiFetch('/api/quotes/draft/export/pdf', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      // The draft export prints its Quantity, Notes and Total Price columns empty when the
-      // quote records neither, so the switch travels with the payload.
+      // The draft export prints the columns the switch turns off empty — Notes and Total Price,
+      // and Quantity on a Product Quote, where a Service Quote keeps in its Quantity column the
+      // range it was quoted for — so the switch travels with the payload.
       body: JSON.stringify(quotePayload(items, withoutQuantityAndNotes)),
     });
     if (!res.ok) {
@@ -919,7 +919,11 @@ export function CustomerQuoteView({
                       the footer's controls, ahead of the two shares of a Grand Total. */}
                   <label
                     className="flex shrink-0 cursor-pointer items-center gap-2 text-xs text-slate-600"
-                    title="Hide Quantity, Notes and Total Price on this quote. Save then only exports its PDF without them and leaves the quote unissued - an issued Line is one that bills."
+                    title={
+                      isServiceQuote
+                        ? 'Hide Notes and Total Price on this quote; the Quantity column keeps its charge picker. Save then only exports its PDF without them and leaves the quote unissued - an issued Line is one that bills.'
+                        : 'Hide Quantity, Notes and Total Price on this quote. Save then only exports its PDF without them and leaves the quote unissued - an issued Line is one that bills.'
+                    }
                   >
                     <input
                       type="checkbox"
@@ -1257,8 +1261,8 @@ export function CustomerQuoteView({
                       {column.key === 'service' && (
                         <PickerWidthFloor label={serviceWidthFloors.service} />
                       )}
-                      {column.key === 'price' && (
-                        <PickerWidthFloor label={serviceWidthFloors.charge} />
+                      {column.key === 'quantity' && (
+                        <PickerWidthFloor label={serviceWidthFloors.quantity} />
                       )}
                     </th>
                   ))}
@@ -1364,7 +1368,7 @@ export function CustomerQuoteView({
 
                       {/* The goods the work uses: one button, which adds them while the Line
                           carries none and edits them once it does (ADR-0021). The column stands
-                          between the Type and the Price, beside the Service's own name. */}
+                          between the Type and the Quantity, beside the Service's own name. */}
                       <td className="px-4 py-3 align-top text-left">
                         <button
                           type="button"
@@ -1387,111 +1391,144 @@ export function CustomerQuoteView({
                         </button>
                       </td>
 
-                      {/* The price point that prices this job: one Price in Each, one Charge per
-                          range otherwise, each identified by the ceiling that names it. A quote
-                          that records no figure keeps the range and states no amount, in this
-                          column as on the page. A row nothing has been picked on yet is left
-                          plain: nothing is wrong with a Charge that has not been chosen, and the
-                          seller is told which Line waits when he issues the quote. */}
-                      <td
-                        className={`px-4 py-3 align-top text-right font-mono text-xs text-slate-700 ${
-                          row.carried !== null ? 'bg-red-50' : ''
-                        }`}
-                      >
-                        {row.pricePoints.length > 1 ||
-                        (row.carried !== null && row.pricePoints.length > 0) ? (
-                          <select
-                            value={item.ceiling_qty ?? ''}
-                            onChange={(e) =>
-                              updateServiceRow(item.rowKey, {
-                                ceiling_qty: e.target.value ? Number(e.target.value) : null,
-                                // Picking a Charge the catalog holds is what answers a copy's
-                                // kept amount: from here the row bills today's schedule.
-                                ...answeredCopyIssues,
-                              })
-                            }
-                            aria-label="Price"
-                            className="w-full rounded-lg border border-slate-300/90 bg-white px-2.5 py-2 text-right text-xs font-medium text-slate-900 transition-colors focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12"
-                          >
-                            <option value="">-- Select charge --</option>
-                            {row.pricePoints.map((point) => (
-                              <option key={point.ceilingQty ?? 'each'} value={point.ceilingQty ?? ''}>
-                                {withoutQuantityAndNotes
-                                  ? point.rangeLabel ?? ''
-                                  : point.label}
-                              </option>
-                            ))}
-                            {/* The Charge the catalog has dropped is offered where it was, so the
-                                row states the amount the quote carries and picking another one
-                                is what answers it (ADR-0022). */}
-                            {row.carried !== null && (
-                              <option value={row.carried.ceilingQty}>
-                                {withoutQuantityAndNotes
-                                  ? row.carried.rangeLabel ?? ''
-                                  : row.priceLabel}
-                              </option>
-                            )}
-                          </select>
-                        ) : (
-                          <span>
-                            {withoutQuantityAndNotes ? row.rangeLabel ?? '' : row.priceLabel}
-                          </span>
-                        )}
-                        {row.carried !== null && (
-                          <div className="mt-1 text-[11px] font-semibold text-red-700">
-                            {row.pricePoints.length > 0
-                              ? 'The catalog no longer holds this charge - please pick another.'
-                              : 'The catalog no longer holds this charge, and this service states none to pick.'}
-                          </div>
-                        )}
-                        {item.chargeIssue === 'unit-changed' && row.carried === null && service && (
-                          // A notice rather than a refusal: the row bills in the measure the
-                          // catalog states today, and a measure-charged row states in its picker
-                          // which Charge it still needs (ADR-0022).
-                          <div className="mt-1 text-[11px] font-semibold text-amber-700">
-                            This service bills by {UNIT_WORDS[service.unit].choice} now, so the
-                            range it was sold at was dropped.
-                          </div>
-                        )}
-                      </td>
-
                       {serviceColumnShown('quantity', withoutQuantityAndNotes) && (
-                        <td className="px-4 py-3 align-top text-right">
-                          {/* A Service's count follows its measure (ADR-0022): a whole number of
-                              times the work is done in Each, the crew that takes it in the
-                              Worker-hour, and nothing at all by the foot or the square foot,
-                              where the picked Charge is the whole of what the row bills. */}
-                          {row.countKind === 'none' ? (
+                        <td
+                          className={`px-4 py-3 align-top text-right ${
+                            row.carried !== null ? 'bg-red-50' : ''
+                          }`}
+                        >
+                          {/* The Charge that prices this job is picked here, in the Quantity
+                              column, as the range it covers — `Up to 1500 sf` — with no amount
+                              standing beside it: the amount answers to Total Price alone
+                              (ADR-0027). One Price in Each names no range, so an Each row offers
+                              no picker, and a row by the foot or the square foot asks for no
+                              count at all — the picked Charge is the whole of what it bills
+                              (ADR-0022). A row nothing has been picked on yet is left plain:
+                              nothing is wrong with a Charge that has not been chosen, and the
+                              seller is told which Line waits when he issues the quote. */}
+                          <div className="flex flex-col gap-1.5">
+                            {service !== null && row.countKind !== 'count' && (
+                              <>
+                                {row.pricePoints.length > 1 ||
+                                (row.carried !== null && row.pricePoints.length > 0) ? (
+                                  <select
+                                    value={item.ceiling_qty ?? ''}
+                                    onChange={(e) =>
+                                      updateServiceRow(item.rowKey, {
+                                        ceiling_qty: e.target.value
+                                          ? Number(e.target.value)
+                                          : null,
+                                        // Picking a Charge the catalog holds is what answers a
+                                        // copy's kept amount: from here the row bills today's
+                                        // schedule.
+                                        ...answeredCopyIssues,
+                                      })
+                                    }
+                                    aria-label="Charge range"
+                                    className="w-full rounded-lg border border-slate-300/90 bg-white px-2.5 py-2 text-right text-xs font-medium text-slate-900 transition-colors focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12"
+                                  >
+                                    <option value="">-- Select charge --</option>
+                                    {row.pricePoints.map((point) => (
+                                      <option
+                                        key={point.ceilingQty ?? 'each'}
+                                        value={point.ceilingQty ?? ''}
+                                      >
+                                        {point.rangeLabel ?? ''}
+                                      </option>
+                                    ))}
+                                    {/* The Charge the catalog has dropped is offered where it
+                                        was, marked as the one the catalog no longer holds, so
+                                        the row states the range the quote carries and picking
+                                        another one is what answers it (ADR-0022). */}
+                                    {row.carried !== null && (
+                                      <option value={row.carried.ceilingQty}>
+                                        {row.carried.rangeLabel ?? ''} (no longer held)
+                                      </option>
+                                    )}
+                                  </select>
+                                ) : (
+                                  <span className="block text-xs text-slate-700">
+                                    {row.rangeLabel ?? ''}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                            {row.carried !== null && (
+                              <div className="text-[11px] font-semibold text-red-700">
+                                {row.pricePoints.length > 0
+                                  ? 'The catalog no longer holds this charge - please pick another.'
+                                  : 'The catalog no longer holds this charge, and this service states none to pick.'}
+                              </div>
+                            )}
+                            {item.chargeIssue === 'unit-changed' &&
+                              row.carried === null &&
+                              service && (
+                                // A notice rather than a refusal: the row bills in the measure
+                                // the catalog states today, and a measure-charged row states in
+                                // its picker which Charge it still needs (ADR-0022).
+                                <div className="text-[11px] font-semibold text-amber-700">
+                                  This service bills by {UNIT_WORDS[service.unit].choice} now, so
+                                  the range it was sold at was dropped.
+                                </div>
+                              )}
+                            {/* A Service's count follows its measure (ADR-0022): a whole number
+                                of times the work is done in Each, and — beneath the range
+                                picker — the crew that takes the job in the Worker-hour. A quote
+                                that records no quantity asks for no count, so the switch leaves
+                                the inputs out and the column shows the picker alone. */}
+                            {!withoutQuantityAndNotes && row.countKind === 'count' && (
+                              <div className="flex w-fit items-center justify-end gap-1.5 self-end">
+                                <span
+                                  className="text-xs font-medium text-slate-600"
+                                  title="The count of times the work is done"
+                                >
+                                  {UNIT_WORDS.ea.quantityEntryLabel}
+                                </span>
+                                <input
+                                  type="number"
+                                  step="1"
+                                  min="1"
+                                  value={item.quantity_input}
+                                  onChange={(e) =>
+                                    updateServiceRow(item.rowKey, {
+                                      quantity_input: e.target.value,
+                                    })
+                                  }
+                                  placeholder="0"
+                                  aria-label="Quantity (ea)"
+                                  className="block w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none"
+                                />
+                              </div>
+                            )}
+                            {!withoutQuantityAndNotes && row.countKind === 'crew' && (
+                              <div className="flex w-fit items-center justify-end gap-1.5 self-end">
+                                <span
+                                  className="text-xs font-medium text-slate-600"
+                                  title="The number of workers who take the job"
+                                >
+                                  Workers {CREW_MARK}
+                                </span>
+                                <input
+                                  type="number"
+                                  step="1"
+                                  min="1"
+                                  value={item.quantity_input}
+                                  onChange={(e) =>
+                                    updateServiceRow(item.rowKey, {
+                                      quantity_input: e.target.value,
+                                    })
+                                  }
+                                  placeholder="0"
+                                  aria-label="Workers"
+                                  className="block w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none"
+                                />
+                              </div>
+                            )}
+                          </div>
+                          {/* No Service picked yet: there is no Charge to pick and no count to
+                              state, so the cell keeps the dash it always showed. */}
+                          {service === null && (
                             <span className="text-slate-300">{NO_QUANTITY}</span>
-                          ) : (
-                            <div className="ml-auto flex w-fit items-center justify-end gap-1.5">
-                              <span
-                                className="text-xs font-medium text-slate-600"
-                                title={
-                                  row.countKind === 'crew'
-                                    ? 'The number of workers who take the job'
-                                    : 'The count of times the work is done'
-                                }
-                              >
-                                {row.countKind === 'crew'
-                                  ? CREW_MARK
-                                  : UNIT_WORDS.ea.quantityEntryLabel}
-                              </span>
-                              <input
-                                type="number"
-                                step="1"
-                                min="1"
-                                value={item.quantity_input}
-                                onChange={(e) =>
-                                  updateServiceRow(item.rowKey, { quantity_input: e.target.value })
-                                }
-                                placeholder="0"
-                                aria-label={
-                                  row.countKind === 'crew' ? 'Crew (workers)' : 'Quantity (ea)'
-                                }
-                                className="block w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-[#084091] focus:outline-none"
-                              />
-                            </div>
                           )}
                         </td>
                       )}

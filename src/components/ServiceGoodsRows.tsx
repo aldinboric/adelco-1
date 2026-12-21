@@ -10,9 +10,12 @@
 // a Component's row: the name block spans the Service and Type columns together — up to the
 // Products & Components column, which holds the good's own control — and the Include in Price
 // control, the quantity and the amount stand under Products & Components, Quantity and Total
-// Price. The Price column stands empty beneath a good, whose own Price rides in its name block
-// rather than in a column. The table sizes its columns from content, as the Product table does,
-// so no width is declared anywhere for these rows to mirror.
+// Price. There is no Price column (ADR-0027): a good's own Price rides in its name block, and
+// its amount answers to Total Price. The Quantity column stands in every switch state — it
+// holds the Service's own Charge picker — so a good's cell under it is drawn whether or not the
+// quote records figures, and stands empty when none are recorded. The table sizes its columns
+// from content, as the Product table does, so no width is declared anywhere for these rows to
+// mirror.
 //
 // A good's name block reads the way the Products table reads a Product: its Photo tile on the
 // left, and to the right of it one above the other — the name with its Color after a middle
@@ -57,7 +60,11 @@ export interface ServiceGoodsRowsProps {
   leadingColumns: number;
   /** How many columns the name block spans: the Service and Type columns together. */
   nameColSpan: number;
-  /** Whether the quote states a quantity, a note and a total at all — the footer's switch. */
+  /**
+   * Whether the quote states a quantity, a note and a total at all — the footer's switch. The
+   * Quantity column itself stands in every switch state (ADR-0027); this gates the figures
+   * drawn in its cells, and the Notes and Total Price cells altogether.
+   */
   showsFigures: boolean;
   /** Moves one good into or out of the price, and with it every part it carries. */
   onToggleInTotal: (rowKey: string) => void;
@@ -104,8 +111,7 @@ export function ServiceGoodsRows({
               />
             </td>
             {/* The Include in Price control stands under Products & Components, the column that
-                opened the goods. A good carries no column of its own for its Price, so that
-                column stands empty beneath it — its amount answers to Total Price. */}
+                opened the goods. */}
             <td className="px-4 py-2 align-middle">
               <IncludeInPricePill
                 inTotal={row.item.in_total}
@@ -114,12 +120,13 @@ export function ServiceGoodsRows({
                 onToggle={() => onToggleInTotal(row.item.rowKey)}
               />
             </td>
-            <td className="px-4 py-2 align-middle" />
-            {showsFigures && (
-              <td className="px-4 py-2 align-middle text-right">
-                <NestedQuantity quantity={row.quantity} unit={row.unit} />
-              </td>
-            )}
+            {/* The Quantity column stands in every switch state — it holds the Service's own
+                Charge picker — so the good's cell under it is drawn whether or not the quote
+                records figures; a quote that records none states no quantity for the good
+                either, and the cell stands empty. */}
+            <td className="px-4 py-2 align-middle text-right">
+              {showsFigures && <NestedQuantity quantity={row.quantity} unit={row.unit} />}
+            </td>
             {/* A good carries no note of its own, so the Notes column stands empty beneath it. */}
             {showsFigures && <td className="px-4 py-2 align-middle" />}
             {showsFigures && (
@@ -155,14 +162,13 @@ export function ServiceGoodsRows({
                 </td>
                 {/* A part carries no Include in Price control on the card: whether it bills
                     follows the good above it, and is edited in the goods window (GLOSSARY). The
-                    Products & Components column and the Price column stand empty beneath it. */}
+                    Products & Components column stands empty beneath it. */}
                 <td className="px-4 py-1.5 align-middle" />
-                <td className="px-4 py-1.5 align-middle" />
-                {showsFigures && (
-                  <td className="px-4 py-1.5 align-middle text-right">
+                <td className="px-4 py-1.5 align-middle text-right">
+                  {showsFigures && (
                     <NestedQuantity quantity={component.quantity} unit={component.unit} />
-                  </td>
-                )}
+                  )}
+                </td>
                 {showsFigures && <td className="px-4 py-1.5 align-middle" />}
                 {showsFigures && (
                   <td className="px-4 py-1.5 align-middle text-right">

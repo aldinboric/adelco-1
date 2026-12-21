@@ -29,14 +29,13 @@ import {
 import { createDocument } from './pdfDocument.ts';
 import { pageCount, paintedRects, printedText, horizontalRules, rectFills, runsBelow, strokePaths, textRuns } from './testPdfText.ts';
 
-/** One Service Line, as the archive holds one: a Service, its Type, and its amount. */
+/** One Service Line, as the archive holds one: a Service, its Type, and its count. */
 function serviceLine(over: Partial<ExportServiceQuoteItem> = {}): ExportServiceQuoteItem {
   return {
     product_name: 'Wall Washing',
     product_image_path: null,
     service_type: 'inclusive',
     unit: 'ea',
-    service_price_cents: 25_000,
     service_range: null,
     quantity: 1,
     note: null,
@@ -66,7 +65,6 @@ function good(over: Partial<ExportServiceQuoteItem> = {}): ExportServiceQuoteIte
     product_image_path: null,
     service_type: null,
     unit: 'lf',
-    service_price_cents: null,
     service_range: null,
     quantity: 12,
     note: null,
@@ -107,8 +105,8 @@ function serviceWithGoods(
 
 /**
  * The x of every column boundary, read back from the head's dividers: the verticals the head
- * band strokes are exactly the head's height, and no other vertical in the table is. Seven
- * edges for six columns — the two margins and the five boundaries between them.
+ * band strokes are exactly the head's height, and no other vertical in the table is. Six
+ * edges for five columns — the two margins and the four boundaries between them.
  */
 const columnEdges = (pdf: Buffer): number[] => {
   const xs = new Set<number>();
@@ -135,36 +133,39 @@ const fittingService = (): ExportServiceQuoteItem =>
     product_name: 'Gutter Cleaning',
     service_type: 'labor',
     unit: 'wh',
-    service_price_cents: 34_000,
     service_range: '3 – 4 wh',
     quantity: 2,
     line_total_cents: 68_000,
     note: FITTING_NOTE,
   });
 const fittingGood = (): ExportServiceQuoteItem =>
-  good({ product_name: 'Soffit (Vented)', color_name: 'Bright White' });
+  // The color name is long enough that the good's stack still asks the Service column for more
+  // room than the fit gave it, now that one fewer column shares the page (ADR-0027).
+  good({ product_name: 'Soffit (Vented)', color_name: 'Bright White With A Long Name' });
 
 describe('a Service Quote’s document', () => {
-  it('heads its table with the six columns a Service Line answers to', async () => {
+  it('heads its table with the five columns a Service Line answers to', async () => {
     const page = await pageText(quote());
 
-    // The row number, the Service, the amount, the count, the note and the total — no Type
-    // column: a Service's Type prints under its name in the Service column.
-    expect(page).toMatch(/#ServicePriceQuantityNotesTotal\s*Price/);
+    // The row number, the Service, the Quantity column that states the range and the count, the
+    // note and the total — no Type column and no Price column: a Service's Type prints under
+    // its name in the Service column, and its amount answers to Total Price alone (ADR-0027).
+    expect(page).toMatch(/#ServiceQuantityNotesTotal\s*Price/);
     expect(page).not.toContain('Type');
     // And not the Product Quote's columns: this table names no Product and sells no Color.
     expect(page).not.toContain('Product');
     expect(page).not.toContain('Color');
   });
 
-  it('states the Service, its Type, the amount it bills and the count it was sold in', async () => {
+  it('states the Service, its Type and the count it was sold in, with no Price beside them', async () => {
     const page = await pageText(quote());
 
     expect(page).toContain('Wall Washing');
     expect(page).toContain('All-inclusive');
-    // The amount per unit the Service charges by, and the count of work beneath it.
-    expect(page).toContain('$250.00/ea');
+    // The count of work, and no unit Price anywhere: the amount answers to Total Price alone
+    // (ADR-0027).
     expect(page).toContain('1 ea');
+    expect(page).not.toContain('/ea');
     expect(page).toContain('GRAND TOTAL:$250.00');
     // The quote the document belongs to: its number, its date and the Customer it is for.
     expect(page).toContain('2026-0007');
@@ -181,11 +182,12 @@ describe('a Service Quote’s document', () => {
     const runs = textRuns(pdf)[0];
     const name = runs.find((run) => run.text === 'Wall Washing')!;
     const type = runs.find((run) => run.text === 'All-inclusive')!;
-    // The first `Price` head is the Price column's own; the second belongs to `Total Price`.
+    // The `Price` head belongs to `Total Price` — there is no Price column of its own
+    // (ADR-0027) — and it bounds the Service column on the right.
     const priceHead = runs.filter((run) => run.text === 'Price')[0];
 
     // Beneath the name — y reads from the page's bottom — and inside the Service column, which
-    // ends where the Price column begins.
+    // ends where the Quantity column begins.
     expect(type.y).toBeLessThan(name.y);
     expect(type.x).toBeLessThan(priceHead.x);
     expect(name.x).toBeLessThan(priceHead.x);
@@ -207,7 +209,6 @@ describe('a Service Quote’s document', () => {
           serviceLine({ quantity: 2, line_total_cents: 50_000 }),
           serviceLine({
             product_name: 'Gutter Cleaning',
-            service_price_cents: 30_000,
             quantity: 1,
             line_total_cents: 30_000,
           }),
@@ -220,7 +221,9 @@ describe('a Service Quote’s document', () => {
     // The second row is numbered for it: each Service is a Line of its own.
     expect(page).toContain('1Wall Washing');
     expect(page).toContain('2Gutter Cleaning');
-    expect(page).toContain('$300.00/ea');
+    // The $300.00 prints once, as the row's Total Price — never as a unit Price (ADR-0027).
+    expect(page).toContain('$300.00');
+    expect(page).not.toContain('/ea');
     expect(page).toContain('GRAND TOTAL:$800.00');
   });
 
@@ -236,7 +239,6 @@ describe('a Service Quote’s document', () => {
             product_name: 'Crew',
             service_type: 'labor',
             unit: 'wh',
-            service_price_cents: 34_000,
             quantity: 1,
             line_total_cents: 34_000,
           }),
@@ -246,45 +248,48 @@ describe('a Service Quote’s document', () => {
 
     expect(page).toContain('Labor');
     expect(page).not.toContain('All-inclusive');
+    // The $340.00 prints as the row's Total Price, with no amount beside a range (ADR-0027).
     expect(page).toContain('$340.00');
   });
 
-  it('prints the range a Charge was picked for beneath its amount, one step smaller', async () => {
+  it('prints the range a Charge was picked for in the Quantity column, with the count beneath it', async () => {
     // A labor Service charged by the Worker-hour: the seller picked the 3 – 4 wh Charge, so the
-    // range says what the amount buys and prints under it.
+    // Quantity column states the range it covers, with the crew beneath it — and no amount
+    // beside the range: the amount answers to Total Price alone (ADR-0027).
     const pdf = await buildServiceQuotePdf(
       quote({
-        total_cents: 34_000,
+        total_cents: 68_000,
         items: [
           serviceLine({
             product_name: 'Crew',
             service_type: 'labor',
             unit: 'wh',
-            service_price_cents: 34_000,
             service_range: '3 – 4 wh',
-            quantity: 1,
-            line_total_cents: 34_000,
+            quantity: 2,
+            line_total_cents: 68_000,
           }),
         ],
       })
     );
     const runs = textRuns(pdf).flat();
-    const amount = runs.find((run) => run.text.includes('$340.00'));
     const range = runs.find((run) => run.text.trim() === '3 – 4 wh');
+    const crew = runs.find((run) => run.text.trim() === '×2');
 
-    expect(amount, 'the amount the Line bills').toBeDefined();
-    expect(range, 'the range it was picked for').toBeDefined();
-    // Beneath the amount, and set a step smaller: the range describes the amount, it is not one.
-    expect(range!.y).toBeLessThan(amount!.y);
-    expect(range!.size).toBeLessThan(amount!.size);
-    // And it keeps the words the catalog wrote, dash and all.
+    expect(range, 'the range the Charge was picked for').toBeDefined();
+    expect(crew, 'the crew that took the job').toBeDefined();
+    // The count beneath the range, one reading down the Quantity column.
+    expect(crew!.y).toBeLessThan(range!.y);
+    // No amount beside the range: the $340.00 a worker never prints as a line figure, only the
+    // $680.00 the two workers bill, in Total Price.
+    expect(runs.some((run) => run.text.includes('$340.00'))).toBe(false);
+    expect(runs.some((run) => run.text.includes('$680.00'))).toBe(true);
+    // And the range keeps the words the catalog wrote, dash and all.
     expect(await pageText(quote({
       total_cents: 34_000,
       items: [
         serviceLine({
           unit: 'wh',
           service_type: 'labor',
-          service_price_cents: 34_000,
           service_range: '1000 – 1500 sf',
           quantity: 1,
           line_total_cents: 34_000,
@@ -295,7 +300,7 @@ describe('a Service Quote’s document', () => {
 
   it('keeps the range and drops the amount on a quote that records no figure', async () => {
     // A quote exported `Without quantity and notes` states what is quoted for and no money:
-    // the Price column is where a Service's figure stands, so it prints the range alone.
+    // the Quantity column is where a Service's work is measured, so it prints the range alone.
     const page = await pageText(
       quote({
         without_quantity_and_notes: true,
@@ -303,7 +308,6 @@ describe('a Service Quote’s document', () => {
         items: [
           serviceLine({
             unit: 'sf',
-            service_price_cents: 28_000,
             service_range: '1000 – 1500 sf',
             quantity: null,
             line_total_cents: 0,
@@ -410,8 +414,8 @@ describe('a Service Quote’s document', () => {
     // Both goods came inside the amount, so both say `incl.` — the third level is printed with
     // the same word as the second, and neither charges a figure of its own.
     expect(runs.filter((run) => run.text === 'incl.')).toHaveLength(2);
-    // The block carries no caption of its own: the table's six headers are the only ones.
-    expect(page.match(/Price/g) ?? []).toHaveLength(2); // `Price` under `Total Price`, and that is all.
+    // The block carries no caption of its own: the table's five headers are the only ones.
+    expect(page.match(/Price/g) ?? []).toHaveLength(1); // `Price` under `Total Price`, and that is all.
   });
 
   it('lights a Component’s row above the Product row it belongs to, in tint and in ink', async () => {
@@ -486,12 +490,12 @@ describe('a Service Quote’s document', () => {
   it('fits the Service column to the widest image+text printed in it, a good’s included', async () => {
     // The Service's own name is short; the Product beneath it carries the widest image+text in
     // the column. The column grows to hold the good's stack whole — no ellipsis, never into
-    // the Price column — and the stack centres on the one axis the Service's text is centred on.
+    // the Quantity column — and the stack centres on the one axis the Service's text is centred on.
     const pdf = await buildServiceQuotePdf(
       quote({ total_cents: 74_000, items: [fittingService(), fittingGood()] })
     );
     const edges = columnEdges(pdf);
-    expect(edges).toHaveLength(7);
+    expect(edges).toHaveLength(6);
     const serviceLeft = edges[1];
     const serviceRight = edges[2];
     const runs = textRuns(pdf)[0];
@@ -504,11 +508,13 @@ describe('a Service Quote’s document', () => {
       run.x + widthOf(run) / 2;
 
     // The good's whole name prints — no ellipsised cut — so the column grew to hold it.
-    const goodName = runs.find((run) => run.text === 'Soffit (Vented) · Bright White')!;
+    const goodName = runs.find(
+      (run) => run.text === 'Soffit (Vented) · Bright White With A Long Name'
+    )!;
     expect(goodName, 'the good’s whole name').toBeDefined();
     const serviceName = runs.find((run) => run.text === 'Gutter Cleaning')!;
 
-    // The stack stays inside the Service column, never into the Price column…
+    // The stack stays inside the Service column, never into the Quantity column…
     expect(goodName.x).toBeGreaterThanOrEqual(serviceLeft - 0.01);
     expect(goodName.x + widthOf(goodName)).toBeLessThanOrEqual(serviceRight + 0.01);
     // …and centres on the one axis the Service's own text is centred on.
@@ -530,19 +536,20 @@ describe('a Service Quote’s document', () => {
     const wideW = widths(wide);
     const delta = wideW[1] - baseW[1];
     expect(delta, 'the room the good asks for').toBeGreaterThan(0);
-    // Notes gives exactly 35% of the difference…
-    const notesGive = baseW[4] - wideW[4];
+    // Notes gives exactly 35% of the difference… — Notes is the fourth column: #, Service,
+    // Quantity, Notes, Total Price.
+    const notesGive = baseW[3] - wideW[3];
     expect(notesGive).toBeCloseTo(delta * 0.35, 2);
     // …and the remaining columns fund the rest between them, each above its own floor.
     const othersGive =
-      baseW[0] - wideW[0] + (baseW[2] - wideW[2]) + (baseW[3] - wideW[3]) + (baseW[5] - wideW[5]);
+      baseW[0] - wideW[0] + (baseW[2] - wideW[2]) + (baseW[4] - wideW[4]);
     expect(othersGive).toBeCloseTo(delta - notesGive, 2);
     expect(wideW[0]).toBeGreaterThanOrEqual(24 - 0.01);
-    expect(wideW[2]).toBeGreaterThanOrEqual(64 - 0.01);
-    expect(wideW[3]).toBeGreaterThanOrEqual(52 - 0.01);
-    expect(wideW[5]).toBeGreaterThanOrEqual(61 - 0.01);
+    expect(wideW[2]).toBeGreaterThanOrEqual(52 - 0.01);
+    expect(wideW[3]).toBeGreaterThanOrEqual(40 - 0.01);
+    expect(wideW[4]).toBeGreaterThanOrEqual(61 - 0.01);
     // The table still ends exactly on the right margin.
-    expect(wide[6]).toBeCloseTo(documentPage.width - documentPage.margin, 2);
+    expect(wide[5]).toBeCloseTo(documentPage.width - documentPage.margin, 2);
   });
 
   it('re-wraps the note into the narrower Notes column when Notes funds the Service column', async () => {
@@ -552,8 +559,8 @@ describe('a Service Quote’s document', () => {
       quote({ total_cents: 74_000, items: [fittingService(), fittingGood()] })
     );
     const edges = columnEdges(pdf);
-    const notesLeft = edges[4];
-    const notesRight = edges[5];
+    const notesLeft = edges[3];
+    const notesRight = edges[4];
     const words = ['Zebra', 'crossing', 'markings', 'along', 'northern', 'kerb', 'eastern', 'driveway'];
     const page = printedText(pdf).join('\n');
     for (const word of words) expect(page).toContain(word);
@@ -976,9 +983,10 @@ describe('a Service Quote’s document', () => {
     expect(numbers.map((run) => run.text)).toEqual(['1']);
   });
 
-  it('draws a Labor Line’s crew beside the amount its Charge bought', async () => {
+  it('draws a Labor Line’s crew beneath the range its Charge bought', async () => {
     // Two workers on the 3 – 4 wh Charge at $340.00: $680.00 by hand, and the Quantity column
-    // states the crew that took the job rather than an hour count nobody worked out.
+    // states the range the Charge covers with the crew beneath it — and no amount beside the
+    // range (ADR-0027).
     const page = await pageText(
       quote({
         total_cents: 68_000,
@@ -987,7 +995,6 @@ describe('a Service Quote’s document', () => {
             product_name: 'Crew Time',
             service_type: 'labor',
             unit: 'wh',
-            service_price_cents: 34_000,
             service_range: '3 – 4 wh',
             quantity: 2,
             line_total_cents: 68_000,
@@ -998,9 +1005,10 @@ describe('a Service Quote’s document', () => {
 
     expect(page).toContain('×2');
     expect(page).not.toContain('2 wh');
-    expect(page).toContain('$340.00');
+    expect(page).not.toContain('$340.00');
     expect(page).toContain('3 – 4 wh');
     expect(page).toContain('Labor');
+    expect(page).toContain('$680.00');
     // The bar counts the one Service, and no measure: a crew is not an amount of work.
     expect(page).toContain('1 item(s)');
     expect(page).not.toContain('2 ea');

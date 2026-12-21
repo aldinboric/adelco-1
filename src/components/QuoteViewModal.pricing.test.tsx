@@ -377,7 +377,7 @@ describe('the Issued Quote window, priced in Each', () => {
     };
   }
 
-  it('reads back the name, Type, Unit, Price, quantity and note it was sold with', () => {
+  it('reads back the name, Type, quantity and note it was sold with, and no Price beside them', () => {
     renderQuote(issuedServiceQuote());
 
     const headers = Array.from(document.querySelectorAll('thead th')).map(
@@ -387,7 +387,6 @@ describe('the Issued Quote window, priced in Each', () => {
       'Preview',
       'Service',
       'Type',
-      'Price',
       'Quantity',
       'Notes',
       'Total Price',
@@ -395,10 +394,12 @@ describe('the Issued Quote window, priced in Each', () => {
 
     const [once, twice] = screen.getAllByText('Wall Washing').map((name) => name.closest('tr')!);
     expect(within(once).getByText('All-inclusive')).toBeInTheDocument();
-    expect(within(once).getByText('$250.00/ea')).toBeInTheDocument();
     expect(within(once).getByText('1 ea')).toBeInTheDocument();
     expect(within(once).getByText('Front wall, two storeys')).toBeInTheDocument();
     expect(within(once).getByText('$250.00')).toBeInTheDocument();
+    // The unit Price is not stated anywhere on the row: the amount answers to Total Price
+    // alone (ADR-0027).
+    expect(within(once).queryByText('$250.00/ea')).toBeNull();
 
     expect(within(twice).getByText('2 ea')).toBeInTheDocument();
     expect(within(twice).getByText('$500.00')).toBeInTheDocument();
@@ -411,6 +412,46 @@ describe('the Issued Quote window, priced in Each', () => {
     expect(dialog.textContent).toContain('$750.00');
     // No Senior Discount was agreed, so the bar states one figure alone.
     expect(dialog.textContent).not.toContain('(-');
+  });
+
+  it('states a measure-charged Line by the range its Charge covered, with no amount beside it', () => {
+    renderQuote({
+      quote: {
+        id: 12,
+        quote_number: '2026-0013',
+        quote_date: '2026-03-15',
+        customer_name: 'Maple Ridge Contracting',
+        customer_address: null,
+        seller_name: 'Adel',
+        down_payment_pct: null,
+        senior_discount_pct: null,
+        total_cents: 28_000,
+        created_by: 'admin',
+        created_at: '2026-03-15T00:00:00.000Z',
+      },
+      items: [
+        archived({
+          kind: 'service',
+          source_service_id: 35,
+          service_type: 'inclusive',
+          product_name: 'Power Wash',
+          service_price_cents: 28_000,
+          service_range: '1000 – 1500 sf',
+          unit: 'sf',
+          quantity: null,
+          line_total_cents: 28_000,
+        }),
+      ],
+    });
+
+    const row = screen.getByText('Power Wash').closest('tr')!;
+    const cells = Array.from(row.querySelectorAll('td'));
+    // The Quantity column carries the range the Charge was picked for, and nothing else: a Line
+    // by the square foot states no count, so no dash stands beside the range either (ADR-0027).
+    expect(cells[3].textContent).toBe('1000 – 1500 sf');
+    // The amount the Charge bought answers to Total Price alone: one dollar figure on the row.
+    expect(within(row).getByText('$280.00')).toBeInTheDocument();
+    expect(row.textContent?.match(/\$/g)).toHaveLength(1);
   });
 
   it('reads back the goods a Service carried, beneath it, and says which came inside its amount', () => {

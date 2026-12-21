@@ -75,23 +75,25 @@ export function pickerWidthFloors(
 /** The longest choice each of the Service table's two pickers can show, column by column. */
 export interface ServicePickerWidthFloors {
   service: string;
-  charge: string;
+  quantity: string;
 }
 
 /**
  * What the Service table's two pickers ask their columns for, read from the Services that can be
  * picked rather than from the rows' current choices: a column keeps one width while the quote is
  * edited, instead of resizing with every choice — the same rule the Product table's pickers live
- * by. The Charge picker is held to the longest price point any Service offers, which covers the
- * range alone that the footer's switch states in place of the amount.
+ * by. The Charge picker lives in the Quantity column and states the range alone, with no amount
+ * beside it (ADR-0027), so that column is held to the longest range any Service offers.
  */
 export function servicePickerWidthFloors(
   services: readonly Service[]
 ): ServicePickerWidthFloors {
   return {
     service: longestLabel(services.map(servicePickerLabel)),
-    charge: longestLabel(
-      services.flatMap((service) => servicePricePoints(service).map((point) => point.label))
+    quantity: longestLabel(
+      services.flatMap((service) =>
+        servicePricePoints(service).map((point) => point.rangeLabel ?? '')
+      )
     ),
   };
 }

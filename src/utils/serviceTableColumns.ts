@@ -7,10 +7,14 @@
 // figures answer to — its name block spanning the Service and Type columns, up to the Products &
 // Components column that holds the good's own control — so a figure lands under its header by
 // standing in its column, not by mirroring a declared width.
+//
+// There is no Price column (ADR-0027): the Charge a job is priced at is picked in the Quantity
+// column, as the range it covers and with no amount beside it, and the amount answers to Total
+// Price alone.
 
 /** One column of the Service table, named by the header it prints. */
 export interface ServiceTableColumn {
-  key: 'row' | 'service' | 'type' | 'price' | 'quantity' | 'notes' | 'goods' | 'total' | 'remove';
+  key: 'row' | 'service' | 'type' | 'quantity' | 'notes' | 'goods' | 'total' | 'remove';
   /** The word over the column, or null where the column is named for a reader, not the eye. */
   label: string | null;
   align: 'left' | 'right' | 'center';
@@ -32,9 +36,8 @@ export const SERVICE_TABLE_COLUMNS: readonly ServiceTableColumn[] = [
   column('type', 'Type', 'left'),
   // The one column below the first that holds a control rather than a caption: the goods a job
   // uses live inside the Service that uses them, and this is the door to them. It stands between
-  // the Type and the Price, beside the Service's own name.
+  // the Type and the Quantity, beside the Service's own name.
   column('goods', 'Products & Components', 'left'),
-  column('price', 'Price', 'right'),
   column('quantity', 'Quantity', 'right'),
   column('notes', 'Notes', 'right'),
   column('total', 'Total Price', 'right'),
@@ -48,11 +51,11 @@ export const SERVICE_TABLE_COLUMN_COUNT = SERVICE_TABLE_COLUMNS.length;
  * What a row beneath a Service has to skip, and how many columns its name block spans. The row
  * begins with the columns before the Service column — the row number — standing empty, and its
  * name block runs from the Service column up to the Products & Components column, which holds
- * the good's own Include in Price control and so needs a cell of its own; the Price column
- * stands empty beneath a good, which carries no price of its own — its amount answers to Total
- * Price. The row's figures then stand one per column, under the headers they answer to. The
- * columns are the ones the table actually drew, since a quote that records no quantity leaves
- * some out.
+ * the good's own Include in Price control and so needs a cell of its own; no column stands empty
+ * beneath a good for a price of its own — a good carries no price column, and its amount answers
+ * to Total Price (ADR-0027). The row's figures then stand one per column, under the headers they
+ * answer to. The columns are the ones the table actually drew, since a quote that records no
+ * quantity leaves some out.
  */
 export function serviceGoodsRowSpans(
   columns: readonly ServiceTableColumn[] = SERVICE_TABLE_COLUMNS
@@ -68,8 +71,13 @@ export function serviceGoodsRowSpans(
   return { leading, nameSpan };
 }
 
-/** The columns the footer's `Without quantity and notes` switch turns off, hidden together. */
-export const SERVICE_QUANTITY_AND_NOTE_COLUMNS = ['quantity', 'notes', 'total'] as const;
+/**
+ * The columns the footer's `Without quantity and notes` switch turns off, hidden together. The
+ * Quantity column is not among them (ADR-0027): it holds the Charge picker a measure-charged
+ * Line is priced from, which the server asks for whether or not the quote records a quantity,
+ * so the switch leaves the column standing and the row draws only its picker in it.
+ */
+export const SERVICE_QUANTITY_AND_NOTE_COLUMNS = ['notes', 'total'] as const;
 
 /** Whether a column is drawn while the quote records no quantity and no note. */
 export function serviceColumnShown(

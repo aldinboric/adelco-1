@@ -251,7 +251,6 @@ function archiveRow(row: FixtureRow, depth: 1 | 2, inTotal: 0 | 1): ExportServic
     product_image_path: null,
     service_type: null,
     unit: row.unit,
-    service_price_cents: null,
     service_range: null,
     quantity: row.quantity,
     note: null,
@@ -278,7 +277,6 @@ function archiveOf(fixture: Fixture): ExportServiceQuoteItem[] {
       product_image_path: null,
       service_type: service.type,
       unit: service.unit,
-      service_price_cents: service.priceCents,
       service_range:
         service.charge === null ? null : `Up to ${service.charge.ceilingQty} ${service.unit}`,
       quantity: service.quantity,

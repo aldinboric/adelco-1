@@ -2,8 +2,8 @@ import { Copy, FileText, X } from 'lucide-react';
 import { Fragment } from 'react';
 import { formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
-import { serviceLinePriceText, serviceTypeLabel } from '../../shared/service.ts';
-import { serviceLineCountText } from '../../shared/serviceLine.ts';
+import { serviceTypeLabel } from '../../shared/service.ts';
+import { serviceLineCountKind, serviceLineCountText } from '../../shared/serviceLine.ts';
 import { seniorDiscountLines } from '../../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../../shared/size.ts';
 import { formatLineQuantity, type QuoteLineUnit } from '../../shared/unit.ts';
@@ -31,7 +31,7 @@ function ArchivedNestedRow({
   return (
     <tr className="bg-slate-50/60">
       <td
-        colSpan={7}
+        colSpan={6}
         className={`px-4 py-2 ${
           level === 1
             ? 'border-l-[3px] border-l-[#084091]/35 text-[0.85em]'
@@ -269,7 +269,6 @@ export function QuoteViewModal({
                   {isServiceQuote ? (
                     <>
                       <th className="px-4 py-3 text-left">Type</th>
-                      <th className="px-4 py-3 text-right">Price</th>
                       <th className="px-4 py-3 text-right">Quantity</th>
                       <th className="px-4 py-3 text-right">Notes</th>
                     </>
@@ -307,19 +306,19 @@ export function QuoteViewModal({
                       <td className="px-4 py-3 text-left text-slate-800">
                         {item.service_type ? serviceTypeLabel(item.service_type) : '—'}
                       </td>
+                      {/* One reading with the document: the Quantity column states the range the
+                          Charge was picked for, with the count beneath it where the measure asks
+                          for one — and no amount beside the range, which answers to Total Price
+                          alone (ADR-0027). */}
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
-                        {/* One reading with the document: the figure a customer is handed on
-                            paper is the figure this window states, with the range the Charge
-                            covered beneath it, as it was written at issue (ADR-0022). */}
-                        {serviceLinePriceText(item.service_price_cents ?? 0, item.unit)}
                         {item.service_range && (
                           <div className="text-[11px] font-normal text-slate-500">
                             {item.service_range}
                           </div>
                         )}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
-                        {serviceLineCountText(item.quantity, item.unit)}
+                        {serviceLineCountKind(item.unit) !== 'none' && item.quantity !== null && (
+                          <div>{serviceLineCountText(item.quantity, item.unit)}</div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-left text-xs text-slate-600">
                         {item.note || '—'}

@@ -498,7 +498,7 @@ export function drawNote(doc: PDFKit.PDFDocument, note: DocumentNote, layout: No
 // Measuring and fitting, in the family that actually draws the text
 // ---------------------------------------------------------------------------
 
-function measureTextWidth(
+export function measureTextWidth(
   doc: PDFKit.PDFDocument,
   text: string,
   font: string,
@@ -619,6 +619,38 @@ export function fitColumns(
     x += w;
   }
   return columns;
+}
+
+/**
+ * Grows one column by a third of its own width, taking the room from the other columns in
+ * proportion to what each holds above the width it must keep — `kept[i]`, the floor and
+ * content of column `i` — so no column is driven below what its own words need and the
+ * growth never cuts a word that fits. When the room cannot fund the whole third, the column
+ * keeps what the others gave. The columns' total width is preserved and their x positions
+ * re-placed from the left margin, so a table that ended on the right margin still does.
+ * `kept[index]` is ignored: the grown column is the receiver, never a giver.
+ */
+export function widenColumnByThird(
+  columns: DocumentColumn[],
+  index: number,
+  kept: readonly number[]
+): void {
+  const target = columns[index];
+  const others = columns.map((_, i) => i).filter((i) => i !== index);
+  const rooms = others.map((i) => Math.max(0, columns[i].w - kept[i]));
+  const totalRoom = rooms.reduce((sum, room) => sum + room, 0);
+  // A third of the column's own width, funded as far as the others' room reaches.
+  const factor = totalRoom > 0 ? Math.min(1, target.w / 3 / totalRoom) : 0;
+  const gives = rooms.map((room) => room * factor);
+  others.forEach((i, k) => {
+    columns[i].w -= gives[k];
+  });
+  target.w += gives.reduce((sum, give) => sum + give, 0);
+  let x = documentPage.margin;
+  for (const column of columns) {
+    column.x = x;
+    x += column.w;
+  }
 }
 
 // ---------------------------------------------------------------------------

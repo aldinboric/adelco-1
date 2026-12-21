@@ -273,7 +273,7 @@ describe('a Service Quote’s document', () => {
     );
     const runs = textRuns(pdf).flat();
     const range = runs.find((run) => run.text.trim() === '3 – 4 wh');
-    const crew = runs.find((run) => run.text.trim() === '×2');
+    const crew = runs.find((run) => run.text.trim() === '×2 workers');
 
     expect(range, 'the range the Charge was picked for').toBeDefined();
     expect(crew, 'the crew that took the job').toBeDefined();
@@ -296,6 +296,107 @@ describe('a Service Quote’s document', () => {
         }),
       ],
     }))).toContain('1000 – 1500 sf');
+  });
+
+  it('rewords a Worker-hour range that runs from zero, and only that one', async () => {
+    // The archive keeps the catalog's words (`Up to 1 wh`); the document alone rewords a
+    // Worker-hour Charge that runs from zero — its ceiling spelled out below ten and in digits
+    // from ten on, with the measure's full name. Every other range prints as it was kept.
+    const labor = (service_range: string, quantity = 1) =>
+      serviceLine({
+        product_name: 'Crew Time',
+        service_type: 'labor',
+        unit: 'wh',
+        service_range,
+        quantity,
+        line_total_cents: 34_000,
+      });
+
+    // Below ten the ceiling is spelled out, with the measure's full name and its plural.
+    const one = await pageText(quote({ items: [labor('Up to 1 wh')] }));
+    expect(one).toContain('Up to one working hour');
+    expect(one).not.toContain('1 wh');
+    expect(await pageText(quote({ items: [labor('Up to 3 wh')] }))).toContain(
+      'Up to three working hours'
+    );
+    // From ten on the ceiling stays in digits, and a decimal ceiling keeps its digits too.
+    expect(await pageText(quote({ items: [labor('Up to 12 wh')] }))).toContain(
+      'Up to 12 working hours'
+    );
+    expect(await pageText(quote({ items: [labor('Up to 2.5 wh')] }))).toContain(
+      'Up to 2.5 working hours'
+    );
+
+    // A floor–ceiling span prints the words the archive kept, dash and all…
+    expect(await pageText(quote({ items: [labor('3 – 4 wh')] }))).toContain('3 – 4 wh');
+    // …and so does a range in any other measure, symbol and all.
+    expect(
+      await pageText(
+        quote({
+          items: [
+            serviceLine({
+              service_type: 'inclusive',
+              unit: 'sf',
+              service_range: 'Up to 1000 sf',
+              quantity: null,
+            }),
+          ],
+        })
+      )
+    ).toContain('Up to 1000 sf');
+  });
+
+  it('sets the crew in the range’s face and size but the muted ink, under the dark-inked range', async () => {
+    // The range prints in the document's dark ink; the crew beneath it keeps the range's body
+    // face and detail size but the muted ink, and reads as the workers it counts.
+    const pdf = await buildServiceQuotePdf(
+      quote({
+        total_cents: 68_000,
+        items: [
+          serviceLine({
+            product_name: 'Crew Time',
+            service_type: 'labor',
+            unit: 'wh',
+            service_range: 'Up to 4 wh',
+            quantity: 2,
+            line_total_cents: 68_000,
+          }),
+        ],
+      })
+    );
+    const runs = textRuns(pdf).flat();
+    const range = runs.find((run) => run.text.trim() === 'Up to four working hours');
+    const crew = runs.find((run) => run.text.trim() === '×2 workers');
+    expect(range, 'the reworded range').toBeDefined();
+    expect(crew, 'the crew that took the job').toBeDefined();
+    // Beneath the range, one reading down the Quantity column…
+    expect(crew!.y).toBeLessThan(range!.y);
+    // …in the range's face and size, but not its ink: the range is dark, the crew muted.
+    expect(crew!.family).toBe(range!.family);
+    expect(crew!.size).toBeCloseTo(range!.size, 2);
+    expect(range!.ink).toBe(documentColours.textDark);
+    expect(crew!.ink).toBe(documentColours.textMuted);
+    expect(crew!.ink).not.toBe(range!.ink);
+    expect(crew!.family).toBe(documentFonts.body);
+    expect(crew!.size).toBeCloseTo(documentSizes.quoteLineDetail, 2);
+
+    // One worker reads in the singular, and never as a plural.
+    const single = await pageText(
+      quote({
+        items: [
+          serviceLine({
+            product_name: 'Crew Time',
+            service_type: 'labor',
+            unit: 'wh',
+            service_range: 'Up to 4 wh',
+            quantity: 1,
+            line_total_cents: 34_000,
+          }),
+        ],
+      })
+    );
+    expect(single).toContain('×1 worker');
+    expect(single).not.toContain('×1 workers');
   });
 
   it('keeps the range and drops the amount on a quote that records no figure', async () => {
@@ -521,10 +622,14 @@ describe('a Service Quote’s document', () => {
     expect(centreOf(goodName)).toBeCloseTo(centreOf(serviceName), 1);
   });
 
-  it('funds the Service column’s growth moderately: Notes gives 35%, the rest proportionally', async () => {
+  it('funds the Service column’s growth moderately, and closes Notes a third wider', async () => {
     // The same Service with its long note, without and with the wide good beneath it. The good
     // asks the Service column for more room than the fit gave it, and the difference is funded
-    // the way the document asks: Notes gives 35% of it, the remaining columns the rest.
+    // the way the document asks: Notes gives 35% of it at the fit and the remaining columns the
+    // rest, then the closing step grows whatever Notes has left by a third, funded from what
+    // the other columns hold above their own content. The precise split of both rules is
+    // unit-tested in pdfDocument.test.ts (`widenColumnByThird`); here the composed outcome is
+    // read off the printed page.
     const base = columnEdges(
       await buildServiceQuotePdf(quote({ total_cents: 74_000, items: [fittingService()] }))
     );
@@ -536,19 +641,21 @@ describe('a Service Quote’s document', () => {
     const wideW = widths(wide);
     const delta = wideW[1] - baseW[1];
     expect(delta, 'the room the good asks for').toBeGreaterThan(0);
-    // Notes gives exactly 35% of the difference… — Notes is the fourth column: #, Service,
-    // Quantity, Notes, Total Price.
+    // Notes still funds part of the growth, and never all of it — moderately. Notes is the
+    // fourth column: #, Service, Quantity, Notes, Total Price.
     const notesGive = baseW[3] - wideW[3];
-    expect(notesGive).toBeCloseTo(delta * 0.35, 2);
-    // …and the remaining columns fund the rest between them, each above its own floor.
+    expect(notesGive).toBeGreaterThan(0);
+    expect(notesGive).toBeLessThan(delta);
+    // …and the remaining columns fund the rest between them (the widths are zero-sum).
     const othersGive =
       baseW[0] - wideW[0] + (baseW[2] - wideW[2]) + (baseW[4] - wideW[4]);
     expect(othersGive).toBeCloseTo(delta - notesGive, 2);
+    // No column is driven below its floor…
     expect(wideW[0]).toBeGreaterThanOrEqual(24 - 0.01);
     expect(wideW[2]).toBeGreaterThanOrEqual(52 - 0.01);
     expect(wideW[3]).toBeGreaterThanOrEqual(40 - 0.01);
     expect(wideW[4]).toBeGreaterThanOrEqual(61 - 0.01);
-    // The table still ends exactly on the right margin.
+    // …and the table still ends exactly on the right margin.
     expect(wide[5]).toBeCloseTo(documentPage.width - documentPage.margin, 2);
   });
 
@@ -1003,7 +1110,7 @@ describe('a Service Quote’s document', () => {
       })
     );
 
-    expect(page).toContain('×2');
+    expect(page).toContain('×2 workers');
     expect(page).not.toContain('2 wh');
     expect(page).not.toContain('$340.00');
     expect(page).toContain('3 – 4 wh');

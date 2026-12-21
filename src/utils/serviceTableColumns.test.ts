@@ -25,13 +25,13 @@ describe("the Service table's columns", () => {
     ).toBe(true);
   });
 
-  it('stands the Products & Components column between the Type and the Quantity', () => {
+  it('stands the Quantity column between the Type and the Products & Components', () => {
     expect(SERVICE_TABLE_COLUMNS.map((column) => column.key)).toEqual([
       'row',
       'service',
       'type',
-      'goods',
       'quantity',
+      'goods',
       'notes',
       'total',
       'remove',
@@ -41,10 +41,10 @@ describe("the Service table's columns", () => {
   it('gives the row beneath a Service an empty lead and a name block over Service and Type', () => {
     const { leading, nameSpan } = serviceGoodsRowSpans();
     // The row number stands alone, and the name block begins where the Service's own name begins
-    // and runs up to the Products & Components column, which holds the good's own control.
+    // and runs up to the Quantity column, the first to hold one of the good's own cells.
     expect(leading).toBe(1);
     expect(nameSpan).toBe(2);
-    // The lead, the name block and one cell per remaining column — goods, quantity, note,
+    // The lead, the name block and one cell per remaining column — quantity, goods, note,
     // total, remove — cover the table exactly.
     expect(leading + nameSpan + 5).toBe(SERVICE_TABLE_COLUMN_COUNT);
   });
@@ -66,7 +66,7 @@ describe("the Service table's columns", () => {
 
   it('spans the row beneath a Service across the columns the table actually drew', () => {
     // The switch leaves some columns out, and the row still has to reach the right edge: under
-    // it the remaining cells are the goods control, the good's Quantity cell and the remove
+    // it the remaining cells are the good's Quantity cell, the goods control and the remove
     // column.
     const shown = SERVICE_TABLE_COLUMNS.filter((column) => serviceColumnShown(column.key, true));
     const { leading, nameSpan } = serviceGoodsRowSpans(shown);

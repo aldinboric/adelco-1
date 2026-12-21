@@ -1417,8 +1417,8 @@ describe('the Customer Quote screen, priced in Each', () => {
       '#',
       'Service',
       'Type',
-      'Products & Components',
       'Quantity',
+      'Products & Components',
       'Notes',
       'Total Price',
       '',
@@ -1554,18 +1554,18 @@ describe('the Customer Quote screen, priced in Each', () => {
     const headers = headerLabels(container);
     // The switch turns the note and the total off together and leaves the Quantity column
     // standing: it holds the Charge picker a measure-charged Line is priced from (ADR-0027).
-    expect(headers).toEqual(['#', 'Service', 'Type', 'Products & Components', 'Quantity', '']);
+    expect(headers).toEqual(['#', 'Service', 'Type', 'Quantity', 'Products & Components', '']);
     expect(tableColumns(container)).toEqual({ head: 6, body: 6, foot: 6 });
 
     // The Type still says what the work is, and the goods door stands in its own column.
     const cells = Array.from(container.querySelectorAll('tbody tr td'));
     expect(cells).toHaveLength(6);
     expect(cells[2].textContent).toBe('All-inclusive');
-    expect(cells[3].textContent).toContain('Add products');
     // An Each Line names no range and the switch asks for no count, so its Quantity cell
     // states nothing: no picker, no input, and none of the catalog's figures.
-    expect(cells[4].textContent?.trim()).toBe('');
-    expect(cells[4].textContent).not.toContain('$250.00');
+    expect(cells[3].textContent?.trim()).toBe('');
+    expect(cells[3].textContent).not.toContain('$250.00');
+    expect(cells[4].textContent).toContain('Add products');
   });
 });
 
@@ -1764,10 +1764,9 @@ describe('the Customer Quote screen, priced by a Charge', () => {
 
     const cells = Array.from(container.querySelectorAll('tbody tr td'));
     // The Quantity column keeps the range and states no amount. Under the switch it is the
-    // fifth cell — #, Service, Type, Products & Components, Quantity — and it holds the picker
-    // alone (ADR-0027).
-    expect(cells[4].textContent).toContain('1000 – 1500 sf');
-    expect(cells[4].textContent).not.toContain('$280.00');
+    // fourth cell — #, Service, Type, Quantity — and it holds the picker alone (ADR-0027).
+    expect(cells[3].textContent).toContain('1000 – 1500 sf');
+    expect(cells[3].textContent).not.toContain('$280.00');
     // An issued Line is one that bills, so with the switch on Save is the export-only path
     // rather than a closed door.
     expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
@@ -1962,9 +1961,9 @@ describe('the products a Service carries', () => {
     );
 
     // Seven cells: the row number's column stands empty; the name block spans the Service and
-    // Type columns; then the Include in Price control under Products & Components, the quantity
-    // under Quantity, an empty note, the amount — and the remove column. There is no Price
-    // column (ADR-0027).
+    // Type columns; then the quantity under Quantity, the Include in Price control under
+    // Products & Components, an empty note, the amount — and the remove column. There is no
+    // Price column (ADR-0027).
     const [goodRow] = nestedRows(container);
     const cell = goodRow.querySelectorAll('td');
     expect(cell).toHaveLength(7);
@@ -1986,12 +1985,12 @@ describe('the products a Service carries', () => {
     expect(cell[1].textContent).toContain('Fascia · Charcoal Slate');
     expect(cell[1].textContent).toContain('Aluminum (26 ga 5" x 5\')');
     expect(cell[1].textContent).toContain('($5.00/lf)');
-    // The control under Products & Components, its quantity under Quantity, an empty note, and
+    // Its quantity under Quantity, the control under Products & Components, an empty note, and
     // its amount under Total Price — grey, because it is out of the price.
+    expect(cell[2].textContent).toContain('12 lf');
     expect(
-      within(cell[2]).getByRole('button', { name: /include in price for fascia/i })
+      within(cell[3]).getByRole('button', { name: /include in price for fascia/i })
     ).toBeInTheDocument();
-    expect(cell[3].textContent).toContain('12 lf');
     expect(cell[4].textContent).toBe('');
     const amount = within(cell[5]).getByText('$60.00');
     expect(amount.className).toContain('text-slate-400');

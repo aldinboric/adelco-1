@@ -588,8 +588,9 @@ export function CustomerQuoteView({
   const serviceControlsSpan = serviceShownColumns.length - 2;
   // The goods beneath a Service carry a cell under each column their figures answer to: the
   // columns before the Service column stand empty, and the name block spans the Service and
-  // Type columns, up to the Products & Components column that holds the good's own control —
-  // counted from the columns the table actually drew, since the switch leaves some of them out.
+  // Type columns, up to the first column that holds one of the good's own cells — its quantity
+  // under Quantity, or its control under Products & Components — counted from the columns the
+  // table actually drew, since the switch leaves some of them out.
   const serviceGoodsSpans = serviceGoodsRowSpans(serviceShownColumns);
 
   /**
@@ -1366,31 +1367,6 @@ export function CustomerQuoteView({
                         {service ? serviceTypeLabel(service.type) : '—'}
                       </td>
 
-                      {/* The goods the work uses: one button, which adds them while the Line
-                          carries none and edits them once it does (ADR-0021). The column stands
-                          between the Type and the Quantity, beside the Service's own name. */}
-                      <td className="px-4 py-3 align-top text-left">
-                        <button
-                          type="button"
-                          onClick={() => setGoodsRowKey(item.rowKey)}
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
-                            (item.products ?? []).length > 0
-                              ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b] hover:border-[#2a6f3b]'
-                              : 'border-[#084091] bg-white text-[#084091] hover:bg-[#084091] hover:text-white'
-                          }`}
-                          title="Add or adjust the goods this job uses"
-                        >
-                          {(item.products ?? []).length > 0 ? (
-                            'Edit products & components'
-                          ) : (
-                            <>
-                              <Plus className="h-3 w-3" />
-                              Add products
-                            </>
-                          )}
-                        </button>
-                      </td>
-
                       {serviceColumnShown('quantity', withoutQuantityAndNotes) && (
                         <td
                           className={`px-4 py-3 align-top text-right ${
@@ -1532,6 +1508,32 @@ export function CustomerQuoteView({
                           )}
                         </td>
                       )}
+
+                      {/* The goods the work uses: one button, which adds them while the Line
+                          carries none and edits them once it does (ADR-0021). The column stands
+                          between the Quantity and the Notes, and its header and content align
+                          right with the figures around it. */}
+                      <td className="px-4 py-3 align-top text-right">
+                        <button
+                          type="button"
+                          onClick={() => setGoodsRowKey(item.rowKey)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                            (item.products ?? []).length > 0
+                              ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b] hover:border-[#2a6f3b]'
+                              : 'border-[#084091] bg-white text-[#084091] hover:bg-[#084091] hover:text-white'
+                          }`}
+                          title="Add or adjust the goods this job uses"
+                        >
+                          {(item.products ?? []).length > 0 ? (
+                            'Edit products & components'
+                          ) : (
+                            <>
+                              <Plus className="h-3 w-3" />
+                              Add products
+                            </>
+                          )}
+                        </button>
+                      </td>
 
                       {serviceColumnShown('notes', withoutQuantityAndNotes) && (
                         <td className="px-4 py-3 align-top text-right">

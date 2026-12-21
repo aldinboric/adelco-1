@@ -4,9 +4,9 @@
 // A column's width is not declared here: the table sizes its columns from their content, the way
 // the Product table does, and holds only its two pickers to the floor read from the catalog in
 // `quotePickerWidths`. A row beneath a Service therefore carries a cell under each header its
-// figures answer to — its name block spanning the Service and Type columns, up to the Products &
-// Components column that holds the good's own control — so a figure lands under its header by
-// standing in its column, not by mirroring a declared width.
+// figures answer to — its name block spanning the Service and Type columns, then its quantity
+// under Quantity and its own control under Products & Components — so a figure lands under its
+// header by standing in its column, not by mirroring a declared width.
 //
 // There is no Price column (ADR-0027): the Charge a job is priced at is picked in the Quantity
 // column, as the range it covers and with no amount beside it, and the amount answers to Total
@@ -34,11 +34,14 @@ export const SERVICE_TABLE_COLUMNS: readonly ServiceTableColumn[] = [
   column('row', '#', 'center'),
   column('service', 'Service', 'left'),
   column('type', 'Type', 'left'),
+  // The Charge a job is priced at is picked here, as the range it covers and with no amount
+  // beside it (ADR-0027).
+  column('quantity', 'Quantity', 'right'),
   // The one column below the first that holds a control rather than a caption: the goods a job
   // uses live inside the Service that uses them, and this is the door to them. It stands between
-  // the Type and the Quantity, beside the Service's own name.
-  column('goods', 'Products & Components', 'left'),
-  column('quantity', 'Quantity', 'right'),
+  // the Quantity and the Notes, and its header and content align right with the figures around
+  // it.
+  column('goods', 'Products & Components', 'right'),
   column('notes', 'Notes', 'right'),
   column('total', 'Total Price', 'right'),
   column('remove', null, 'right'),
@@ -50,12 +53,12 @@ export const SERVICE_TABLE_COLUMN_COUNT = SERVICE_TABLE_COLUMNS.length;
 /**
  * What a row beneath a Service has to skip, and how many columns its name block spans. The row
  * begins with the columns before the Service column — the row number — standing empty, and its
- * name block runs from the Service column up to the Products & Components column, which holds
- * the good's own Include in Price control and so needs a cell of its own; no column stands empty
- * beneath a good for a price of its own — a good carries no price column, and its amount answers
- * to Total Price (ADR-0027). The row's figures then stand one per column, under the headers they
- * answer to. The columns are the ones the table actually drew, since a quote that records no
- * quantity leaves some out.
+ * name block runs from the Service column up to the first column that holds one of the good's
+ * own cells — its quantity under Quantity, or the Include in Price control under Products &
+ * Components, whichever of the two stands first — so every figure still stands under the header
+ * it answers to; no column stands empty beneath a good for a price of its own — a good carries
+ * no price column, and its amount answers to Total Price (ADR-0027). The columns are the ones
+ * the table actually drew, since a quote that records no quantity leaves some out.
  */
 export function serviceGoodsRowSpans(
   columns: readonly ServiceTableColumn[] = SERVICE_TABLE_COLUMNS
@@ -64,10 +67,15 @@ export function serviceGoodsRowSpans(
     0,
     columns.findIndex((entry) => entry.key === 'service')
   );
-  const goods = columns.findIndex((entry) => entry.key === 'goods');
-  // The Service and Products & Components columns stand in every switch state, so the name
-  // block keeps its two columns; the guard only answers a column list that drew neither.
-  const nameSpan = goods <= leading ? 1 : goods - leading;
+  const firstGoodCell = Math.min(
+    ...(['quantity', 'goods'] as const).map((key) => {
+      const index = columns.findIndex((entry) => entry.key === key);
+      return index === -1 ? columns.length : index;
+    })
+  );
+  // The Service, Quantity and Products & Components columns stand in every switch state, so the
+  // name block keeps its two columns; the guard only answers a column list that drew neither.
+  const nameSpan = firstGoodCell <= leading ? 1 : firstGoodCell - leading;
   return { leading, nameSpan };
 }
 

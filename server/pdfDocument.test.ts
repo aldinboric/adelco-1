@@ -31,12 +31,14 @@ import {
   drawTotalsBar,
   finishDocument,
   fitColumns,
+  widenColumnByThird,
   blockRoom,
   footerNoteLayout,
   measureCellHeight,
   rowFitsOnPage,
   textForCoverage,
   textInk,
+  type DocumentColumn,
   type DocumentColumnSpec,
   type DocumentNote,
   type DocumentTotalsBar,
@@ -201,6 +203,68 @@ describe('the table head', () => {
       .map((run) => run.text);
     expect(words).toEqual(expect.arrayContaining(['Total', 'Price']));
     expect(words).not.toContain('Tota');
+  });
+});
+
+describe('widening a column by a third', () => {
+  /** Columns laid out from the left margin, in the widths given. */
+  const columns = (widths: number[]): DocumentColumn[] => {
+    let x = documentPage.margin;
+    return widths.map((w, i) => {
+      const column: DocumentColumn = { label: String(i), x, w, align: 'center' };
+      x += w;
+      return column;
+    });
+  };
+
+  it('grows the column by exactly a third when the others can fund it', () => {
+    // 60 + 120 + 90 + 150 + 112 = 532, the page's whole content width; the fourth column is
+    // grown. The others hold 52 above what they must keep — enough for the third of 50.
+    const cols = columns([60, 120, 90, 150, 112]);
+    const kept = [50, 100, 80, 999, 100]; // kept[3] is ignored: the receiver never gives.
+    widenColumnByThird(cols, 3, kept);
+
+    // The full third, no more and no less.
+    expect(cols[3].w).toBeCloseTo(200, 6);
+    // Each giver gives in proportion to its room above what it must keep, and never below it.
+    const factor = 50 / 52;
+    expect(cols[0].w).toBeCloseTo(60 - 10 * factor, 6);
+    expect(cols[1].w).toBeCloseTo(120 - 20 * factor, 6);
+    expect(cols[2].w).toBeCloseTo(90 - 10 * factor, 6);
+    expect(cols[4].w).toBeCloseTo(112 - 12 * factor, 6);
+    for (const [i, column] of cols.entries()) {
+      if (i !== 3) expect(column.w).toBeGreaterThanOrEqual(kept[i] - 0.01);
+    }
+    // The total width is preserved and the columns re-placed from the left margin, so the
+    // table still ends exactly on the right margin.
+    expect(cols.reduce((sum, column) => sum + column.w, 0)).toBeCloseTo(532, 6);
+    expect(cols[0].x).toBeCloseTo(documentPage.margin, 6);
+    for (let i = 1; i < cols.length; i++) {
+      expect(cols[i].x).toBeCloseTo(cols[i - 1].x + cols[i - 1].w, 6);
+    }
+    expect(cols[4].x + cols[4].w).toBeCloseTo(documentPage.width - documentPage.margin, 6);
+  });
+
+  it('keeps what the others gave when their room cannot fund the whole third', () => {
+    // The others hold only 8 above what they must keep — short of the third of 50 — so the
+    // column takes all 8 and every giver comes to rest exactly on what it must keep.
+    const cols = columns([60, 120, 90, 150, 112]);
+    const kept = [58, 118, 88, 0, 110];
+    widenColumnByThird(cols, 3, kept);
+
+    expect(cols[3].w).toBeCloseTo(158, 6);
+    expect(cols[0].w).toBeCloseTo(58, 6);
+    expect(cols[1].w).toBeCloseTo(118, 6);
+    expect(cols[2].w).toBeCloseTo(88, 6);
+    expect(cols[4].w).toBeCloseTo(110, 6);
+    expect(cols.reduce((sum, column) => sum + column.w, 0)).toBeCloseTo(532, 6);
+  });
+
+  it('changes nothing when no other column holds anything above what it must keep', () => {
+    const cols = columns([60, 120, 90, 150, 112]);
+    const before = cols.map((column) => ({ x: column.x, w: column.w }));
+    widenColumnByThird(cols, 3, [60, 120, 90, 0, 112]);
+    expect(cols.map((column) => ({ x: column.x, w: column.w }))).toEqual(before);
   });
 });
 

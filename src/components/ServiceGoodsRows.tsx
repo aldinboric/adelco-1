@@ -8,14 +8,13 @@
 //
 // Each figure stands in the column whose header it answers to, the way `ProductLineTable` draws
 // a Component's row: the name block spans the Service and Type columns together — up to the
-// Products & Components column, which holds the good's own control — and the Include in Price
-// control, the quantity and the amount stand under Products & Components, Quantity and Total
-// Price. There is no Price column (ADR-0027): a good's own Price rides in its name block, and
-// its amount answers to Total Price. The Quantity column stands in every switch state — it
-// holds the Service's own Charge picker — so a good's cell under it is drawn whether or not the
-// quote records figures, and stands empty when none are recorded. The table sizes its columns
-// from content, as the Product table does, so no width is declared anywhere for these rows to
-// mirror.
+// first column that holds one of the good's own cells — and the quantity, the Include in Price
+// control and the amount stand under Quantity, Products & Components and Total Price. There is
+// no Price column (ADR-0027): a good's own Price rides in its name block, and its amount answers
+// to Total Price. The Quantity column stands in every switch state — it holds the Service's own
+// Charge picker — so a good's cell under it is drawn whether or not the quote records figures,
+// and stands empty when none are recorded. The table sizes its columns from content, as the
+// Product table does, so no width is declared anywhere for these rows to mirror.
 //
 // A good's name block reads the way the Products table reads a Product: its Photo tile on the
 // left, and to the right of it one above the other — the name with its Color after a middle
@@ -96,7 +95,8 @@ export function ServiceGoodsRows({
           <tr className="ui-table-subrow bg-white text-[0.9em]">
             {leading}
             {/* The name block takes the room the Service's own name and Type take: the columns
-                before the Products & Components column, which holds the good's own control. */}
+                up to the first that holds one of the good's own cells — its quantity under
+                Quantity, or its control under Products & Components. */}
             <td
               colSpan={nameColSpan}
               className="border-l-[3px] border-l-[#084091]/35 px-4 py-2 align-middle"
@@ -110,22 +110,22 @@ export function ServiceGoodsRows({
                 level={1}
               />
             </td>
-            {/* The Include in Price control stands under Products & Components, the column that
-                opened the goods. */}
-            <td className="px-4 py-2 align-middle">
-              <IncludeInPricePill
-                inTotal={row.item.in_total}
-                ariaLabel={`Include in price for ${goodName(row)}`}
-                title="Whether this Product is charged on top of the Service's amount"
-                onToggle={() => onToggleInTotal(row.item.rowKey)}
-              />
-            </td>
             {/* The Quantity column stands in every switch state — it holds the Service's own
                 Charge picker — so the good's cell under it is drawn whether or not the quote
                 records figures; a quote that records none states no quantity for the good
                 either, and the cell stands empty. */}
             <td className="px-4 py-2 align-middle text-right">
               {showsFigures && <NestedQuantity quantity={row.quantity} unit={row.unit} />}
+            </td>
+            {/* The Include in Price control stands under Products & Components, the column that
+                opened the goods, right-aligned with the column's header and content. */}
+            <td className="px-4 py-2 align-middle text-right">
+              <IncludeInPricePill
+                inTotal={row.item.in_total}
+                ariaLabel={`Include in price for ${goodName(row)}`}
+                title="Whether this Product is charged on top of the Service's amount"
+                onToggle={() => onToggleInTotal(row.item.rowKey)}
+              />
             </td>
             {/* A good carries no note of its own, so the Notes column stands empty beneath it. */}
             {showsFigures && <td className="px-4 py-2 align-middle" />}
@@ -160,15 +160,15 @@ export function ServiceGoodsRows({
                     level={2}
                   />
                 </td>
-                {/* A part carries no Include in Price control on the card: whether it bills
-                    follows the good above it, and is edited in the goods window (GLOSSARY). The
-                    Products & Components column stands empty beneath it. */}
-                <td className="px-4 py-1.5 align-middle" />
                 <td className="px-4 py-1.5 align-middle text-right">
                   {showsFigures && (
                     <NestedQuantity quantity={component.quantity} unit={component.unit} />
                   )}
                 </td>
+                {/* A part carries no Include in Price control on the card: whether it bills
+                    follows the good above it, and is edited in the goods window (GLOSSARY). The
+                    Products & Components column stands empty beneath it. */}
+                <td className="px-4 py-1.5 align-middle" />
                 {showsFigures && <td className="px-4 py-1.5 align-middle" />}
                 {showsFigures && (
                   <td className="px-4 py-1.5 align-middle text-right">

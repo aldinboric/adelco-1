@@ -19,6 +19,7 @@
  * they sign under. What it wears comes from the tokens.
  */
 
+import QRCode from 'qrcode';
 import { formatCAD, splitCAD } from '../shared/format.ts';
 import { formatDownPaymentPct } from '../shared/downPayment.ts';
 import { type GrandTotalLine, seniorDiscountLines } from '../shared/seniorDiscount.ts';
@@ -96,6 +97,117 @@ const FOOTER_NOTE: DocumentNote = {
   text: 'Did you know that Adelco Inc. offers a 25-year warranty on most of its installations and work? Find out more by visiting us at ',
   link: { text: 'adelcohomeservices.ca', url: 'https://adelcohomeservices.ca' },
 };
+
+/**
+ * The website the QR code opens: the same address the footer note links, which prints directly
+ * beneath the code. The code sits in the closing block, to the right of the Seller's signature
+ * rule, top-aligned with the Signatures heading: the space right of the two signature columns
+ * is empty for the block's whole height, so the code never collides with a rule or a label.
+ */
+const WEBSITE_URL = 'https://adelcohomeservices.ca';
+/**
+ * The QR code's drawn edge, in points: about 0.96in, a tenth down from the 77 it was at, and
+ * still clear of the signature note below — the note opens ~90pt under the heading the code is
+ * top-aligned with. Pure black on white, not a brand ink: the strongest contrast a scanner gets.
+ */
+export const QR_CODE_SIZE = 69;
+/**
+ * The message printed under the code, in small print wrapped to the code's own width — as many
+ * lines as the wrapping takes — and justified flush with both edges of that narrow column, so
+ * code and message read as one compact block. It names what the code opens, because the code
+ * itself carries no readable words.
+ */
+export const QR_CAPTION = 'Scan with your phone camera to visit the AdelCo Inc. website';
+/** The air between the code's bottom edge and the first line of its message, in points. */
+export const QR_CAPTION_GAP = 4;
+
+/**
+ * The code's message, justified to the width of the code itself. Words are drawn one by one,
+ * as `drawNote` in `pdfDocument.ts` draws its notes, so every word keeps its own place in the
+ * extracted text; every line but the last is stretched flush with both edges of the column,
+ * and the last is left ragged from its left edge. The shared note primitive cannot draw this
+ * message directly: it sets from the left margin at the content width in the footer-note size,
+ * while this keeps to the code's narrow column in the small-print size. It carries no link,
+ * so nothing here annotates.
+ */
+function drawQrCaption(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  x: number,
+  top: number,
+  width: number
+): void {
+  doc
+    .font(documentFonts.body)
+    .fontSize(documentSizes.qrCaption)
+    .fillColor(documentColours.textMuted);
+  const lines = balancedLines(doc, text, width);
+  const lineStep = doc.heightOfString('M', { lineBreak: false });
+  const naturalGap = doc.widthOfString(' ');
+
+  lines.forEach((line, i) => {
+    const y = top + i * lineStep;
+    const words = line.split(' ').filter(Boolean);
+    const inkWidth = words.reduce((sum, word) => sum + doc.widthOfString(word), 0);
+    const isLast = i === lines.length - 1;
+    const gap =
+      !isLast && words.length > 1 ? (width - inkWidth) / (words.length - 1) : naturalGap;
+
+    let wordX = x;
+    for (const word of words) {
+      doc.text(word, wordX, y, { lineBreak: false });
+      wordX += doc.widthOfString(word) + gap;
+    }
+  });
+}
+
+/**
+ * Balanced line breaks for a narrow column: the split that least wastes it, measured as the
+ * smallest total of squared slack over every line but the last — the last line stays ragged,
+ * so its slack is not counted. A greedy wrap fills each line in turn and leaves the imbalance
+ * wherever the words fall; in a column as narrow as the QR code's that shows as lines of very
+ * different fills. Balancing first is what keeps the stretch the justification needs as small
+ * as the words allow — where the words themselves are unevenly long, some stretch remains, and
+ * that is the look this caption was chosen to keep.
+ */
+function balancedLines(doc: PDFKit.PDFDocument, text: string, width: number): string[] {
+  const words = text.split(' ').filter(Boolean);
+  const spaceW = doc.widthOfString(' ');
+  const widths = words.map((word) => doc.widthOfString(word));
+  const n = words.length;
+
+  /** The width of words `i..j-1` on one line, with single spaces between them. */
+  const lineWidth = (i: number, j: number): number => {
+    let w = spaceW * (j - i - 1);
+    for (let k = i; k < j; k++) w += widths[k];
+    return w;
+  };
+
+  // best[j] = the least total squared slack the first j words can be set in; from[j] = where
+  // that setting's last line starts. A line wider than the column is refused, except a single
+  // word, which is set overflowing rather than dropped.
+  const best = new Array<number>(n + 1).fill(Infinity);
+  const from = new Array<number>(n + 1).fill(0);
+  best[0] = 0;
+  for (let j = 1; j <= n; j++) {
+    for (let i = j - 1; i >= 0; i--) {
+      const w = lineWidth(i, j);
+      if (w > width && j - i > 1) break;
+      const slack = width - w;
+      const cost = j === n ? 0 : slack * slack;
+      if (best[i] + cost < best[j]) {
+        best[j] = best[i] + cost;
+        from[j] = i;
+      }
+    }
+  }
+
+  const lines: string[] = [];
+  for (let j = n; j > 0; j = from[j]) {
+    lines.unshift(words.slice(from[j], j).join(' '));
+  }
+  return lines;
+}
 
 /**
  * The note that opens the closing block under the table, set exactly as the footer note is —
@@ -1198,6 +1310,21 @@ export async function closeQuoteSheet(
   for (const c of sigCols) {
     drawEyebrow(doc, c.label, c.x, sigY + SIGNATURE_LABEL_OFFSET, { width: halfW });
   }
+
+  // The QR code closes the block's right side: the two signature columns end well short of the
+  // right margin, and the code takes the empty space beside them, flush with the right margin
+  // and top-aligned with the Signatures heading on the left. It is rendered at four times its
+  // drawn size so the modules stay sharp in print. Under it, its message wraps to exactly the
+  // code's width in the small-print size, justified flush with both edges of the code's column
+  // so the block reads as one compact square, in the notes' own muted ink.
+  const qrBuffer = await QRCode.toBuffer(WEBSITE_URL, {
+    width: QR_CODE_SIZE * 4,
+    margin: 1,
+    color: { dark: documentColours.qrInk, light: documentColours.white },
+  });
+  const qrX = documentPage.margin + contentWidth() - QR_CODE_SIZE;
+  doc.image(qrBuffer, qrX, headingY, { width: QR_CODE_SIZE, height: QR_CODE_SIZE });
+  drawQrCaption(doc, QR_CAPTION, qrX, headingY + QR_CODE_SIZE + QR_CAPTION_GAP, QR_CODE_SIZE);
 
   // What the two rules are for: the rule the sale is signed under, set in the notes' own face
   // and muted ink, and leaned over — the document ships no italic cut, so the line takes the

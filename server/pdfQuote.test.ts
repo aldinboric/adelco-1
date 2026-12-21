@@ -29,6 +29,8 @@ import {
   type DocumentColumnSpec,
 } from './pdfDocument.ts';
 import {
+  QR_CAPTION,
+  QR_CODE_SIZE,
   SIGNATURES_FOOT_GAP,
   SIGNATURE_NOTE,
   SIGNATURE_NOTE_GAP,
@@ -986,11 +988,24 @@ describe('the Customer Quote / Invoice', () => {
     // signature is required over, in the sans the app ships and the muted ink of the notes
     // above it, read in print order from its first word to its last. The note's own band is
     // where it sits in the runs' coordinates: it opens where the labels close and ends on the
-    // air the block keeps above the warranty note.
+    // air the block keeps above the warranty note. The band also holds the QR code's message
+    // on the right, so the two are parted by the code's left edge — the note runs from the
+    // left margin, the message stays inside the code's own column.
     const noteFoot = documentPage.height - (footer.top - SIGNATURES_FOOT_GAP);
+    const qrX = documentPage.margin + contentWidth() - QR_CODE_SIZE;
+    const byPrintOrder = (a: TextRun, b: TextRun) => b.y - a.y || a.x - b.x;
     const noteRuns = runs
-      .filter((run) => run.y < labels[0].y && run.y >= noteFoot)
-      .sort((a, b) => b.y - a.y || a.x - b.x);
+      .filter((run) => run.y < labels[0].y && run.y >= noteFoot && run.x < qrX)
+      .sort(byPrintOrder);
+    // The message may wrap past the note's own foot into the air above the warranty note, so
+    // its band reaches down to the warranty note's top — whose own runs sit below that line
+    // and stay out — while the code's column holds nothing else this low on the page.
+    const captionRuns = runs
+      .filter(
+        (run) =>
+          run.x >= qrX && run.y < labels[0].y && run.y >= documentPage.height - footer.top
+      )
+      .sort(byPrintOrder);
     expect(noteRuns.length, 'the signature note').toBeGreaterThan(0);
     expect(noteRuns.map((run) => run.text).join(' ').replace(/\s+/g, ' ').trim()).toBe(
       SIGNATURE_NOTE
@@ -1000,6 +1015,62 @@ describe('the Customer Quote / Invoice', () => {
       expect(run.size).toBe(documentSizes.footerNote);
       expect(run.ink).toBe(documentColours.textMuted.toUpperCase());
       expect(run.family).toBe(documentFonts.body);
+    }
+
+    // The QR code's message: the words the code cannot carry itself, set in the small-print
+    // size under the code, wrapped and justified to exactly the code's width, in the same
+    // muted ink as the notes. It reads in print order like every other word on the page.
+    expect(captionRuns.length, 'the QR code message').toBeGreaterThan(0);
+    expect(captionRuns.map((run) => run.text).join(' ').replace(/\s+/g, ' ').trim()).toBe(
+      QR_CAPTION
+    );
+    for (const run of captionRuns) {
+      expect(run.size).toBe(documentSizes.qrCaption);
+      expect(run.ink).toBe(documentColours.textMuted.toUpperCase());
+      expect(run.family).toBe(documentFonts.body);
+      expect(run.x).toBeGreaterThanOrEqual(qrX - 0.5);
+      expect(run.x).toBeLessThan(qrX + QR_CODE_SIZE);
+    }
+    // The column is one code wide, so the message wraps onto several lines rather than
+    // running off as a single strip.
+    expect(new Set(captionRuns.map((run) => run.y)).size).toBeGreaterThan(1);
+    // It opens below the code's bottom edge — the edge is QR_CODE_SIZE under the heading's
+    // line box, which the probe measured — not beside the code.
+    expect(Math.max(...captionRuns.map((run) => run.y))).toBeLessThan(
+      heading!.y + baselineInBox - QR_CODE_SIZE
+    );
+
+    // Justified, not centred, and balanced rather than greedy: every line opens on the
+    // column's left edge (centred lines would start further in), every multi-word line but the
+    // last is stretched flush with the right edge, and the last line is never stretched. Word
+    // widths come from a probe at the caption's own face and size, never from an assumption.
+    const captionProbe = createDocument();
+    captionProbe.font(documentFonts.body).fontSize(documentSizes.qrCaption);
+    const captionLines = [...new Set(captionRuns.map((run) => run.y))]
+      .sort((a, b) => b - a)
+      .map((y) => captionRuns.filter((run) => run.y === y).sort((a, b) => a.x - b.x));
+    const rightEdge = (line: TextRun[]) => {
+      const last = line[line.length - 1];
+      return last.x + captionProbe.widthOfString(last.text);
+    };
+    for (const line of captionLines) {
+      expect(line[0].x).toBeCloseTo(qrX, 1);
+    }
+    for (const line of captionLines.slice(0, -1).filter((l) => l.length > 1)) {
+      expect(rightEdge(line)).toBeCloseTo(qrX + QR_CODE_SIZE, 1);
+    }
+    expect(rightEdge(captionLines[captionLines.length - 1])).toBeLessThan(
+      qrX + QR_CODE_SIZE - 1
+    );
+    // No line gapes: every gap between neighbouring words stays within ~3x the natural space,
+    // so no line of few words looks stretched. The caption's size is chosen for this — at 7pt
+    // the same message broke into four uneven lines and its shortest stretched to 6x natural.
+    const naturalSpace = captionProbe.widthOfString(' ');
+    for (const line of captionLines) {
+      for (let i = 1; i < line.length; i++) {
+        const gap = line[i].x - (line[i - 1].x + captionProbe.widthOfString(line[i - 1].text));
+        expect(gap).toBeLessThanOrEqual(naturalSpace * 3.2);
+      }
     }
     // It opens on the star, names the figure as the document spells money, and stops there:
     // the line ends on the figure, with no full stop after it.

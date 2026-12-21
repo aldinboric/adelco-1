@@ -107,6 +107,15 @@ export const documentSizes = {
   quoteLineNote: 7.5,
   /** The totals bar's summary line: the item count and the footage added up. */
   totalSummary: 8.5,
+  /**
+   * The message under the quote's QR code, in small print wrapped to the code's own narrow
+   * width. The size is measured, not picked: at 7pt the message breaks into four lines of very
+   * different fills, and justifying them stretches a short line's word gaps to six times
+   * natural; at 6.7pt "Scan with your phone" exactly fills the column, the message breaks into
+   * three even lines, and no line's gaps stretch beyond three times natural. Enlarging past
+   * 6.7pt overflows that first line and returns the four-line break.
+   */
+  qrCaption: 6.7,
 } as const;
 
 export const documentColours = {
@@ -127,6 +136,11 @@ export const documentColours = {
   unavailableInk: '#64748B',
   /** The signature block's two rules. */
   signatureRule: '#64748B',
+  /**
+   * The dark modules of the quote's QR code. Pure black rather than a brand ink: a scanner
+   * reads the strongest contrast it can get, and the code is a machine mark, not a brand one.
+   */
+  qrInk: '#000000',
   /** The fill behind a cell's placeholder tile. */
   neutralFill: '#F7F7F7',
   /**

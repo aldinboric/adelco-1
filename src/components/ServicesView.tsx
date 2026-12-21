@@ -21,7 +21,6 @@ import {
 } from '../../shared/service.ts';
 import {
   UNIT_WORDS,
-  unitCellLabel,
   unitChoiceLabel,
   type ServiceUnit,
 } from '../../shared/unit.ts';
@@ -565,9 +564,10 @@ export function ServicesView({
                         }`}
                         title={`Charged by ${unitChoiceLabel(service.unit)}`}
                       >
-                        {/* The measure the ladder is counted in, and beneath it the ranges
-                            themselves, so a Charge reads as the range it covers (ADR-0020). */}
-                        {unitCellLabel(service.unit)}
+                        {/* The measure the ladder is counted in, spelled in full, and beneath it
+                            the ranges themselves in the measure's symbol, so a Charge reads as
+                            the range it covers (ADR-0020). */}
+                        {unitChoiceLabel(service.unit)}
                         {service.charges.length > 0 && (
                           <ul
                             className={`mt-1 space-y-0.5 font-mono text-[11px] font-normal tabular-nums ${

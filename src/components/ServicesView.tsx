@@ -21,6 +21,7 @@ import {
 } from '../../shared/service.ts';
 import {
   UNIT_WORDS,
+  unitCellLabel,
   unitChoiceLabel,
   type ServiceUnit,
 } from '../../shared/unit.ts';
@@ -453,7 +454,7 @@ export function ServicesView({
         </div>
       </div>
 
-      {/* Table (ID, Service, Type, Charged by, Status, Actions — Sizes and Colors stay off it) */}
+      {/* Table (ID, Service, Type, Unit, Rates, Status, Actions — Sizes and Colors stay off it) */}
       <div className="ui-card overflow-hidden">
         {loading ? (
           <TableSkeleton rows={4} cells={['h-4 w-8', 'h-10 w-10', 'h-4 w-56']} />
@@ -483,7 +484,8 @@ export function ServicesView({
                   <th className="px-4 py-3 w-16 text-left">#</th>
                   <th className="px-4 py-3 text-left">Service</th>
                   <th className="px-4 py-3 w-32 text-left">Type</th>
-                  <th className="px-4 py-3 w-56 text-left">Charged By</th>
+                  <th className="px-4 py-3 w-24 text-left">Unit</th>
+                  <th className="px-4 py-3 w-56 text-left">Rates</th>
                   <th className="px-4 py-3 w-32 text-left">Status</th>
                   {canManage && <th className="px-4 py-3 w-52 text-right">Actions</th>}
                 </tr>
@@ -558,27 +560,33 @@ export function ServicesView({
                       >
                         {serviceTypeLabel(service.type)}
                       </td>
+                      {/* The measure stands in its own column as its symbol, the way the
+                          Products table reads it, and spelled in full in the tooltip. */}
                       <td
                         className={`px-4 py-3 text-left text-xs ${
                           unavailable ? 'text-slate-400' : 'text-slate-600'
                         }`}
-                        title={`Charged by ${unitChoiceLabel(service.unit)}`}
+                        title={unitChoiceLabel(service.unit)}
                       >
-                        {/* The measure the ladder is counted in, spelled in full, and beneath it
-                            the ranges themselves in the measure's symbol, so a Charge reads as
-                            the range it covers (ADR-0020). */}
-                        {unitChoiceLabel(service.unit)}
-                        {service.charges.length > 0 && (
-                          <ul
-                            className={`mt-1 space-y-0.5 font-mono text-[11px] font-normal tabular-nums ${
-                              unavailable ? 'text-slate-400' : 'text-slate-500'
-                            }`}
-                          >
-                            {serviceAmountLines(service).map((line) => (
-                              <li key={line}>{line}</li>
-                            ))}
-                          </ul>
-                        )}
+                        {unitCellLabel(service.unit)}
+                      </td>
+                      {/* The amounts in the measure's symbol, so a Charge still reads as the
+                          range it covers (ADR-0020): the one Price of an Each service, the
+                          ranges of a Charge Schedule, or a Preview's honest absence. */}
+                      <td
+                        className={`px-4 py-3 text-left text-xs ${
+                          unavailable ? 'text-slate-400' : 'text-slate-600'
+                        }`}
+                      >
+                        <ul
+                          className={`space-y-0.5 font-mono text-[11px] font-normal tabular-nums ${
+                            unavailable ? 'text-slate-400' : 'text-slate-500'
+                          }`}
+                        >
+                          {serviceAmountLines(service).map((line) => (
+                            <li key={line}>{line}</li>
+                          ))}
+                        </ul>
                       </td>
                       <td className="px-4 py-3 text-left">
                         <span

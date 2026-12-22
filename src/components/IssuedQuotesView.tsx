@@ -1,5 +1,6 @@
 import {
   ArrowUpDown,
+  Check,
   Copy,
   Eye,
   FileText,
@@ -9,11 +10,40 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import {
+  QUOTE_STATUSES,
+  quoteStatusLabel,
+  type QuoteStatus,
+} from '../../shared/quoteStatus.ts';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import type { IssuedQuote, IssuedQuoteDetail } from '../types';
 import { apiFetch, downloadProtectedFile } from '../utils/api';
 import { formatCAD } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
 import { TableSkeleton } from './TableSkeleton';
+
+/** The badge each outcome wears, in the shades the catalog's own badges use. */
+const STATUS_BADGE_CLASS: Record<QuoteStatus, string> = {
+  accepted: 'ui-badge-accepted',
+  pending: 'ui-badge-pending',
+  declined: 'ui-badge-declined',
+};
+
+/** The height the Status picker is measured by when it decides which way to open. */
+const STATUS_MENU_HEIGHT = 120;
+
+/**
+ * The Status picker's open state: the quote it belongs to and where its button sits in the
+ * viewport, so the panel is drawn at the button rather than inside the table — a panel inside
+ * the scrolling table would be clipped by the card around it.
+ */
+interface StatusMenuState {
+  quoteId: number;
+  left: number;
+  top: number;
+  /** True when the panel opens upward, there being no room below the button. */
+  openUp: boolean;
+}
 
 interface IssuedQuotesViewProps {
   onOpenQuoteDetail: (detail: IssuedQuoteDetail) => void;
@@ -58,6 +88,25 @@ export function IssuedQuotesView({
 
   const [deleteTarget, setDeleteTarget] = useState<IssuedQuote | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // The Status picker: which quote's is open and where, and which quote a save is in flight for.
+  const [statusMenu, setStatusMenu] = useState<StatusMenuState | null>(null);
+  const [statusSaving, setStatusSaving] = useState<number | null>(null);
+
+  useEscapeToClose(statusMenu !== null, () => setStatusMenu(null));
+
+  // A picker drawn at viewport coordinates stays at its button only until the page moves, so
+  // any scroll or resize closes it rather than leaving it floating over another row.
+  useEffect(() => {
+    if (statusMenu === null) return;
+    const close = () => setStatusMenu(null);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [statusMenu]);
 
   const buildQueryString = () => {
     const params = new URLSearchParams();
@@ -132,8 +181,53 @@ export function IssuedQuotesView({
     }
   };
 
+  /** Opens the Status picker at its button, or closes it when it is already open. */
+  const toggleStatusMenu = (quote: IssuedQuote, anchor: HTMLElement) => {
+    if (statusMenu?.quoteId === quote.id) {
+      setStatusMenu(null);
+      return;
+    }
+    const rect = anchor.getBoundingClientRect();
+    // The panel opens upward when the button sits too low on the screen to fit it below.
+    const openUp = rect.bottom + STATUS_MENU_HEIGHT > window.innerHeight;
+    setStatusMenu({
+      quoteId: quote.id,
+      left: rect.left,
+      top: openUp ? rect.top - 4 : rect.bottom + 4,
+      openUp,
+    });
+  };
+
+  /** Records the outcome the customer gave, and the row shows it as soon as the server answers. */
+  const handleSetStatus = async (quote: IssuedQuote, status: QuoteStatus) => {
+    setStatusSaving(quote.id);
+    try {
+      const res = await apiFetch(`/api/quotes/${quote.id}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      });
+      const data = (await res.json()) as IssuedQuote & { error?: string };
+      if (!res.ok) throw new Error(data.error || 'Failed to update status.');
+      // Only the Status changed, so the row keeps everything else it already shows.
+      setQuotes((prev) =>
+        prev.map((row) => (row.id === quote.id ? { ...row, status: data.status } : row))
+      );
+      setStatusMenu(null);
+      onNotify('success', `Quote ${quote.quote_number} marked ${quoteStatusLabel(data.status)}.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to update status.');
+    } finally {
+      setStatusSaving(null);
+    }
+  };
+
   const hasFilters = Boolean(search.trim() || dateFrom || dateTo);
   const registerTotalCents = quotes.reduce((acc, q) => acc + q.total_cents, 0);
+  // The quote the open picker belongs to, while the table still holds it.
+  const statusMenuQuote = statusMenu
+    ? (quotes.find((q) => q.id === statusMenu.quoteId) ?? null)
+    : null;
 
   return (
     <div className="space-y-4">
@@ -209,7 +303,7 @@ export function IssuedQuotesView({
             </span>
           </span>
           <span className="text-slate-300" aria-hidden="true">·</span>
-          <span>Issued quotes are read-only snapshots</span>
+          <span>Issued quote lines are read-only snapshots</span>
         </div>
       </div>
 
@@ -259,7 +353,7 @@ export function IssuedQuotesView({
                       <ArrowUpDown className="h-3 w-3 opacity-70" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 text-left">
+                  <th className="px-4 py-3 w-48 text-left">
                     <button
                       type="button"
                       onClick={() => toggleSort('customer_name')}
@@ -279,7 +373,8 @@ export function IssuedQuotesView({
                       <ArrowUpDown className="h-3 w-3 opacity-70" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 w-80 text-right">Actions</th>
+                  <th className="px-4 py-3 w-28 text-right">Status</th>
+                  <th className="px-4 py-3 w-72 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -292,10 +387,31 @@ export function IssuedQuotesView({
                       {q.quote_date}
                     </td>
                     <td className="px-4 py-3 text-left text-sm font-medium text-slate-900">
-                      {q.customer_name || <span className="text-slate-400">Walk-in / General</span>}
+                      <span className="block max-w-40 truncate">
+                        {q.customer_name || <span className="text-slate-400">Walk-in / General</span>}
+                      </span>
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-[#2a6f3b]">
                       {formatCAD(q.total_cents)}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {canManage ? (
+                        <button
+                          type="button"
+                          onClick={(e) => toggleStatusMenu(q, e.currentTarget)}
+                          className={`${STATUS_BADGE_CLASS[q.status]} cursor-pointer`}
+                          aria-haspopup="listbox"
+                          aria-expanded={statusMenu?.quoteId === q.id}
+                          aria-label={`Status of quote ${q.quote_number}: ${quoteStatusLabel(q.status)}. Change status`}
+                          title="Change status"
+                        >
+                          {quoteStatusLabel(q.status)}
+                        </button>
+                      ) : (
+                        <span className={STATUS_BADGE_CLASS[q.status]}>
+                          {quoteStatusLabel(q.status)}
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-1.5">
@@ -356,6 +472,50 @@ export function IssuedQuotesView({
           </div>
         )}
       </div>
+
+      {/* The Status picker, drawn at its button in viewport coordinates so the scrolling
+          table cannot clip it. All three outcomes are listed, the current one marked. */}
+      {statusMenu && statusMenuQuote && (
+        <>
+          <div
+            className="fixed inset-0 z-40 cursor-default"
+            onClick={() => setStatusMenu(null)}
+            aria-hidden="true"
+          />
+          <div
+            role="listbox"
+            aria-label={`Status of quote ${statusMenuQuote.quote_number}`}
+            className="fixed z-50 w-44 rounded-xl border border-slate-200 bg-white p-1 shadow-lg"
+            style={{
+              left: statusMenu.left,
+              top: statusMenu.top,
+              transform: statusMenu.openUp ? 'translateY(-100%)' : undefined,
+            }}
+          >
+            {QUOTE_STATUSES.map((status) => {
+              const current = statusMenuQuote.status === status;
+              return (
+                <button
+                  key={status}
+                  type="button"
+                  role="option"
+                  aria-selected={current}
+                  disabled={statusSaving === statusMenuQuote.id}
+                  onClick={() =>
+                    current
+                      ? setStatusMenu(null)
+                      : void handleSetStatus(statusMenuQuote, status)
+                  }
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-50 disabled:cursor-wait disabled:opacity-50"
+                >
+                  <span className={STATUS_BADGE_CLASS[status]}>{quoteStatusLabel(status)}</span>
+                  {current && <Check className="h-3.5 w-3.5 text-slate-500" aria-label="Current status" />}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       <ConfirmModal
         open={deleteTarget !== null}

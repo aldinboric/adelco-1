@@ -7,11 +7,13 @@ import type {
 } from '../shared/copiedServiceLine.ts';
 import type { UserPermissions, UserRole } from '../shared/permissions.ts';
 import type { QuoteKind } from '../shared/quoteKind.ts';
+import type { QuoteStatus } from '../shared/quoteStatus.ts';
 import type { ServiceType } from '../shared/service.ts';
 import type { CopiedSizeResolution } from '../shared/size.ts';
 import type { ProductUnit, QuoteLineUnit, ServiceUnit } from '../shared/unit.ts';
 export type { PermissionKey, UserPermissions, UserRole } from '../shared/permissions.ts';
 export type { QuoteKind } from '../shared/quoteKind.ts';
+export type { QuoteStatus } from '../shared/quoteStatus.ts';
 
 export interface AuthUser {
   id: number;
@@ -385,6 +387,8 @@ export interface IssuedQuote {
   /** Snapshotted Senior Discount off the Grand Total, or null when none was agreed. */
   senior_discount_pct: number | null;
   total_cents: number;
+  /** The outcome the seller recorded as the customer answered; a new quote opens Pending. */
+  status: QuoteStatus;
   created_by: string | null;
   created_at: string;
 }

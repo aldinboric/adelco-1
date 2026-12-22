@@ -191,6 +191,21 @@
   .ui-badge-unavailable {
     @apply inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600;
   }
+
+  /* The three outcomes an Issued Quote carries, in the same shades the catalog's badges
+     wear: Accepted the green of Available, Pending the amber of Preview, Declined the red
+     the app's warnings use. */
+  .ui-badge-accepted {
+    @apply inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700;
+  }
+
+  .ui-badge-pending {
+    @apply inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700;
+  }
+
+  .ui-badge-declined {
+    @apply inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[11px] font-semibold text-red-700;
+  }
 }
 
 .tabular-nums {

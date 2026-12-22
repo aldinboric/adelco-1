@@ -79,6 +79,7 @@ _Avoid_: Inactive, Out of stock, Preview
 **Status**:
 The one state an offering shows: Available, **Unavailable**, or **Preview**.
 **Preview** outranks **Unavailable**: a **Product** with no **Material Types**, or a **Service** with nothing to bill with, reads as a **Preview** even while withheld from sale.
+Not to be confused with an **Issued Quote**'s **Quote Status**, which records the customer's answer rather than an offering's state.
 _Avoid_: Condition, State, Phase
 
 **Color**:
@@ -169,6 +170,11 @@ _Avoid_: Duplicate, Clone, Re-issue
 A numbered quote that snapshots what was chosen at issue time, row by row: a **Product**'s **Material Type**, **Size**, **Color** when one was offered, **Price**, and — unless the **Product** is **Fixed Price** — its **Unit** and quantity; a **Service**'s **Type**, the **Price** or **Charge** it was given, and the workers that took the job; and beneath each row the **Components** or **Products & Components** it carried.
 Also called an **Invoice** on the printed document.
 _Avoid_: Order
+
+**Quote Status**:
+The outcome an **Issued Quote** records as the **Customer** answers it: Accepted, Pending, or Declined.
+Stored on the quote and changed in place as the answer arrives, never derived from its snapshotted **Lines**: a quote is issued Pending, and the seller records the answer afterward from the Issued Quotes table. A quote issued before the Status existed reads as Pending, no answer having been recorded for it.
+_Avoid_: Done, Rejected, Won, Lost
 
 **Quote Number**:
 The identifier an **Issued Quote** receives when it is issued: a short random code of five characters from an alphabet that leaves out the ones read alike (no `0`/`O`, no `1`/`I`), checked against every number already issued so a collision never writes. The code is the whole number — no year, no prefix, no sequence — and it never repeats.

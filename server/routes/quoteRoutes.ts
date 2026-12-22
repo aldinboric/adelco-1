@@ -8,6 +8,11 @@ import { DOWN_PAYMENT_PCTS } from '../../shared/downPayment.ts';
 import { todayIsoDate } from '../../shared/format.ts';
 import { archivedLineLevel, issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
 import type { QuoteKind } from '../../shared/quoteKind.ts';
+import {
+  DEFAULT_QUOTE_STATUS,
+  parseQuoteStatus,
+  QUOTE_STATUSES,
+} from '../../shared/quoteStatus.ts';
 import { offeredColors, quotableColors } from '../../shared/productColor.ts';
 import { productStatus } from '../../shared/preview.ts';
 import { SENIOR_DISCOUNT_PCTS } from '../../shared/seniorDiscount.ts';
@@ -335,7 +340,7 @@ export function createQuoteRouter(): Router {
 
         const db = getDb();
         const insertQuoteRow = db.prepare(
-          'INSERT INTO issued_quotes (quote_number, quote_date, customer_name, customer_address, seller_name, down_payment_pct, senior_discount_pct, total_cents, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT INTO issued_quotes (quote_number, quote_date, customer_name, customer_address, seller_name, down_payment_pct, senior_discount_pct, total_cents, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
 
         // One table holds both kinds of Line, and `kind` says which a row is (ADR-0023): a
@@ -368,6 +373,9 @@ export function createQuoteRouter(): Router {
               downPaymentPct,
               seniorDiscountPct,
               totalCents,
+              // A quote is issued awaiting the customer's answer; the seller records the
+              // outcome afterwards, from the Issued Quotes table.
+              DEFAULT_QUOTE_STATUS,
               req.authUser?.username ?? null,
               new Date().toISOString()
             );
@@ -806,6 +814,41 @@ export function createQuoteRouter(): Router {
         // What the copy left out, so a part never disappears without the seller being told.
         dropped_components: droppedComponents,
       });
+    }
+  );
+
+  // The outcome the seller records as the customer answers, written on the quote's own row:
+  // the snapshot beneath it never changes, so an issued quote stays the record of what was
+  // offered while its Status says what became of it.
+  router.patch(
+    '/quotes/:id/status',
+    requireAuth,
+    requirePermission('issued_quotes_manage'),
+    (req: Request, res: Response) => {
+      const id = parsePositiveInt(req.params.id);
+      if (!id) {
+        res.status(400).json({ error: 'Invalid quote ID.' });
+        return;
+      }
+      // Read strictly, as the availability switch is: a body that states something a Status
+      // cannot carry is refused rather than coerced, so a near-miss can never write a state
+      // the table cannot show.
+      const status = parseQuoteStatus(req.body?.status);
+      if (status === null) {
+        res.status(400).json({
+          error: `status must be one of: ${QUOTE_STATUSES.join(', ')}.`,
+        });
+        return;
+      }
+      const db = getDb();
+      const existing = db.prepare('SELECT id FROM issued_quotes WHERE id = ?').get(id);
+      if (!existing) {
+        res.status(404).json({ error: 'Issued quote not found.' });
+        return;
+      }
+      db.prepare('UPDATE issued_quotes SET status = ? WHERE id = ?').run(status, id);
+      // The row answers whole, as the availability switch does, so the table takes it as-is.
+      res.json(db.prepare('SELECT * FROM issued_quotes WHERE id = ?').get(id));
     }
   );
 

@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
 import type { QuoteKind } from '../shared/quoteKind.ts';
+import { DEFAULT_QUOTE_STATUS, QUOTE_STATUSES, type QuoteStatus } from '../shared/quoteStatus.ts';
 import type { ServiceType } from '../shared/service.ts';
 import type { ProductUnit, ServiceUnit } from '../shared/unit.ts';
 
@@ -140,6 +141,8 @@ export interface IssuedQuoteRow {
   /** The Senior Discount taken off the Grand Total, or null when none was agreed. */
   senior_discount_pct: number | null;
   total_cents: number;
+  /** The outcome the seller recorded as the customer answered; a new quote opens Pending. */
+  status: QuoteStatus;
   created_by: string | null;
   created_at: string;
 }
@@ -520,6 +523,13 @@ function rebuildMetalProductsUnit(db: Database.Database): void {
  * floor is the previous Charge's ceiling, and zero for the first — so a schedule cannot hold a
  * gap or an overlap, and no two Charges of one Service may share a ceiling.
  */
+/**
+ * The Status column every issued_quotes shape carries, derived from the one shared list so the
+ * table's CHECK can never drift from the vocabulary the routes and the table render: a status
+ * the word list gains is a status the database accepts, and one it drops is refused.
+ */
+const ISSUED_QUOTE_STATUS_DDL = `status TEXT NOT NULL DEFAULT '${DEFAULT_QUOTE_STATUS}' CHECK (status IN (${QUOTE_STATUSES.map((s) => `'${s}'`).join(', ')}))`;
+
 export function initSchema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS metal_colors (
@@ -565,6 +575,7 @@ export function initSchema(db: Database.Database): void {
       customer_address TEXT,
       seller_name TEXT,
       total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
+      ${ISSUED_QUOTE_STATUS_DDL},
       created_by TEXT,
       created_at TEXT NOT NULL
     );
@@ -675,6 +686,9 @@ export function initSchema(db: Database.Database): void {
   ensureColumn(db, 'issued_quotes', 'seller_name', 'seller_name TEXT');
   ensureColumn(db, 'issued_quotes', 'down_payment_pct', 'down_payment_pct INTEGER');
   ensureColumn(db, 'issued_quotes', 'senior_discount_pct', 'senior_discount_pct INTEGER');
+  // A quote issued before its outcome could be recorded carries none, so it reads as the one
+  // state that says so: Pending, awaiting an answer no one wrote down.
+  ensureColumn(db, 'issued_quotes', 'status', ISSUED_QUOTE_STATUS_DDL);
   ensureColumn(db, 'issued_quote_items', 'note', 'note TEXT');
   ensureColumn(db, 'issued_quote_items', 'material_type', 'material_type TEXT');
   ensureColumn(db, 'issued_quote_items', 'width_in', 'width_in REAL');

@@ -117,6 +117,7 @@ function quote(over: Partial<IssuedQuote> & Pick<IssuedQuote, 'id' | 'quote_numb
     down_payment_pct: null,
     senior_discount_pct: null,
     total_cents: 0,
+    status: 'pending',
     created_by: 'admin',
     created_at: '2026-03-15T12:00:00.000Z',
     ...over,

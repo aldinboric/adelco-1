@@ -377,7 +377,7 @@ export function IssuedQuotesView({
                     rather than spelling one row's names two ways depending on which cell
                     happens to hold a button. */}
                 <tr className="ui-table-head normal-case">
-                  <th className="px-4 py-3 w-40 text-left">
+                  <th className="px-4 py-3 w-36 text-left">
                     <button
                       type="button"
                       onClick={() => toggleSort('quote_number')}
@@ -397,8 +397,8 @@ export function IssuedQuotesView({
                       <ArrowUpDown className="h-3 w-3 opacity-70" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 w-32 text-left">Completed Date</th>
-                  <th className="px-4 py-3 w-48 text-left">
+                  <th className="px-4 py-3 w-36 text-left">Completed Date</th>
+                  <th className="px-4 py-3 w-40 text-left">
                     <button
                       type="button"
                       onClick={() => toggleSort('customer_name')}
@@ -408,7 +408,7 @@ export function IssuedQuotesView({
                       <ArrowUpDown className="h-3 w-3 opacity-70" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 w-36 text-right">
+                  <th className="px-4 py-3 w-32 text-right">
                     <button
                       type="button"
                       onClick={() => toggleSort('total_cents')}
@@ -473,7 +473,7 @@ export function IssuedQuotesView({
                         ))}
                     </td>
                     <td className="px-4 py-3 text-left text-sm font-medium text-slate-900">
-                      <span className="block max-w-40 truncate">
+                      <span className="block max-w-32 truncate">
                         {q.customer_name || <span className="text-slate-400">Walk-in / General</span>}
                       </span>
                     </td>
@@ -520,7 +520,7 @@ export function IssuedQuotesView({
                                 onNotify('error', err instanceof Error ? err.message : 'Export failed.')
                               )
                             }
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors"
                             title="Export PDF"
                           >
                             <FileText className="h-3 w-3 text-[#084091]" />
@@ -546,7 +546,7 @@ export function IssuedQuotesView({
                             title="Delete issued quote"
                             aria-label={`Delete quote ${q.quote_number}`}
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-4 w-4" />
                           </button>
                         )}
                       </div>

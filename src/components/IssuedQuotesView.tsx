@@ -371,8 +371,11 @@ export function IssuedQuotesView({
           <div className="overflow-x-auto">
             <table className="w-full min-w-max border-collapse text-left text-sm">
               <thead>
+                {/* Header names never wrap: an uppercased, tracked-out name that outgrows its
+                    column would otherwise break onto a second line and read as a different size
+                    beside the single-line names around it. */}
                 <tr className="ui-table-head">
-                  <th className="px-4 py-3 w-40 text-left">
+                  <th className="px-4 py-3 w-40 text-left whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => toggleSort('quote_number')}
@@ -382,7 +385,7 @@ export function IssuedQuotesView({
                       <ArrowUpDown className="h-3 w-3 opacity-70" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 w-32 text-left">
+                  <th className="px-4 py-3 w-32 text-left whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => toggleSort('quote_date')}
@@ -392,8 +395,8 @@ export function IssuedQuotesView({
                       <ArrowUpDown className="h-3 w-3 opacity-70" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 w-32 text-left">Completed Date</th>
-                  <th className="px-4 py-3 w-48 text-left">
+                  <th className="px-4 py-3 w-40 text-left whitespace-nowrap">Completed Date</th>
+                  <th className="px-4 py-3 w-48 text-left whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => toggleSort('customer_name')}
@@ -403,7 +406,7 @@ export function IssuedQuotesView({
                       <ArrowUpDown className="h-3 w-3 opacity-70" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 w-36 text-right">
+                  <th className="px-4 py-3 w-36 text-right whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => toggleSort('total_cents')}
@@ -413,8 +416,8 @@ export function IssuedQuotesView({
                       <ArrowUpDown className="h-3 w-3 opacity-70" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 w-28 text-right">Status</th>
-                  <th className="px-4 py-3 w-72 text-right">Actions</th>
+                  <th className="px-4 py-3 w-28 text-right whitespace-nowrap">Status</th>
+                  <th className="px-4 py-3 w-72 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

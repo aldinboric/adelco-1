@@ -572,13 +572,21 @@ export function CustomerQuoteView({
   const showsNotesColumn = !withoutQuantityAndNotes;
 
   // The footer's spans always add up to the header's column count. The controls hold # through
-  // Quantity while the money columns are shown, # through Notes while only the note column is
-  // shown, and — when the switch leaves the table seven columns wide — # through Components, or
-  // # through Color with the Grand Total in the Components column once the rows have reached
-  // pricing. The Grand Total takes the figures' own columns beside them — Notes and Total
-  // Price — or the one column the switch leaves it, and the remove column stays last.
-  const controlsSpan = withoutQuantityAndNotes ? (anyRowReachedPricing ? 5 : 6) : 7;
-  const totalsSpan = withoutQuantityAndNotes ? 1 : 2;
+  // Notes in every state the switch leaves standing — eight columns while the money columns are
+  // shown, seven while only the note column is — and what the switch itself leaves: # through
+  // Components, or # through Color with the Grand Total in the Components column once the rows
+  // have reached pricing. The Grand Total takes the one figure column beside them — Total
+  // Price, or the one the switch leaves it — so the block ends on the right edge the figures
+  // end on and no column stands empty between it and the item count, the way the Service
+  // table's footer reads; the remove column stays last.
+  const controlsSpan = withoutQuantityAndNotes
+    ? anyRowReachedPricing
+      ? 5
+      : 6
+    : showsMoneyColumns
+      ? 8
+      : 7;
+  const totalsSpan = 1;
 
   // The Service table's own arithmetic: the columns the footer's switch leaves, and the columns
   // its controls have to hold so the spans still add up to the header's count.
@@ -901,14 +909,15 @@ export function CustomerQuoteView({
   ) => (
                 <tfoot>
           <tr className="border-t border-slate-200 bg-slate-50/90">
-            {/* The controls hold the table's opening columns: # through Quantity while
-                the money columns are shown, # through Notes while they are not, and, when
-                the switch leaves the table seven wide, # through Components — or # through
+            {/* The controls hold the table's opening columns: # through Notes while the
+                money columns are shown and while only the note column is, and, when the
+                switch leaves the table seven wide, # through Components — or # through
                 Color, with the Grand Total in the Components column, once the rows have
-                reached pricing. The totals take the figures' own columns beside them —
-                Notes and Total Price, or the one the switch leaves — so the Grand Total
-                ends on the right edge the figures end on, and the remove column stays
-                last. The spans always add up to the header's column count. */}
+                reached pricing. The totals take the one figure column beside them — Total
+                Price, or the one the switch leaves — so the Grand Total ends on the right
+                edge the figures end on, with no empty column widening the gap to the count
+                beside it, and the remove column stays last. The spans always add up to the
+                header's column count. */}
             <td colSpan={spans.controls} className="px-4 py-3.5 text-left">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-3">

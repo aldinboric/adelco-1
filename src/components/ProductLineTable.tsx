@@ -637,7 +637,7 @@ export function ProductLineTable({
                       }
                       placeholder="Optional"
                       aria-label="Additional note"
-                      className="ml-auto block w-[90%] resize-y rounded-md border border-slate-300 bg-white px-2 py-1.5 text-right text-xs leading-snug text-slate-800 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
+                      className="block w-full resize-y rounded-md border border-slate-300 bg-white px-2 py-1.5 text-left text-xs leading-snug text-slate-800 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
                     />
                   </td>
                 )}
@@ -890,11 +890,11 @@ export function ProductLineTable({
                       </td>
                     )}
 
-                    {/* The Notes column reads to the right edge, so a Component's dash
-                        sits where its Product's note above it ends. */}
+                    {/* The Notes column reads from the left edge, so a Component's dash
+                        sits where its Product's note above it begins. */}
                     {showsNotesColumn && (
                       <td
-                        className="px-4 py-2 align-middle text-right text-xs text-slate-400"
+                        className="px-4 py-2 align-middle text-left text-xs text-slate-400"
                         title="A Component carries no note"
                       >
                         —

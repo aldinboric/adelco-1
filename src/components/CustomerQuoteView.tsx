@@ -1536,7 +1536,7 @@ export function CustomerQuoteView({
                       </td>
 
                       {serviceColumnShown('notes', withoutQuantityAndNotes) && (
-                        <td className="px-4 py-3 align-top text-right">
+                        <td className="px-4 py-3 align-top text-left">
                           <textarea
                             rows={2}
                             maxLength={500}
@@ -1546,7 +1546,7 @@ export function CustomerQuoteView({
                             }
                             placeholder="Optional"
                             aria-label="Service note"
-                            className="ml-auto block w-[90%] resize-y rounded-md border border-slate-300 bg-white px-2 py-1.5 text-right text-xs leading-snug text-slate-800 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
+                            className="block w-full resize-y rounded-md border border-slate-300 bg-white px-2 py-1.5 text-left text-xs leading-snug text-slate-800 placeholder:text-slate-400 focus:border-[#084091] focus:outline-none"
                           />
                         </td>
                       )}

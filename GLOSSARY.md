@@ -171,15 +171,20 @@ A numbered quote that snapshots what was chosen at issue time, row by row: a **P
 Also called an **Invoice** on the printed document.
 _Avoid_: Order
 
+**Issue Date**:
+The day an **Issued Quote** was issued: the day printed on its documents and the day the Issued Quotes table lists first, stored on the quote's own row.
+A draft carries the day it is being built, and issuing fixes it — the workstation's own calendar day, never the UTC day (ADR-0012). Not to be confused with the **Completed Date**, which only a Finished quote carries.
+_Avoid_: Quote Date, Created Date
+
 **Quote Status**:
 The outcome an **Issued Quote** records as the **Customer** answers it, and whether the work itself is done: Accepted, Pending, Declined, or Finished.
-Stored on the quote and changed in place as the answer arrives, never derived from its snapshotted **Lines**: a quote is issued Pending, and the seller records the answer afterward from the Issued Quotes table. A quote issued before the Status existed reads as Pending, no answer having been recorded for it. **Finished** says the project itself is done rather than merely answered, and it alone among the four carries a **Finished Date**; any other Status holds none.
+Stored on the quote and changed in place as the answer arrives, never derived from its snapshotted **Lines**: a quote is issued Pending, and the seller records the answer afterward from the Issued Quotes table. A quote issued before the Status existed reads as Pending, no answer having been recorded for it. **Finished** says the project itself is done rather than merely answered, and it alone among the four carries a **Completed Date**; any other Status holds none.
 _Avoid_: Done, Rejected, Won, Lost
 
-**Finished Date**:
+**Completed Date**:
 The day the work an **Issued Quote** was sold for was actually done, carried only while its **Quote Status** is Finished.
-Written the moment the seller marks the quote Finished — that day, unless corrected — and editable in place from the Issued Quotes table, where it stands beside the quote's own **Date** in a column of its own. A Status that leaves Finished takes the date with it: a quote not Finished has no day the work was done.
-_Avoid_: Completion Date, Close Date, Done Date
+Written the moment the seller marks the quote Finished — that day, unless corrected — and editable in place from the Issued Quotes table, where it stands beside the quote's **Issue Date** in a column of its own. A Status that leaves Finished takes the date with it: a quote not Finished has no day the work was done.
+_Avoid_: Finished Date, Done Date, Close Date
 
 **Quote Number**:
 The identifier an **Issued Quote** receives when it is issued: a short random code of five characters from an alphabet that leaves out the ones read alike (no `0`/`O`, no `1`/`I`), checked against every number already issued so a collision never writes. The code is the whole number — no year, no prefix, no sequence — and it never repeats.

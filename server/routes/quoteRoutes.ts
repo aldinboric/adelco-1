@@ -850,7 +850,7 @@ export function createQuoteRouter(): Router {
         res.status(404).json({ error: 'Issued quote not found.' });
         return;
       }
-      // The Finished Date follows the Status. Marking a quote Finished writes the day the
+      // The Completed Date follows the Status. Marking a quote Finished writes the day the
       // work was done — today, the moment the seller records it — and any other Status takes
       // the date back out, a quote not Finished having no day the work was done. Re-marking a
       // quote already Finished leaves its date alone, so a date the seller corrected by hand
@@ -888,11 +888,11 @@ export function createQuoteRouter(): Router {
       }
       let finishedDate: string;
       try {
-        finishedDate = parseStrictIsoDate(req.body?.finished_date, 'Finished date');
+        finishedDate = parseStrictIsoDate(req.body?.finished_date, 'Completed date');
       } catch (err) {
         res
           .status(400)
-          .json({ error: errorMessageOrLog(err, 'Invalid finished date.', 'Finished date write failed:') });
+          .json({ error: errorMessageOrLog(err, 'Invalid completed date.', 'Completed date write failed:') });
         return;
       }
       const db = getDb();
@@ -905,7 +905,7 @@ export function createQuoteRouter(): Router {
       }
       if (existing.status !== FINISHED_QUOTE_STATUS) {
         res.status(400).json({
-          error: 'A finished date can be set only on a quote whose status is Finished.',
+          error: 'A completed date can be set only on a quote whose status is Finished.',
         });
         return;
       }

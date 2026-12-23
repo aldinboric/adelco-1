@@ -94,7 +94,7 @@ export function IssuedQuotesView({
   const [statusMenu, setStatusMenu] = useState<StatusMenuState | null>(null);
   const [statusSaving, setStatusSaving] = useState<number | null>(null);
 
-  // The Finished Date editor: which quote's date cell is open as an input, and which quote a
+  // The Completed Date editor: which quote's date cell is open as an input, and which quote a
   // date save is in flight for.
   const [finishedDateEditing, setFinishedDateEditing] = useState<number | null>(null);
   const [finishedDateSaving, setFinishedDateSaving] = useState<number | null>(null);
@@ -215,7 +215,7 @@ export function IssuedQuotesView({
       });
       const data = (await res.json()) as IssuedQuote & { error?: string };
       if (!res.ok) throw new Error(data.error || 'Failed to update status.');
-      // Only the Status and the Finished Date it carries changed, so the row keeps everything
+      // Only the Status and the Completed Date it carries changed, so the row keeps everything
       // else it already shows: marking Finished writes today's date, any other Status clears it.
       setQuotes((prev) =>
         prev.map((row) =>
@@ -234,7 +234,7 @@ export function IssuedQuotesView({
   };
 
   /**
-   * Writes the day the work was done, corrected by hand from the Finished Date cell. The cell
+   * Writes the day the work was done, corrected by hand from the Completed Date cell. The cell
    * closes either way: the row takes the date the server answers with, and a refused write
    * leaves the stored date standing under the message that says so.
    */
@@ -249,13 +249,13 @@ export function IssuedQuotesView({
         body: JSON.stringify({ finished_date: finishedDate }),
       });
       const data = (await res.json()) as IssuedQuote & { error?: string };
-      if (!res.ok) throw new Error(data.error || 'Failed to update finished date.');
+      if (!res.ok) throw new Error(data.error || 'Failed to update completed date.');
       setQuotes((prev) =>
         prev.map((row) => (row.id === quote.id ? { ...row, finished_date: data.finished_date } : row))
       );
-      onNotify('success', `Quote ${quote.quote_number} finished date set to ${data.finished_date}.`);
+      onNotify('success', `Quote ${quote.quote_number} completed date set to ${data.finished_date}.`);
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Failed to update finished date.');
+      onNotify('error', err instanceof Error ? err.message : 'Failed to update completed date.');
     } finally {
       setFinishedDateSaving(null);
     }
@@ -388,11 +388,11 @@ export function IssuedQuotesView({
                       onClick={() => toggleSort('quote_date')}
                       className="inline-flex cursor-pointer items-center gap-1 hover:text-slate-800"
                     >
-                      Date
+                      Issue Date
                       <ArrowUpDown className="h-3 w-3 opacity-70" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 w-32 text-left">Finished Date</th>
+                  <th className="px-4 py-3 w-32 text-left">Completed Date</th>
                   <th className="px-4 py-3 w-48 text-left">
                     <button
                       type="button"
@@ -451,15 +451,15 @@ export function IssuedQuotesView({
                               if (e.key === 'Escape') setFinishedDateEditing(null);
                             }}
                             className="ui-input-sm w-auto font-mono"
-                            aria-label={`Finished date of quote ${q.quote_number}`}
+                            aria-label={`Completed date of quote ${q.quote_number}`}
                           />
                         ) : canManage ? (
                           <button
                             type="button"
                             onClick={() => setFinishedDateEditing(q.id)}
                             className="cursor-pointer rounded hover:text-slate-800"
-                            title="Change finished date"
-                            aria-label={`Finished date of quote ${q.quote_number}: ${q.finished_date ?? 'none'}. Change finished date`}
+                            title="Change completed date"
+                            aria-label={`Completed date of quote ${q.quote_number}: ${q.finished_date ?? 'none'}. Change completed date`}
                           >
                             {q.finished_date ?? '—'}
                           </button>

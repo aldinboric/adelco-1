@@ -541,7 +541,7 @@ const ISSUED_QUOTE_STATUS_DDL = `status TEXT NOT NULL DEFAULT '${DEFAULT_QUOTE_S
  * this shape, and a rebuild of an older one is left carrying the same. The Status CHECK derives
  * from the shared list (above), so a Status the vocabulary gains has to be let in here too — a
  * table that predates it refuses the new one rather than storing it, which is what the rebuild
- * below exists for. The Finished Date is null for every Status but Finished.
+ * below exists for. The Completed Date is null for every Status but Finished.
  */
 function createIssuedQuotesTable(table: string): string {
   return `
@@ -875,7 +875,7 @@ export function initSchema(db: Database.Database): void {
 
   // The archive takes a Status it did not know when this database was written, its CHECK
   // widened around the rows it already holds. Last, so every column a build added in place —
-  // the Finished Date among them — is there to be carried across.
+  // the Completed Date among them — is there to be carried across.
   rebuildIssuedQuotesStatus(db);
 }
 

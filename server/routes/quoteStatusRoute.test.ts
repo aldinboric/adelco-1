@@ -185,7 +185,7 @@ describe("an Issued Quote's Status", () => {
     expect(detail.body.quote.status).toBe('pending');
   });
 
-  it('marks a quote Finished with today as its Finished Date, and takes the date back out when the Status leaves Finished', async () => {
+  it('marks a quote Finished with today as its Completed Date, and takes the date back out when the Status leaves Finished', async () => {
     const adminCookie = await login('admin', 'admin');
     const quote = await issueQuote(adminCookie, 'Flashing');
 
@@ -218,7 +218,7 @@ describe("an Issued Quote's Status", () => {
     expect(row.finished_date).toBeNull();
   });
 
-  it('leaves a hand-corrected Finished Date alone when Finished is written twice', async () => {
+  it('leaves a hand-corrected Completed Date alone when Finished is written twice', async () => {
     const adminCookie = await login('admin', 'admin');
     const quote = await issueQuote(adminCookie, 'Trim');
 
@@ -245,7 +245,7 @@ describe("an Issued Quote's Status", () => {
     expect(again.body.finished_date).toBe('2026-03-10');
   });
 
-  it('writes a corrected Finished Date only on a Finished quote, and reads the date strictly', async () => {
+  it('writes a corrected Completed Date only on a Finished quote, and reads the date strictly', async () => {
     const adminCookie = await login('admin', 'admin');
     const quote = await issueQuote(adminCookie, 'Cap');
 
@@ -299,7 +299,7 @@ describe("an Issued Quote's Status", () => {
     expect(malformed.status).toBe(400);
   });
 
-  it('refuses a Finished Date write from a user who may view the register but not manage it', async () => {
+  it('refuses a Completed Date write from a user who may view the register but not manage it', async () => {
     const adminCookie = await login('admin', 'admin');
     const quote = await issueQuote(adminCookie, 'Screen');
 

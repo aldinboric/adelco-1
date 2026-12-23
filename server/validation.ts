@@ -111,7 +111,7 @@ export function parseIsoDate(raw: unknown): string {
 }
 
 /**
- * A date the seller states outright — the Finished Date — read strictly: a string naming a
+ * A date the seller states outright — the Completed Date — read strictly: a string naming a
  * real calendar day in YYYY-MM-DD, or a ValidationError. Unlike the quote's own date, an
  * absent or malformed value is never read as today: the day the work was done is a fact the
  * seller records, not a default the server assumes.

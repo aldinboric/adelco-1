@@ -3,7 +3,7 @@
  *
  * The Issued Quotes list's Status column: each quote wears its outcome as a badge, clicking it
  * lists all four outcomes with the current one marked, and choosing another writes it through
- * the API and shows it as soon as the server answers. Beside it, the Finished Date column
+ * the API and shows it as soon as the server answers. Beside it, the Completed Date column
  * carries the day the work was done — written the moment a quote is marked Finished, and
  * corrected in place by clicking the date.
  */
@@ -142,7 +142,7 @@ describe("the Issued Quotes list's Status column", () => {
     expect(onNotify).toHaveBeenCalledWith('success', 'Quote A1B2C marked Accepted.');
   });
 
-  it('shows the Finished Date the status write answers with, and clears it when the Status leaves Finished', async () => {
+  it('shows the Completed Date the status write answers with, and clears it when the Status leaves Finished', async () => {
     const rows = [quote({ id: 1, quote_number: 'A1B2C', status: 'pending' })];
     // The server answers whole rows: Finished comes back with today's date, Accepted with none.
     apiFetchMock.mockImplementation((url: string, init?: RequestInit) => {
@@ -161,15 +161,15 @@ describe("the Issued Quotes list's Status column", () => {
     });
     renderView();
 
-    // No Finished Date while the quote awaits an answer.
-    expect(screen.queryByLabelText(/Finished date of quote A1B2C/)).toBeNull();
+    // No Completed Date while the quote awaits an answer.
+    expect(screen.queryByLabelText(/Completed date of quote A1B2C/)).toBeNull();
 
     fireEvent.click(await screen.findByRole('button', { name: /Status of quote A1B2C/ }));
     fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: /Finished/ }));
 
     // The date the server wrote shows in the column beside the issue date.
     const dateButton = await screen.findByRole('button', {
-      name: /Finished date of quote A1B2C: 2026-03-22/,
+      name: /Completed date of quote A1B2C: 2026-03-22/,
     });
     expect(dateButton.textContent).toBe('2026-03-22');
 
@@ -177,7 +177,7 @@ describe("the Issued Quotes list's Status column", () => {
     fireEvent.click(screen.getByRole('button', { name: /Status of quote A1B2C: Finished/ }));
     fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: /Accepted/ }));
     await screen.findByRole('button', { name: /Status of quote A1B2C: Accepted/ });
-    expect(screen.queryByLabelText(/Finished date of quote A1B2C/)).toBeNull();
+    expect(screen.queryByLabelText(/Completed date of quote A1B2C/)).toBeNull();
   });
 
   it('keeps the badge as it was and says so when the write fails', async () => {
@@ -232,7 +232,7 @@ describe("the Issued Quotes list's Status column", () => {
   });
 });
 
-describe("the Issued Quotes list's Finished Date column", () => {
+describe("the Issued Quotes list's Completed Date column", () => {
   it('shows the date only on a Finished quote, as plain text to a reader', async () => {
     mockApi([
       quote({ id: 1, quote_number: 'A1B2C', status: 'finished', finished_date: '2026-03-20' }),
@@ -243,10 +243,10 @@ describe("the Issued Quotes list's Finished Date column", () => {
     // The Finished quote carries its day; the Accepted one carries nothing in the column.
     const date = await screen.findByText('2026-03-20');
     expect(date.tagName).toBe('SPAN');
-    expect(screen.queryByLabelText(/Finished date of quote D3E4F/)).toBeNull();
+    expect(screen.queryByLabelText(/Completed date of quote D3E4F/)).toBeNull();
     // A reader cannot open the editor.
     fireEvent.click(date);
-    expect(screen.queryByLabelText('Finished date of quote A1B2C')).toBeNull();
+    expect(screen.queryByLabelText('Completed date of quote A1B2C')).toBeNull();
   });
 
   it('turns the date into a picker on click and writes a chosen day through the API', async () => {
@@ -257,11 +257,11 @@ describe("the Issued Quotes list's Finished Date column", () => {
     const onNotify = renderView();
 
     fireEvent.click(
-      await screen.findByRole('button', { name: /Finished date of quote A1B2C: 2026-03-20/ })
+      await screen.findByRole('button', { name: /Completed date of quote A1B2C: 2026-03-20/ })
     );
 
     // The cell is now a date input holding the stored day.
-    const input = screen.getByLabelText('Finished date of quote A1B2C') as HTMLInputElement;
+    const input = screen.getByLabelText('Completed date of quote A1B2C') as HTMLInputElement;
     expect(input.tagName).toBe('INPUT');
     expect(input.type).toBe('date');
     expect(input.value).toBe('2026-03-20');
@@ -279,13 +279,13 @@ describe("the Issued Quotes list's Finished Date column", () => {
 
     // The cell closes and shows the day the server answered with.
     const button = await screen.findByRole('button', {
-      name: /Finished date of quote A1B2C: 2026-03-10/,
+      name: /Completed date of quote A1B2C: 2026-03-10/,
     });
     expect(button.textContent).toBe('2026-03-10');
-    expect(screen.queryByLabelText('Finished date of quote A1B2C')).toBeNull();
+    expect(screen.queryByLabelText('Completed date of quote A1B2C')).toBeNull();
     expect(onNotify).toHaveBeenCalledWith(
       'success',
-      'Quote A1B2C finished date set to 2026-03-10.'
+      'Quote A1B2C completed date set to 2026-03-10.'
     );
   });
 
@@ -297,9 +297,9 @@ describe("the Issued Quotes list's Finished Date column", () => {
     renderView();
 
     fireEvent.click(
-      await screen.findByRole('button', { name: /Finished date of quote A1B2C: 2026-03-20/ })
+      await screen.findByRole('button', { name: /Completed date of quote A1B2C: 2026-03-20/ })
     );
-    const input = screen.getByLabelText('Finished date of quote A1B2C');
+    const input = screen.getByLabelText('Completed date of quote A1B2C');
 
     // A partial date is not a day: no write goes out.
     fireEvent.change(input, { target: { value: '' } });
@@ -309,15 +309,15 @@ describe("the Issued Quotes list's Finished Date column", () => {
     );
 
     fireEvent.keyDown(input, { key: 'Escape' });
-    expect(screen.queryByLabelText('Finished date of quote A1B2C')).toBeNull();
+    expect(screen.queryByLabelText('Completed date of quote A1B2C')).toBeNull();
 
     // Reopened, a click away closes it just the same, still writing nothing.
     fireEvent.click(
-      screen.getByRole('button', { name: /Finished date of quote A1B2C: 2026-03-20/ })
+      screen.getByRole('button', { name: /Completed date of quote A1B2C: 2026-03-20/ })
     );
-    const again = screen.getByLabelText('Finished date of quote A1B2C');
+    const again = screen.getByLabelText('Completed date of quote A1B2C');
     fireEvent.blur(again);
-    expect(screen.queryByLabelText('Finished date of quote A1B2C')).toBeNull();
+    expect(screen.queryByLabelText('Completed date of quote A1B2C')).toBeNull();
     expect(apiFetchMock).not.toHaveBeenCalledWith(
       '/api/quotes/1/finished-date',
       expect.anything()
@@ -332,7 +332,7 @@ describe("the Issued Quotes list's Finished Date column", () => {
       if (init?.method === 'PATCH') {
         return Promise.resolve({
           ok: false,
-          json: async () => ({ error: 'Finished date write refused.' }),
+          json: async () => ({ error: 'Completed date write refused.' }),
         });
       }
       return Promise.resolve({ ok: true, json: async () => rows });
@@ -340,17 +340,17 @@ describe("the Issued Quotes list's Finished Date column", () => {
     const onNotify = renderView();
 
     fireEvent.click(
-      await screen.findByRole('button', { name: /Finished date of quote A1B2C: 2026-03-20/ })
+      await screen.findByRole('button', { name: /Completed date of quote A1B2C: 2026-03-20/ })
     );
-    fireEvent.change(screen.getByLabelText('Finished date of quote A1B2C'), {
+    fireEvent.change(screen.getByLabelText('Completed date of quote A1B2C'), {
       target: { value: '2026-03-10' },
     });
 
     await act(async () => {});
-    expect(onNotify).toHaveBeenCalledWith('error', 'Finished date write refused.');
+    expect(onNotify).toHaveBeenCalledWith('error', 'Completed date write refused.');
     // The stored date still stands in the cell.
     expect(
-      screen.getByRole('button', { name: /Finished date of quote A1B2C: 2026-03-20/ }).textContent
+      screen.getByRole('button', { name: /Completed date of quote A1B2C: 2026-03-20/ }).textContent
     ).toBe('2026-03-20');
   });
 });

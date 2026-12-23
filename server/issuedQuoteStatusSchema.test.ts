@@ -1,7 +1,7 @@
 // The Status column an Issued Quote carries: a fresh database is born with it, and a
 // workstation whose archive predates it opens on this build with the column added and every
 // quote it already holds reading Pending — the one state that says no answer was recorded.
-// The Finished Date rides beside it, null until a quote is marked Finished.
+// The Completed Date rides beside it, null until a quote is marked Finished.
 
 import Database from 'better-sqlite3';
 import fs from 'fs';
@@ -93,7 +93,7 @@ describe("an Issued Quote's Status column", () => {
     initSchema(database);
 
     // Rewind the quote table to the shape the build before Finished left: the same columns
-    // less the Finished Date, and a Status CHECK naming only the three original outcomes.
+    // less the Completed Date, and a Status CHECK naming only the three original outcomes.
     database.pragma('foreign_keys = OFF');
     database.exec(`
       CREATE TABLE issued_quotes_rewound (

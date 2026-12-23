@@ -23,7 +23,7 @@ export const DEFAULT_QUOTE_STATUS: QuoteStatus = 'pending';
 
 /**
  * The Status that says the work itself is done, not merely answered. It carries a date of its
- * own — the Finished Date — which no other Status has.
+ * own — the Completed Date — which no other Status has.
  */
 export const FINISHED_QUOTE_STATUS: QuoteStatus = 'finished';
 

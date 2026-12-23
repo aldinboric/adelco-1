@@ -91,6 +91,10 @@ function queryIssuedQuotes(query: Request['query']): IssuedQuoteRow[] {
   const sortColMap: Record<string, string> = {
     quote_number: 'quote_number',
     quote_date: 'quote_date',
+    // The Completed Date sort gathers the rows with no date at the foot of the table in either
+    // direction: the IS NULL flag orders first and always ascending, so the dated rows form one
+    // sorted block and the undated ones sit beneath them whatever direction is chosen.
+    finished_date: 'finished_date IS NULL, finished_date',
     customer_name: "COALESCE(customer_name, '')",
     total_cents: 'total_cents',
     created_at: 'created_at',

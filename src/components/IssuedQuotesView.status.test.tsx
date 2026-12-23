@@ -5,7 +5,8 @@
  * lists all four outcomes with the current one marked, and choosing another writes it through
  * the API and shows it as soon as the server answers. Beside it, the Completed Date column
  * carries the day the work was done — written the moment a quote is marked Finished, and
- * corrected in place by clicking the date.
+ * corrected in place by clicking the date — and keeps only its placeholder dash while no date
+ * is set.
  */
 
 import '@testing-library/jest-dom/vitest';
@@ -161,7 +162,7 @@ describe("the Issued Quotes list's Status column", () => {
     });
     renderView();
 
-    // No Completed Date while the quote awaits an answer.
+    // No Completed Date control while the quote awaits an answer — only the placeholder dash.
     expect(screen.queryByLabelText(/Completed date of quote A1B2C/)).toBeNull();
 
     fireEvent.click(await screen.findByRole('button', { name: /Status of quote A1B2C/ }));
@@ -240,13 +241,33 @@ describe("the Issued Quotes list's Completed Date column", () => {
     ]);
     renderView(vi.fn(), false);
 
-    // The Finished quote carries its day; the Accepted one carries nothing in the column.
+    // The Finished quote carries its day; the Accepted one carries only the placeholder dash.
     const date = await screen.findByText('2026-03-20');
     expect(date.tagName).toBe('SPAN');
     expect(screen.queryByLabelText(/Completed date of quote D3E4F/)).toBeNull();
+    expect(screen.getByText('—')).toBeInTheDocument();
     // A reader cannot open the editor.
     fireEvent.click(date);
     expect(screen.queryByLabelText('Completed date of quote A1B2C')).toBeNull();
+  });
+
+  it('sorts the list by Completed Date from its header, newest first, then oldest', async () => {
+    mockApi([quote({ id: 1, quote_number: 'A1B2C', status: 'pending' })]);
+    renderView();
+
+    // The header joins the other sortable names: a click re-reads the list by the new key.
+    fireEvent.click(await screen.findByRole('button', { name: 'Completed Date' }));
+    await act(async () => {});
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('sortBy=finished_date&sortDir=DESC')
+    );
+
+    // A second click turns the direction around, as the other headers do.
+    fireEvent.click(screen.getByRole('button', { name: 'Completed Date' }));
+    await act(async () => {});
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('sortBy=finished_date&sortDir=ASC')
+    );
   });
 
   it('turns the date into a picker on click and writes a chosen day through the API', async () => {

@@ -57,7 +57,7 @@ interface IssuedQuotesViewProps {
   canCreateQuote?: boolean;
 }
 
-type SortKey = 'quote_number' | 'quote_date' | 'customer_name' | 'total_cents';
+type SortKey = 'quote_number' | 'quote_date' | 'finished_date' | 'customer_name' | 'total_cents';
 
 export function IssuedQuotesView({
   onOpenQuoteDetail,
@@ -397,7 +397,16 @@ export function IssuedQuotesView({
                       <ArrowUpDown className="h-3 w-3 opacity-70" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 w-36 text-left">Completed Date</th>
+                  <th className="px-4 py-3 w-36 text-left">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('finished_date')}
+                      className="inline-flex cursor-pointer items-center gap-1 hover:text-slate-800"
+                    >
+                      Completed Date
+                      <ArrowUpDown className="h-3 w-3 opacity-70" />
+                    </button>
+                  </th>
                   <th className="px-4 py-3 w-40 text-left">
                     <button
                       type="button"
@@ -431,13 +440,14 @@ export function IssuedQuotesView({
                     <td className="px-4 py-3 text-left font-mono text-xs tabular-nums text-slate-500">
                       {q.quote_date}
                     </td>
-                    {/* The day the work was done, beside the day the quote was issued. It exists
-                        only while the quote carries Finished, and the seller corrects it in
-                        place: a click turns the date into a picker, and a whole day chosen
-                        writes straight through. */}
+                    {/* The day the work was done, beside the day the quote was issued. A date
+                        exists only while the quote carries Finished, and the seller corrects it
+                        in place: a click turns the date into a picker, and a whole day chosen
+                        writes straight through. While no date is set the column keeps only its
+                        placeholder dash, so every row of the grid reads whole. */}
                     <td className="px-4 py-3 text-left font-mono text-xs tabular-nums text-slate-500">
-                      {q.status === 'finished' &&
-                        (finishedDateEditing === q.id && canManage ? (
+                      {q.status === 'finished' ? (
+                        finishedDateEditing === q.id && canManage ? (
                           <input
                             type="date"
                             autoFocus
@@ -470,7 +480,10 @@ export function IssuedQuotesView({
                           </button>
                         ) : (
                           <span>{q.finished_date ?? '—'}</span>
-                        ))}
+                        )
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td className="px-4 py-3 text-left text-sm font-medium text-slate-900">
                       <span className="block max-w-32 truncate">

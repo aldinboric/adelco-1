@@ -80,10 +80,10 @@ describe("a Service's measure", () => {
     }
   });
 
-  it('is written as its symbol on a row and spelled out as a choice', () => {
+  it('is spelled out on a row as it is as a choice', () => {
     // The words live in the Unit vocabulary once, and the card reads them from there.
-    expect(unitCellLabel('ea')).toBe('ea');
-    expect(unitCellLabel('wh')).toBe('wh');
+    expect(unitCellLabel('ea')).toBe('Each');
+    expect(unitCellLabel('wh')).toBe('Worker-hour');
     expect(unitChoiceLabel('ea')).toBe('Each');
     expect(unitChoiceLabel('wh')).toBe('Worker-hour');
   });

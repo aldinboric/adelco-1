@@ -484,7 +484,7 @@ export function ServicesView({
                   <th className="px-4 py-3 w-16 text-left">#</th>
                   <th className="px-4 py-3 text-left">Service</th>
                   <th className="px-4 py-3 w-32 text-left">Type</th>
-                  <th className="px-4 py-3 w-24 text-left">Unit</th>
+                  <th className="px-4 py-3 w-28 text-left">Unit</th>
                   <th className="px-4 py-3 w-56 text-left">Rates</th>
                   <th className="px-4 py-3 w-32 text-left">Status</th>
                   {canManage && <th className="px-4 py-3 w-52 text-right">Actions</th>}
@@ -560,13 +560,12 @@ export function ServicesView({
                       >
                         {serviceTypeLabel(service.type)}
                       </td>
-                      {/* The measure stands in its own column as its symbol, the way the
-                          Products table reads it, and spelled in full in the tooltip. */}
+                      {/* The measure stands in its own column spelled out in full, the way the
+                          Products table reads it. */}
                       <td
-                        className={`px-4 py-3 text-left text-xs ${
+                        className={`whitespace-nowrap px-4 py-3 text-left text-xs ${
                           unavailable ? 'text-slate-400' : 'text-slate-600'
                         }`}
-                        title={unitChoiceLabel(service.unit)}
                       >
                         {unitCellLabel(service.unit)}
                       </td>

@@ -87,13 +87,13 @@ describe("the Unit of a Product", () => {
     expect(priceWords('sf')).toEqual({ label: 'Price per sf', suffix: '/sf' });
   });
 
-  it('states the measure as its symbol on a row, and says Fixed Price where there is none', () => {
-    // The catalog table states the Unit as a fact, so it stands in the same `lf` the Price
-    // beside it is read in, not in the control's spelled-out sentence.
-    expect(unitCellLabel('lf')).toBe('lf');
-    expect(unitCellLabel('sf')).toBe('sf');
-    expect(unitCellLabel('qty')).toBe('pc');
-    expect(unitCellLabel('lbs')).toBe('lb');
+  it('spells the measure out on a row, and says Fixed Price where there is none', () => {
+    // The catalog table states the Unit as a fact, so it stands in the control's spelled-out
+    // words rather than in the symbol a figure reads in.
+    expect(unitCellLabel('lf')).toBe('Linear feet');
+    expect(unitCellLabel('sf')).toBe('Square feet');
+    expect(unitCellLabel('qty')).toBe('Pieces');
+    expect(unitCellLabel('lbs')).toBe('Pounds');
     expect(unitCellLabel(null)).toBe('Fixed Price');
   });
 });

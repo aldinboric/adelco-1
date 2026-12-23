@@ -39,7 +39,7 @@ _Avoid_: Kit, Assembly, BOM, Bundle
 The measure an offering is sold in.
 The app knows six — linear feet, square feet, pieces, pounds, **Each** and **Worker-hour** — and what an offering may declare is narrower. A **Product** declares linear feet, square feet, pieces or pounds, or none at all and is **Fixed Price**; a **Service** declares linear feet, square feet, **Each** or **Worker-hour**, and never none.
 Chosen on the offering when it is added; every **Line** that quotes it counts in it and no **Line** may choose another — save that a **Labor** **Service Line** counts its workers, since a crew is not a measure of the work.
-Spelled out where it is offered as a choice — Linear feet, Square feet, Pieces, Pounds, Each, Worker-hour — and written as a symbol where a row states it or a figure reads in it: lf, sf, pc, lb, ea, wh. A quantity of exactly one takes the singular, as in 1 pc or 1 lb; a measure of a surface or of work keeps one form either way, as in 1 sf and 1 ea.
+Spelled out where it is offered as a choice and where the catalog tables state it in their Unit column — Linear feet, Square feet, Pieces, Pounds, Each, Worker-hour — and written as a symbol where a figure reads in it: lf, sf, pc, lb, ea, wh. A quantity of exactly one takes the singular, as in 1 pc or 1 lb; a measure of a surface or of work keeps one form either way, as in 1 sf and 1 ea.
 _Avoid_: Measure, Mode, Basis, Quantity type, Sold by
 
 **Each**:

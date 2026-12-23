@@ -54,12 +54,15 @@ export const PRODUCT_UNIT_CHOICES: readonly ProductUnit[] = [...LINE_UNITS, null
 
 /** How one Unit is written, wherever a Product or a Line speaks of it. */
 export interface UnitWords {
-  /** How the measure is named when it is offered as a choice, such as the catalog form's Unit control. */
+  /**
+   * How the measure is named when it is spelled out: the catalog form's Unit control, and the
+   * catalog table's Unit column, which states the measure in these same words.
+   */
   choice: string;
   /**
-   * One of it written as a symbol: the `lf` of `$5.00/lf`, of `Price per lf`, of the catalog's
-   * Unit column, and of the label beside a quantity. A control spells the measure out; a row
-   * that states it, and everything that reads one, uses the symbol.
+   * One of it written as a symbol: the `lf` of `$5.00/lf`, of `Price per lf`, and of the label
+   * beside a quantity. A control spells the measure out, and so does the catalog table's Unit
+   * column; everything that reads a figure in the measure uses the symbol.
    */
   symbol: string;
   /** How it follows a quantity: one of them in `1 lb`, the rest in `12 lbs`. */
@@ -196,12 +199,15 @@ export function unitChoiceValue(unit: ProductUnit): string {
 
 /**
  * How a Unit reads where a row states it as a fact rather than offering it: the catalog table's
- * column. The measure stands as its symbol, as the Price beside it does, and the Product that
- * declares none is Fixed Price, which is the whole of what it does (ADR-0011). A Service always
- * declares one, and its column reads it the same way.
+ * Unit column. The measure stands spelled out in full — the same words the Unit control
+ * offers — since the column states the measure and a symbol means nothing to a reader who has
+ * not opened the control; the figures beside it still read in the symbol (`$5.00/lf`), and the
+ * cell keeps the whole name on one line. The Product that declares none is Fixed Price, which
+ * is the whole of what it does (ADR-0011). A Service always declares one, and its column reads
+ * it the same way.
  */
 export function unitCellLabel(unit: ProductUnit | ServiceUnit): string {
-  return unit === null ? 'Fixed Price' : UNIT_WORDS[unit].symbol;
+  return unit === null ? 'Fixed Price' : UNIT_WORDS[unit].choice;
 }
 
 /**

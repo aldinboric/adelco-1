@@ -673,7 +673,7 @@ export function MetalProductsView({
                   {canReorder && <th className="px-2 py-3 w-10" aria-label="Reorder" />}
                   <th className="px-4 py-3 w-16 text-left">#</th>
                   <th className="px-4 py-3 text-left">Product</th>
-                  <th className="px-4 py-3 w-24 text-left">Unit</th>
+                  <th className="px-4 py-3 w-28 text-left">Unit</th>
                   <th className="px-4 py-3 w-56 text-left">Sizes</th>
                   <th className="px-4 py-3 w-32 text-left">Colors</th>
                   <th className="px-4 py-3 w-32 text-left">Status</th>
@@ -687,7 +687,8 @@ export function MetalProductsView({
                   // A Product declaring no Components says nothing about them: the badge is the
                   // count of what it includes, and nothing is not a count (see componentCountLabel).
                   const componentsLabel = componentCountLabel((product.component_ids ?? []).length);
-                  // The Unit stands as its symbol; the cell's tooltip spells the measure out.
+                  // The Unit stands spelled out in full, as the Unit control offers it; the
+                  // figures beside it still read in the symbol.
                   const unit = productUnit(product);
                   const isDragging = dragId === product.id;
                   const isDropTarget = overId === product.id && dragId !== null && dragId !== product.id;
@@ -764,10 +765,9 @@ export function MetalProductsView({
                         </div>
                       </td>
                       <td
-                        className={`px-4 py-3 text-left text-xs ${
+                        className={`whitespace-nowrap px-4 py-3 text-left text-xs ${
                           unavailable ? 'text-slate-400' : 'text-slate-600'
                         }`}
-                        title={unitChoiceLabel(unit)}
                       >
                         {unitCellLabel(unit)}
                       </td>

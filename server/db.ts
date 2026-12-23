@@ -143,6 +143,12 @@ export interface IssuedQuoteRow {
   total_cents: number;
   /** The outcome the seller recorded as the customer answered; a new quote opens Pending. */
   status: QuoteStatus;
+  /**
+   * The day the work itself was done, or null for every Status but Finished. Written the moment
+   * the seller marks the quote Finished, and editable afterward from the Issued Quotes table;
+   * a Status that leaves Finished takes the date with it.
+   */
+  finished_date: string | null;
   created_by: string | null;
   created_at: string;
 }
@@ -530,6 +536,99 @@ function rebuildMetalProductsUnit(db: Database.Database): void {
  */
 const ISSUED_QUOTE_STATUS_DDL = `status TEXT NOT NULL DEFAULT '${DEFAULT_QUOTE_STATUS}' CHECK (status IN (${QUOTE_STATUSES.map((s) => `'${s}'`).join(', ')}))`;
 
+/**
+ * The archive's quote table, written the one way it is written: a fresh database is born with
+ * this shape, and a rebuild of an older one is left carrying the same. The Status CHECK derives
+ * from the shared list (above), so a Status the vocabulary gains has to be let in here too — a
+ * table that predates it refuses the new one rather than storing it, which is what the rebuild
+ * below exists for. The Finished Date is null for every Status but Finished.
+ */
+function createIssuedQuotesTable(table: string): string {
+  return `
+    CREATE TABLE IF NOT EXISTS ${table} (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      quote_number TEXT UNIQUE NOT NULL,
+      quote_date TEXT NOT NULL,
+      customer_name TEXT,
+      customer_address TEXT,
+      seller_name TEXT,
+      down_payment_pct INTEGER,
+      senior_discount_pct INTEGER,
+      total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
+      ${ISSUED_QUOTE_STATUS_DDL},
+      finished_date TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL
+    );`;
+}
+
+/**
+ * Every column the archive's quote table carries, in the order it writes them: the ones it was
+ * created with and each one a later build added in place. The rebuild copies all of them, so a
+ * database from any build before this one keeps every figure it was sold with.
+ */
+const ISSUED_QUOTE_COLUMNS = [
+  'id',
+  'quote_number',
+  'quote_date',
+  'customer_name',
+  'customer_address',
+  'seller_name',
+  'down_payment_pct',
+  'senior_discount_pct',
+  'total_cents',
+  'status',
+  'finished_date',
+  'created_by',
+  'created_at',
+] as const;
+
+/**
+ * Rebuilds an older archive's quote table so its Status CHECK takes every Status the shared
+ * list knows — SQLite cannot widen a CHECK in place, so the table is rebuilt around it.
+ * Discovered from the table itself — one whose CHECK already accepts `'finished'` has had its
+ * turn — rather than from a settings flag, so a database restored from an older backup is
+ * rebuilt again on its next open while one created fresh is never touched. A table that
+ * predates the Status column altogether never needs this: `ensureColumn` hands it the column
+ * with the current CHECK already written.
+ *
+ * The Lines hang off this table by foreign key with ON DELETE CASCADE, so the rebuild drops
+ * the old table with foreign keys off; otherwise dropping it would take every Line with it. A
+ * fresh table is renamed into its place, which leaves the children pointing at the name they
+ * always named. Rows keep their id, their number and their figures, and a quote already marked
+ * Finished keeps the date it was marked with.
+ */
+function rebuildIssuedQuotesStatus(db: Database.Database): void {
+  const stored = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'issued_quotes'")
+    .get() as { sql: string } | undefined;
+  if (!stored?.sql) return;
+  // The CHECK carries the vocabulary: a table whose CHECK already names Finished is current.
+  if (stored.sql.includes("'finished'")) return;
+  // A table with no Status column at all gets the current one from ensureColumn, CHECK included.
+  if (!stored.sql.includes('status')) return;
+
+  const columns = ISSUED_QUOTE_COLUMNS.join(', ');
+  const foreignKeysWereOn = db.pragma('foreign_keys', { simple: true }) === 1;
+  if (foreignKeysWereOn) db.pragma('foreign_keys = OFF');
+  try {
+    db.transaction(() => {
+      db.exec(createIssuedQuotesTable('issued_quotes_rebuilt'));
+      db.exec(
+        `INSERT INTO issued_quotes_rebuilt (${columns}) SELECT ${columns} FROM issued_quotes;`
+      );
+      db.exec('DROP TABLE issued_quotes;');
+      db.exec('ALTER TABLE issued_quotes_rebuilt RENAME TO issued_quotes;');
+      // The old table took its index down with it, and the quote's own read still needs it.
+      db.exec(
+        'CREATE INDEX IF NOT EXISTS idx_issued_quotes_date ON issued_quotes(quote_date);'
+      );
+    })();
+  } finally {
+    if (foreignKeysWereOn) db.pragma('foreign_keys = ON');
+  }
+}
+
 export function initSchema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS metal_colors (
@@ -567,18 +666,7 @@ export function initSchema(db: Database.Database): void {
       FOREIGN KEY (color_id) REFERENCES metal_colors(id) ON DELETE CASCADE
     );
 
-    CREATE TABLE IF NOT EXISTS issued_quotes (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      quote_number TEXT UNIQUE NOT NULL,
-      quote_date TEXT NOT NULL,
-      customer_name TEXT,
-      customer_address TEXT,
-      seller_name TEXT,
-      total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
-      ${ISSUED_QUOTE_STATUS_DDL},
-      created_by TEXT,
-      created_at TEXT NOT NULL
-    );
+    ${createIssuedQuotesTable('issued_quotes')}
 
     ${createIssuedQuoteItemsTable('issued_quote_items')}
 
@@ -689,6 +777,9 @@ export function initSchema(db: Database.Database): void {
   // A quote issued before its outcome could be recorded carries none, so it reads as the one
   // state that says so: Pending, awaiting an answer no one wrote down.
   ensureColumn(db, 'issued_quotes', 'status', ISSUED_QUOTE_STATUS_DDL);
+  // The day the work was done exists only for a Finished quote; every quote issued before the
+  // Status could say so carries none, which is what the null column says of its rows.
+  ensureColumn(db, 'issued_quotes', 'finished_date', 'finished_date TEXT');
   ensureColumn(db, 'issued_quote_items', 'note', 'note TEXT');
   ensureColumn(db, 'issued_quote_items', 'material_type', 'material_type TEXT');
   ensureColumn(db, 'issued_quote_items', 'width_in', 'width_in REAL');
@@ -781,6 +872,11 @@ export function initSchema(db: Database.Database): void {
   // The catalog takes a measure it did not know when this database was written. Last, so
   // every column a build added in place is there to be carried across.
   rebuildMetalProductsUnit(db);
+
+  // The archive takes a Status it did not know when this database was written, its CHECK
+  // widened around the rows it already holds. Last, so every column a build added in place —
+  // the Finished Date among them — is there to be carried across.
+  rebuildIssuedQuotesStatus(db);
 }
 
 /** Marks the one-time split of flat material rows into Material Types holding Sizes. */

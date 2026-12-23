@@ -10,6 +10,7 @@ import { archivedLineLevel, issuedQuoteLines } from '../../shared/issuedQuoteLin
 import type { QuoteKind } from '../../shared/quoteKind.ts';
 import {
   DEFAULT_QUOTE_STATUS,
+  FINISHED_QUOTE_STATUS,
   parseQuoteStatus,
   QUOTE_STATUSES,
 } from '../../shared/quoteStatus.ts';
@@ -48,6 +49,7 @@ import {
   parseOptionalPct,
   parseOptionalSellerName,
   parsePositiveInt,
+  parseStrictIsoDate,
   quoteKindFromPayload,
   sendBufferDownload,
   validateAndBuildQuoteLines,
@@ -841,13 +843,74 @@ export function createQuoteRouter(): Router {
         return;
       }
       const db = getDb();
-      const existing = db.prepare('SELECT id FROM issued_quotes WHERE id = ?').get(id);
+      const existing = db
+        .prepare('SELECT id, status, finished_date FROM issued_quotes WHERE id = ?')
+        .get(id) as Pick<IssuedQuoteRow, 'id' | 'status' | 'finished_date'> | undefined;
       if (!existing) {
         res.status(404).json({ error: 'Issued quote not found.' });
         return;
       }
-      db.prepare('UPDATE issued_quotes SET status = ? WHERE id = ?').run(status, id);
+      // The Finished Date follows the Status. Marking a quote Finished writes the day the
+      // work was done — today, the moment the seller records it — and any other Status takes
+      // the date back out, a quote not Finished having no day the work was done. Re-marking a
+      // quote already Finished leaves its date alone, so a date the seller corrected by hand
+      // is never clobbered by the same answer written twice.
+      const finishedDate =
+        status === FINISHED_QUOTE_STATUS
+          ? existing.status === FINISHED_QUOTE_STATUS
+            ? existing.finished_date
+            : todayIsoDate()
+          : null;
+      db.prepare('UPDATE issued_quotes SET status = ?, finished_date = ? WHERE id = ?').run(
+        status,
+        finishedDate,
+        id
+      );
       // The row answers whole, as the availability switch does, so the table takes it as-is.
+      res.json(db.prepare('SELECT * FROM issued_quotes WHERE id = ?').get(id));
+    }
+  );
+
+  // The day the work was done, corrected by hand: the seller marks a quote Finished and the
+  // Status writes today's date, but the work may have ended on another day, so the date is
+  // editable in place from the Issued Quotes table. It belongs to the Finished Status alone —
+  // a quote still awaiting an answer has no day the work was done — and is read strictly, so
+  // a near-miss can never write a day the table cannot show.
+  router.patch(
+    '/quotes/:id/finished-date',
+    requireAuth,
+    requirePermission('issued_quotes_manage'),
+    (req: Request, res: Response) => {
+      const id = parsePositiveInt(req.params.id);
+      if (!id) {
+        res.status(400).json({ error: 'Invalid quote ID.' });
+        return;
+      }
+      let finishedDate: string;
+      try {
+        finishedDate = parseStrictIsoDate(req.body?.finished_date, 'Finished date');
+      } catch (err) {
+        res
+          .status(400)
+          .json({ error: errorMessageOrLog(err, 'Invalid finished date.', 'Finished date write failed:') });
+        return;
+      }
+      const db = getDb();
+      const existing = db
+        .prepare('SELECT id, status FROM issued_quotes WHERE id = ?')
+        .get(id) as Pick<IssuedQuoteRow, 'id' | 'status'> | undefined;
+      if (!existing) {
+        res.status(404).json({ error: 'Issued quote not found.' });
+        return;
+      }
+      if (existing.status !== FINISHED_QUOTE_STATUS) {
+        res.status(400).json({
+          error: 'A finished date can be set only on a quote whose status is Finished.',
+        });
+        return;
+      }
+      db.prepare('UPDATE issued_quotes SET finished_date = ? WHERE id = ?').run(finishedDate, id);
+      // The row answers whole, as the status write does, so the table takes it as-is.
       res.json(db.prepare('SELECT * FROM issued_quotes WHERE id = ?').get(id));
     }
   );

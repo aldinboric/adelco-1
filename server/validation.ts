@@ -110,6 +110,27 @@ export function parseIsoDate(raw: unknown): string {
   return trimmed;
 }
 
+/**
+ * A date the seller states outright — the Finished Date — read strictly: a string naming a
+ * real calendar day in YYYY-MM-DD, or a ValidationError. Unlike the quote's own date, an
+ * absent or malformed value is never read as today: the day the work was done is a fact the
+ * seller records, not a default the server assumes.
+ */
+export function parseStrictIsoDate(raw: unknown, label: string): string {
+  if (typeof raw !== 'string') {
+    throw new ValidationError(`${label} must be in YYYY-MM-DD format.`);
+  }
+  const trimmed = raw.trim();
+  if (!ISO_DATE_REGEX.test(trimmed)) {
+    throw new ValidationError(`${label} must be in YYYY-MM-DD format.`);
+  }
+  const parsed = new Date(`${trimmed}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== trimmed) {
+    throw new ValidationError('Invalid calendar date.');
+  }
+  return trimmed;
+}
+
 export function parseOptionalCustomerName(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();

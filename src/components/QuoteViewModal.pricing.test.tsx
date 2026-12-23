@@ -118,6 +118,7 @@ function issuedQuote(): IssuedQuoteDetail {
       senior_discount_pct: 20,
       total_cents: 55_292,
       status: 'pending',
+      finished_date: null,
       created_by: 'admin',
       // The instant falls on the next UTC day on purpose: the window states the day the
       // quote carries, never the UTC day of the moment it was written (ADR-0012).
@@ -350,6 +351,7 @@ describe('the Issued Quote window, priced in Each', () => {
         senior_discount_pct: null,
         total_cents: 75_000,
         status: 'pending',
+        finished_date: null,
         created_by: 'admin',
         created_at: '2026-03-15T00:00:00.000Z',
       },
@@ -429,6 +431,7 @@ describe('the Issued Quote window, priced in Each', () => {
         senior_discount_pct: null,
         total_cents: 28_000,
         status: 'pending',
+        finished_date: null,
         created_by: 'admin',
         created_at: '2026-03-15T00:00:00.000Z',
       },
@@ -502,6 +505,7 @@ describe('the Issued Quote window, priced in Each', () => {
         senior_discount_pct: null,
         total_cents: 26_200,
         status: 'pending',
+        finished_date: null,
         created_by: 'admin',
         created_at: '2026-03-15T00:00:00.000Z',
       },

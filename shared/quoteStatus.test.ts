@@ -7,8 +7,8 @@ import {
 } from './quoteStatus.ts';
 
 describe("an Issued Quote's Status", () => {
-  it('is one of three, listed in the order the picker shows them', () => {
-    expect(QUOTE_STATUSES).toEqual(['accepted', 'pending', 'declined']);
+  it('is one of four, listed in the order the picker shows them', () => {
+    expect(QUOTE_STATUSES).toEqual(['accepted', 'pending', 'declined', 'finished']);
   });
 
   it('opens on Pending: issued, and awaiting the customer’s answer', () => {
@@ -19,9 +19,10 @@ describe("an Issued Quote's Status", () => {
     expect(quoteStatusLabel('accepted')).toBe('Accepted');
     expect(quoteStatusLabel('pending')).toBe('Pending');
     expect(quoteStatusLabel('declined')).toBe('Declined');
+    expect(quoteStatusLabel('finished')).toBe('Finished');
   });
 
-  it('reads back exactly the three states, and refuses anything else', () => {
+  it('reads back exactly the four states, and refuses anything else', () => {
     for (const status of QUOTE_STATUSES) {
       expect(parseQuoteStatus(status)).toBe(status);
     }
@@ -35,6 +36,7 @@ describe("an Issued Quote's Status", () => {
       'PENDING',
       'done',
       'rejected',
+      'Finished ',
       1,
       true,
       ['pending'],

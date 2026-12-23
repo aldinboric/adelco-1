@@ -389,6 +389,11 @@ export interface IssuedQuote {
   total_cents: number;
   /** The outcome the seller recorded as the customer answered; a new quote opens Pending. */
   status: QuoteStatus;
+  /**
+   * The day the work itself was done, or null for every Status but Finished. Written the moment
+   * the seller marks the quote Finished, and editable afterward from the Issued Quotes table.
+   */
+  finished_date: string | null;
   created_by: string | null;
   created_at: string;
 }

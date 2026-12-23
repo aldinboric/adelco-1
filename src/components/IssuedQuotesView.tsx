@@ -27,10 +27,11 @@ const STATUS_BADGE_CLASS: Record<QuoteStatus, string> = {
   accepted: 'ui-badge-accepted',
   pending: 'ui-badge-pending',
   declined: 'ui-badge-declined',
+  finished: 'ui-badge-finished',
 };
 
 /** The height the Status picker is measured by when it decides which way to open. */
-const STATUS_MENU_HEIGHT = 120;
+const STATUS_MENU_HEIGHT = 170;
 
 /**
  * The Status picker's open state: the quote it belongs to and where its button sits in the
@@ -92,6 +93,11 @@ export function IssuedQuotesView({
   // The Status picker: which quote's is open and where, and which quote a save is in flight for.
   const [statusMenu, setStatusMenu] = useState<StatusMenuState | null>(null);
   const [statusSaving, setStatusSaving] = useState<number | null>(null);
+
+  // The Finished Date editor: which quote's date cell is open as an input, and which quote a
+  // date save is in flight for.
+  const [finishedDateEditing, setFinishedDateEditing] = useState<number | null>(null);
+  const [finishedDateSaving, setFinishedDateSaving] = useState<number | null>(null);
 
   useEscapeToClose(statusMenu !== null, () => setStatusMenu(null));
 
@@ -209,9 +215,14 @@ export function IssuedQuotesView({
       });
       const data = (await res.json()) as IssuedQuote & { error?: string };
       if (!res.ok) throw new Error(data.error || 'Failed to update status.');
-      // Only the Status changed, so the row keeps everything else it already shows.
+      // Only the Status and the Finished Date it carries changed, so the row keeps everything
+      // else it already shows: marking Finished writes today's date, any other Status clears it.
       setQuotes((prev) =>
-        prev.map((row) => (row.id === quote.id ? { ...row, status: data.status } : row))
+        prev.map((row) =>
+          row.id === quote.id
+            ? { ...row, status: data.status, finished_date: data.finished_date }
+            : row
+        )
       );
       setStatusMenu(null);
       onNotify('success', `Quote ${quote.quote_number} marked ${quoteStatusLabel(data.status)}.`);
@@ -219,6 +230,34 @@ export function IssuedQuotesView({
       onNotify('error', err instanceof Error ? err.message : 'Failed to update status.');
     } finally {
       setStatusSaving(null);
+    }
+  };
+
+  /**
+   * Writes the day the work was done, corrected by hand from the Finished Date cell. The cell
+   * closes either way: the row takes the date the server answers with, and a refused write
+   * leaves the stored date standing under the message that says so.
+   */
+  const handleSaveFinishedDate = async (quote: IssuedQuote, finishedDate: string) => {
+    setFinishedDateEditing(null);
+    if (finishedDate === quote.finished_date) return;
+    setFinishedDateSaving(quote.id);
+    try {
+      const res = await apiFetch(`/api/quotes/${quote.id}/finished-date`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ finished_date: finishedDate }),
+      });
+      const data = (await res.json()) as IssuedQuote & { error?: string };
+      if (!res.ok) throw new Error(data.error || 'Failed to update finished date.');
+      setQuotes((prev) =>
+        prev.map((row) => (row.id === quote.id ? { ...row, finished_date: data.finished_date } : row))
+      );
+      onNotify('success', `Quote ${quote.quote_number} finished date set to ${data.finished_date}.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to update finished date.');
+    } finally {
+      setFinishedDateSaving(null);
     }
   };
 
@@ -353,6 +392,7 @@ export function IssuedQuotesView({
                       <ArrowUpDown className="h-3 w-3 opacity-70" />
                     </button>
                   </th>
+                  <th className="px-4 py-3 w-32 text-left">Finished Date</th>
                   <th className="px-4 py-3 w-48 text-left">
                     <button
                       type="button"
@@ -385,6 +425,47 @@ export function IssuedQuotesView({
                     </td>
                     <td className="px-4 py-3 text-left font-mono text-xs tabular-nums text-slate-500">
                       {q.quote_date}
+                    </td>
+                    {/* The day the work was done, beside the day the quote was issued. It exists
+                        only while the quote carries Finished, and the seller corrects it in
+                        place: a click turns the date into a picker, and a whole day chosen
+                        writes straight through. */}
+                    <td className="px-4 py-3 text-left font-mono text-xs tabular-nums text-slate-500">
+                      {q.status === 'finished' &&
+                        (finishedDateEditing === q.id && canManage ? (
+                          <input
+                            type="date"
+                            autoFocus
+                            defaultValue={q.finished_date ?? ''}
+                            disabled={finishedDateSaving === q.id}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              // A half-typed date reads as an empty value: only a whole day
+                              // chosen is written, and an unchanged one is not written at all.
+                              if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+                                void handleSaveFinishedDate(q, value);
+                              }
+                            }}
+                            onBlur={() => setFinishedDateEditing(null)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') setFinishedDateEditing(null);
+                            }}
+                            className="ui-input-sm w-auto font-mono"
+                            aria-label={`Finished date of quote ${q.quote_number}`}
+                          />
+                        ) : canManage ? (
+                          <button
+                            type="button"
+                            onClick={() => setFinishedDateEditing(q.id)}
+                            className="cursor-pointer rounded hover:text-slate-800"
+                            title="Change finished date"
+                            aria-label={`Finished date of quote ${q.quote_number}: ${q.finished_date ?? 'none'}. Change finished date`}
+                          >
+                            {q.finished_date ?? '—'}
+                          </button>
+                        ) : (
+                          <span>{q.finished_date ?? '—'}</span>
+                        ))}
                     </td>
                     <td className="px-4 py-3 text-left text-sm font-medium text-slate-900">
                       <span className="block max-w-40 truncate">
@@ -474,7 +555,7 @@ export function IssuedQuotesView({
       </div>
 
       {/* The Status picker, drawn at its button in viewport coordinates so the scrolling
-          table cannot clip it. All three outcomes are listed, the current one marked. */}
+          table cannot clip it. All four outcomes are listed, the current one marked. */}
       {statusMenu && statusMenuQuote && (
         <>
           <div

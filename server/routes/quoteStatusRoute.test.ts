@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { EMPTY_USER_PERMISSIONS } from '../../shared/permissions.ts';
+import { todayIsoDate } from '../../shared/format.ts';
 import { startTestApp } from './testServer.ts';
 
 const { api, login } = await startTestApp({
@@ -182,5 +183,154 @@ describe("an Issued Quote's Status", () => {
 
     const detail = await api(`/quotes/${quote.id}`, { cookie: adminCookie });
     expect(detail.body.quote.status).toBe('pending');
+  });
+
+  it('marks a quote Finished with today as its Finished Date, and takes the date back out when the Status leaves Finished', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const quote = await issueQuote(adminCookie, 'Flashing');
+
+    // The moment the seller records Finished, the work is done as of today.
+    const finished = await api(`/quotes/${quote.id}/status`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { status: 'finished' },
+    });
+    expect(finished.status).toBe(200);
+    expect(finished.body.status).toBe('finished');
+    expect(finished.body.finished_date).toBe(todayIsoDate());
+
+    const detail = await api(`/quotes/${quote.id}`, { cookie: adminCookie });
+    expect(detail.body.quote.finished_date).toBe(todayIsoDate());
+
+    // Any other Status takes the date back out: a quote not Finished has no day the work
+    // was done, and every read agrees.
+    const accepted = await api(`/quotes/${quote.id}/status`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { status: 'accepted' },
+    });
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.finished_date).toBeNull();
+
+    const listed = await api('/quotes', { cookie: adminCookie });
+    const row = listed.body.find((q: { id: number }) => q.id === quote.id);
+    expect(row.status).toBe('accepted');
+    expect(row.finished_date).toBeNull();
+  });
+
+  it('leaves a hand-corrected Finished Date alone when Finished is written twice', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const quote = await issueQuote(adminCookie, 'Trim');
+
+    await api(`/quotes/${quote.id}/status`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { status: 'finished' },
+    });
+    const corrected = await api(`/quotes/${quote.id}/finished-date`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { finished_date: '2026-03-10' },
+    });
+    expect(corrected.status).toBe(200);
+    expect(corrected.body.finished_date).toBe('2026-03-10');
+
+    // Re-marking the quote Finished must not clobber the date the seller corrected by hand.
+    const again = await api(`/quotes/${quote.id}/status`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { status: 'finished' },
+    });
+    expect(again.status).toBe(200);
+    expect(again.body.finished_date).toBe('2026-03-10');
+  });
+
+  it('writes a corrected Finished Date only on a Finished quote, and reads the date strictly', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const quote = await issueQuote(adminCookie, 'Cap');
+
+    // A quote still awaiting an answer has no day the work was done.
+    const notFinished = await api(`/quotes/${quote.id}/finished-date`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { finished_date: '2026-03-10' },
+    });
+    expect(notFinished.status).toBe(400);
+
+    await api(`/quotes/${quote.id}/status`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { status: 'finished' },
+    });
+
+    // A near-miss is refused rather than coerced, and an absent field is not read as today.
+    for (const body of [
+      { finished_date: '10.03.2026' },
+      { finished_date: '2026-02-30' },
+      { finished_date: 'Accepted' },
+      { finished_date: null },
+      { finished_date: 20260310 },
+      {},
+    ]) {
+      const refused = await api(`/quotes/${quote.id}/finished-date`, {
+        method: 'PATCH',
+        cookie: adminCookie,
+        body,
+      });
+      expect(refused.status, `body ${JSON.stringify(body)}`).toBe(400);
+    }
+
+    // The stored date still stands after every refusal.
+    const detail = await api(`/quotes/${quote.id}`, { cookie: adminCookie });
+    expect(detail.body.quote.finished_date).toBe(todayIsoDate());
+
+    const missing = await api('/quotes/999999/finished-date', {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { finished_date: '2026-03-10' },
+    });
+    expect(missing.status).toBe(404);
+
+    const malformed = await api('/quotes/abc/finished-date', {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { finished_date: '2026-03-10' },
+    });
+    expect(malformed.status).toBe(400);
+  });
+
+  it('refuses a Finished Date write from a user who may view the register but not manage it', async () => {
+    const adminCookie = await login('admin', 'admin');
+    const quote = await issueQuote(adminCookie, 'Screen');
+
+    await api(`/quotes/${quote.id}/status`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { status: 'finished' },
+    });
+
+    const created = await api('/admin/users', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: {
+        username: 'viewer2',
+        display_name: 'Viewer Two',
+        password: 'viewer-password-123',
+        role: 'user',
+        permissions: { ...EMPTY_USER_PERMISSIONS, issued_quotes_view: true },
+      },
+    });
+    expect(created.status).toBe(201);
+    const viewerCookie = await login('viewer2', 'viewer-password-123');
+
+    const refused = await api(`/quotes/${quote.id}/finished-date`, {
+      method: 'PATCH',
+      cookie: viewerCookie,
+      body: { finished_date: '2026-03-10' },
+    });
+    expect(refused.status).toBe(403);
+
+    const detail = await api(`/quotes/${quote.id}`, { cookie: adminCookie });
+    expect(detail.body.quote.finished_date).toBe(todayIsoDate());
   });
 });

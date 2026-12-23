@@ -172,9 +172,14 @@ Also called an **Invoice** on the printed document.
 _Avoid_: Order
 
 **Quote Status**:
-The outcome an **Issued Quote** records as the **Customer** answers it: Accepted, Pending, or Declined.
-Stored on the quote and changed in place as the answer arrives, never derived from its snapshotted **Lines**: a quote is issued Pending, and the seller records the answer afterward from the Issued Quotes table. A quote issued before the Status existed reads as Pending, no answer having been recorded for it.
+The outcome an **Issued Quote** records as the **Customer** answers it, and whether the work itself is done: Accepted, Pending, Declined, or Finished.
+Stored on the quote and changed in place as the answer arrives, never derived from its snapshotted **Lines**: a quote is issued Pending, and the seller records the answer afterward from the Issued Quotes table. A quote issued before the Status existed reads as Pending, no answer having been recorded for it. **Finished** says the project itself is done rather than merely answered, and it alone among the four carries a **Finished Date**; any other Status holds none.
 _Avoid_: Done, Rejected, Won, Lost
+
+**Finished Date**:
+The day the work an **Issued Quote** was sold for was actually done, carried only while its **Quote Status** is Finished.
+Written the moment the seller marks the quote Finished — that day, unless corrected — and editable in place from the Issued Quotes table, where it stands beside the quote's own **Date** in a column of its own. A Status that leaves Finished takes the date with it: a quote not Finished has no day the work was done.
+_Avoid_: Completion Date, Close Date, Done Date
 
 **Quote Number**:
 The identifier an **Issued Quote** receives when it is issued: a short random code of five characters from an alphabet that leaves out the ones read alike (no `0`/`O`, no `1`/`I`), checked against every number already issued so a collision never writes. The code is the whole number — no year, no prefix, no sequence — and it never repeats.

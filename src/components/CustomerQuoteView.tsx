@@ -1037,7 +1037,7 @@ export function CustomerQuoteView({
                       }}
                       className="h-3.5 w-3.5 accent-[#084091]"
                     />
-                    <span className="font-semibold">Without quantity and notes</span>
+                    <span className="font-semibold">Empty invoice</span>
                   </label>
 
                   {/* A short rule parts the switch that hides two of the table's

@@ -80,7 +80,7 @@ export function serviceGoodsRowSpans(
 }
 
 /**
- * The columns the footer's `Without quantity and notes` switch turns off, hidden together. The
+ * The columns the footer's `Empty invoice` switch turns off, hidden together. The
  * Quantity column is not among them (ADR-0027): it holds the Charge picker a measure-charged
  * Line is priced from, which the server asks for whether or not the quote records a quantity,
  * so the switch leaves the column standing and the row draws only its picker in it.

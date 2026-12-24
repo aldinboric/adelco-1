@@ -400,7 +400,7 @@ describe('a Service Quote’s document', () => {
   });
 
   it('keeps the range and drops the amount on a quote that records no figure', async () => {
-    // A quote exported `Without quantity and notes` states what is quoted for and no money:
+    // A quote exported as an `Empty invoice` states what is quoted for and no money:
     // the Quantity column is where a Service's work is measured, so it prints the range alone.
     const page = await pageText(
       quote({

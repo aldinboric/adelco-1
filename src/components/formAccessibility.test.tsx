@@ -134,7 +134,7 @@ describe('every field is named by its label', () => {
 
     // The switch that turns the quote's quantity and notes off reads as a checkbox by its name,
     // exactly as the two shares of the Grand Total beside it read as selects.
-    expect(screen.getByLabelText('Without quantity and notes')).toBeInstanceOf(HTMLInputElement);
+    expect(screen.getByLabelText('Empty invoice')).toBeInstanceOf(HTMLInputElement);
     expect(screen.getByLabelText(/Down Payment/)).toBeInstanceOf(HTMLSelectElement);
     expect(screen.getByLabelText(/Senior Discount/)).toBeInstanceOf(HTMLSelectElement);
   });

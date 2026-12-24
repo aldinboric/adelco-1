@@ -1154,7 +1154,7 @@ describe('the Customer Quote screen, priced', () => {
 describe('a quote that records no quantity and no note', () => {
   /** The footer's switch, as the seller flips it. */
   function flipSwitch(): void {
-    fireEvent.click(screen.getByLabelText('Without quantity and notes'));
+    fireEvent.click(screen.getByLabelText('Empty invoice'));
   }
 
   it('turns the Quantity, Notes and Total Price columns off, and leaves the rest of the table standing', () => {
@@ -2387,7 +2387,7 @@ describe('the products a Service carries', () => {
 
     // The export still states why, naming the good and the Service it hangs beneath: with the
     // switch on, Save is the export-only path, and its validation names the good.
-    fireEvent.click(screen.getByLabelText('Without quantity and notes'));
+    fireEvent.click(screen.getByLabelText('Empty invoice'));
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
 
     expect(await screen.findByText(/Line #1: Product "Ribbed Roof Panel":/)).toBeInTheDocument();

@@ -1921,6 +1921,9 @@ describe('a draft quote exported without quantity and notes', () => {
     expect(page).toContain('GRAND TOTAL');
     expect(page).not.toContain('10 lf');
     expect(page).not.toContain('50.00');
+    // The header prints no DRAFT under its title: a quote that records no figure wears no
+    // draft stamp.
+    expect(page).not.toContain('DRAFT');
 
     // Every other column is asked for exactly as it always was.
     const noMaterial = await api('/quotes/draft/export/pdf', {

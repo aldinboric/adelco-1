@@ -439,10 +439,11 @@ export default function App() {
     }
   };
 
-  const handleQuoteIssued = (detail: IssuedQuoteDetail) => {
+  const handleQuoteIssued = () => {
     setDraft(createEmptyDraft());
     setQuotesRefreshSignal((n) => n + 1);
-    setActiveQuoteDetail(detail);
+    // Save returns to a fresh quote. The issued quote's Preview stays available from Issued
+    // Quotes, where the seller opens it deliberately, rather than appearing after every Save.
   };
 
   const handleCopyToNewQuote = async (quoteId: number) => {

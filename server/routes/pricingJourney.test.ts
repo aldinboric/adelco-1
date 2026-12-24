@@ -1714,6 +1714,8 @@ describe('a Service Quote, priced end to end', () => {
     expect(draft).not.toContain('$280.00');
     expect(draft).toContain('GRAND TOTAL:');
     expect(draft).not.toMatch(/GRAND TOTAL:\$/);
+    // No DRAFT under the title either: a quote that prints no figure wears no draft stamp.
+    expect(draft).not.toContain('DRAFT');
   });
 
   it('refuses a count of work that is not a whole one', async () => {
@@ -1842,6 +1844,8 @@ describe('a Service Quote, priced end to end', () => {
     expect(draft).not.toContain('$250.00');
     expect(draft).toContain('GRAND TOTAL:');
     expect(draft).not.toMatch(/GRAND TOTAL:\$/);
+    // The title stands alone: no DRAFT is printed under it.
+    expect(draft).not.toContain('DRAFT');
   });
 
   it('lists the goods a Service carries beneath it, bills the ones in the price, and prints them', async () => {

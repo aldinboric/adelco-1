@@ -501,7 +501,8 @@ export interface QuoteSheet {
 /**
  * Opens a quote document: the page, the header every page carries — its identifier slot holding
  * the Quote Number, the one value the quote is known by, or `DRAFT` where it has none — and the
- * metadata card under the band.
+ * metadata card under the band. A quote exported as an Empty invoice carries no
+ * identifier at all: its title stands alone (see the sheet's header below).
  *
  * Returns the sheet, and where the table it is about to print starts: directly under the card.
  */
@@ -515,8 +516,13 @@ export function openQuoteSheet(quote: QuoteDocumentHeader): { sheet: QuoteSheet;
   const sheet: QuoteSheet = {
     doc,
     // The header every page carries: its identifier slot takes the Quote Number, the one value
-    // the quote is known by — a draft has none and prints `DRAFT` there.
-    header: { title: HEADER_TITLE, identifier: quote.quote_number },
+    // the quote is known by — a draft has none and prints `DRAFT` there. A quote that records
+    // no quantity and no note prints no identifier: the DRAFT a draft wears states a document
+    // on its way to being priced, and this one prints no figure, so the title stands alone.
+    header: {
+      title: HEADER_TITLE,
+      identifier: quote.without_quantity_and_notes === true ? '' : quote.quote_number,
+    },
     footerNote,
     contentBottom: footerNote.contentBottom,
   };

@@ -978,7 +978,11 @@ async function getCompanyLogoSource(): Promise<string | null> {
 interface DocumentHeader {
   /** The document's title, printed as an eyebrow on the right. */
   title: string;
-  /** The header's one authoritative value: the quote number, or the generated date. */
+  /**
+   * The header's one authoritative value: the quote number, or the generated date. Empty when
+   * the document carries none — a quote exported as an Empty invoice — and then the
+   * title stands alone.
+   */
   identifier: string;
 }
 
@@ -1155,19 +1159,27 @@ export async function drawDocumentHeader(
     baseline: 'alphabetic',
   });
 
-  const identifierInk = textInk(documentFonts.mono, header.identifier, documentSizes.identifier);
-  const identifierBaseline =
-    titleBaseline + titleInk.below + lockup.identifierGap + identifierInk.above;
-  doc
-    .font(documentFonts.mono)
-    .fontSize(documentSizes.identifier)
-    .fillColor(documentColours.brandBlue)
-    .text(header.identifier, left, identifierBaseline, {
-      align: 'right',
-      width: right - left,
-      characterSpacing: 0,
-      baseline: 'alphabetic',
-    });
+  // The identifier is set beneath the title's ink, on its own baseline. A header with no
+  // identifier prints the title alone, so nothing is measured or drawn for the empty value.
+  if (header.identifier) {
+    const identifierInk = textInk(
+      documentFonts.mono,
+      header.identifier,
+      documentSizes.identifier
+    );
+    const identifierBaseline =
+      titleBaseline + titleInk.below + lockup.identifierGap + identifierInk.above;
+    doc
+      .font(documentFonts.mono)
+      .fontSize(documentSizes.identifier)
+      .fillColor(documentColours.brandBlue)
+      .text(header.identifier, left, identifierBaseline, {
+        align: 'right',
+        width: right - left,
+        characterSpacing: 0,
+        baseline: 'alphabetic',
+      });
+  }
 
   const ruleY = lockup.top + lockup.ruleOffset;
   doc.save();

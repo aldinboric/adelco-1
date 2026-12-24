@@ -1548,6 +1548,9 @@ describe('a draft quote that records no quantity and no note', () => {
     expect(page).not.toContain('12.5 lf');
     expect(page).not.toContain('North elevation');
     expect(page).not.toContain('75.00');
+    // The header prints no identifier under its title either: no quote number on a document
+    // that records no figure.
+    expect(page).not.toContain('2026-0001');
   });
 
   it('states its bar’s labels and leaves their amounts out, with every other figure as it was', async () => {

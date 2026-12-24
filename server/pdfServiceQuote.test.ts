@@ -423,6 +423,9 @@ describe('a Service Quote’s document', () => {
     // The bar keeps its labels and prints no amounts at all.
     expect(page).toContain('GRAND TOTAL:');
     expect(page).not.toMatch(/GRAND TOTAL:\$/);
+    // The header prints no identifier under its title: the quote number stays off a document
+    // that records no figure.
+    expect(page).not.toContain('2026-0007');
   });
 
   it('draws the goods beneath a Service as one block, a level smaller for each level down', async () => {

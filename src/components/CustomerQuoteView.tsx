@@ -175,10 +175,6 @@ function QuoteKindSelector({
       aria-labelledby="quote-kind-title"
       className="ui-card relative mx-auto max-w-5xl overflow-hidden"
     >
-      <div
-        aria-hidden="true"
-        className="ui-soft-gradient"
-      />
       <div className="relative px-5 py-9 sm:px-8 sm:py-12 lg:px-12">
         <div className="mx-auto max-w-2xl text-center">
           <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#084091]">

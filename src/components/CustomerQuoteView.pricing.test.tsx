@@ -827,37 +827,53 @@ describe('the Customer Quote screen, priced', () => {
     expect(onNotify).toHaveBeenCalledWith('success', 'Quote 2026-0042 issued and saved.');
   });
 
-  it('begins holding no kind, and offers both tables before either is chosen', () => {
+  it('begins with only the kind choice, before any metadata or table', () => {
     // A draft starts with no table at all: the kind is what the seller picks, and until they
     // pick one nothing is being quoted (ADR-0021).
     renderQuote(draft({ kind: null }));
 
-    expect(screen.getByRole('button', { name: /quote products/i })).toBeInstanceOf(
+    expect(
+      screen.getByRole('heading', { name: 'What are you quoting?' })
+    ).toBeInstanceOf(HTMLHeadingElement);
+    expect(screen.getByRole('button', { name: /Product Quote/i })).toBeInstanceOf(
       HTMLButtonElement
     );
-    expect(screen.getByRole('button', { name: /quote services/i })).toBeInstanceOf(
+    expect(screen.getByRole('button', { name: /Service Quote/i })).toBeInstanceOf(
       HTMLButtonElement
     );
+    expect(screen.getByRole('button', { name: /Product Quote/i })).toHaveClass('ui-choice-card');
+    expect(screen.getByRole('button', { name: /Service Quote/i })).toHaveClass('ui-choice-card');
+    expect(
+      screen.getByRole('heading', { name: 'What are you quoting?' }).closest('section')
+    ).toHaveClass('ui-card');
     // Each choice arrives with the rules of its own table, not one paragraph serving neither.
     expect(screen.getByText(/the goods a customer buys/i)).toBeTruthy();
-    expect(screen.getByText(/the charge range that prices it/i)).toBeTruthy();
-    // The one rule both choices sit under is said above them, before the choice is made.
-    expect(screen.getByText(/chosen once/i)).toBeTruthy();
-    // No table is drawn before a choice: the columns are the kind's, and the kind is not chosen.
+    expect(screen.getByText(/Each line: service, charge range/i)).toBeTruthy();
+    // The one rule is neutral guidance, said before the choice rather than after it.
+    expect(screen.getByText(/One quote has one kind/i)).toBeTruthy();
+    // The choice is the whole screen: no quote metadata form and no kind's columns behind it.
+    expect(screen.queryByLabelText(/Customer Name/i)).toBeNull();
+    expect(screen.queryByLabelText(/Customer Address/i)).toBeNull();
+    expect(screen.queryByLabelText(/Seller Name/i)).toBeNull();
+    expect(screen.queryByLabelText('Quote Date')).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();
   });
 
-  it('records the product kind as soon as the seller chooses to quote products', () => {
+  it('records the product kind and reveals the quote form as soon as it is chosen', () => {
     const onChangeDraft = vi.fn();
     renderQuote(draft({ kind: null }), { onChangeDraft });
 
-    fireEvent.click(screen.getByRole('button', { name: /quote products/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Product Quote/i }));
 
     const recorded = onChangeDraft.mock.calls.at(-1)?.[0] as QuoteDraftState;
     expect(recorded.kind).toBe('product');
     expect(recorded.items).toHaveLength(1);
     // Both the draft and its Line carry the kind, so one reading of a row says which arm it is.
     expect(recorded.items[0].kind).toBe('product');
+    expect(screen.getByLabelText(/Customer Name/i)).toBeInstanceOf(HTMLInputElement);
+    expect(screen.getByLabelText(/Customer Name/i).closest('.ui-card')).toHaveClass('ui-toolbar');
+    expect(screen.getByRole('table')).toBeInstanceOf(HTMLTableElement);
+    expect(screen.queryByRole('heading', { name: 'What are you quoting?' })).toBeNull();
   });
 
   it('prices a Line whose Product offers no Colors, without asking for one', () => {
@@ -1530,11 +1546,11 @@ describe('the Customer Quote screen, priced in Each', () => {
     expect(onClearDraftConfirmed).toHaveBeenCalledTimes(1);
   });
 
-  it('records the service kind as soon as the seller chooses to quote services', () => {
+  it('records the service kind as soon as the seller chooses a Service Quote', () => {
     const onChangeDraft = vi.fn();
     renderQuote(draft({ kind: null }), { onChangeDraft });
 
-    fireEvent.click(screen.getByRole('button', { name: /quote services/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Service Quote/i }));
 
     const recorded = onChangeDraft.mock.calls.at(-1)?.[0] as QuoteDraftState;
     expect(recorded.kind).toBe('service');
@@ -1710,7 +1726,7 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     // to choose, and until he chooses it the row waits the way a Product's row waits for a Size.
     renderQuote(draft({ kind: null, items: [] }));
 
-    fireEvent.click(screen.getByRole('button', { name: /Quote services/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Service Quote/i }));
     fireEvent.change(screen.getByLabelText('Service'), { target: { value: '36' } });
 
     const [row] = serviceRows();

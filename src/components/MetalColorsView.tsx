@@ -213,7 +213,7 @@ export function MetalColorsView({
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="ui-card flex flex-wrap items-center justify-between gap-4 px-5 py-3.5">
+      <div className="ui-card ui-toolbar flex flex-wrap items-center justify-between gap-4 px-5 py-3.5">
         <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-500">
           <span className="font-semibold text-slate-800">{colors.length} total colors</span>
           <span className="text-slate-300" aria-hidden="true">·</span>
@@ -242,16 +242,16 @@ export function MetalColorsView({
         {loading ? (
           <TableSkeleton rows={4} rowHeightClass="h-11" cells={['h-4 w-8', 'h-6 w-10', 'h-4 w-48']} />
         ) : colors.length === 0 ? (
-          <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-400">
-              <Plus className="h-5 w-5" />
+          <div className="ui-empty-state">
+            <div aria-hidden="true" className="ui-icon-tile mb-4 h-12 w-12">
+              <Plus className="h-6 w-6" />
             </div>
-            <h3 className="text-sm font-semibold text-slate-900">No colors yet</h3>
-            <p className="mt-1 max-w-sm text-xs text-slate-500">
+            <h3 className="ui-empty-title">No colors yet</h3>
+            <p className="ui-empty-description">
               Add colors with a name and a HEX code to make them selectable on customer quotes.
             </p>
             {canManage && (
-              <button type="button" onClick={openAddModal} className="ui-btn-primary mt-4">
+              <button type="button" onClick={openAddModal} className="ui-btn-primary mt-5">
                 <Plus className="h-3.5 w-3.5" />
                 Add First Color
               </button>
@@ -357,7 +357,7 @@ export function MetalColorsView({
                             <button
                               type="button"
                               onClick={() => openEditModal(color)}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors"
+                              className="ui-btn-small"
                             >
                               <Pencil className="h-3 w-3" />
                               Edit
@@ -365,7 +365,7 @@ export function MetalColorsView({
                             <button
                               type="button"
                               onClick={() => handleToggleAvailability(color)}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors"
+                              className="ui-btn-small"
                             >
                               {unavailable ? (
                                 <>
@@ -382,7 +382,7 @@ export function MetalColorsView({
                             <button
                               type="button"
                               onClick={() => setDeleteTarget(color)}
-                              className="inline-flex cursor-pointer items-center rounded-lg border border-red-200/80 bg-white p-1.5 text-red-600 hover:bg-red-50 transition-colors"
+                              className="ui-btn-icon-danger"
                               title="Delete color"
                               aria-label={`Delete ${color.name}`}
                             >
@@ -408,10 +408,10 @@ export function MetalColorsView({
           aria-modal="true"
           aria-labelledby="color-modal-title"
         >
-          <div className="flex min-h-full items-center justify-center p-4">
+          <div className="ui-modal-center">
             <div className="ui-modal-panel max-w-md">
               <div className="ui-modal-header">
-                <h3 id="color-modal-title" className="text-base font-semibold text-slate-900">
+                <h3 id="color-modal-title" className="ui-modal-title">
                   {editingColor
                     ? `Edit Color #${orderedColors.findIndex((c) => c.id === editingColor.id) + 1}`
                     : 'Add Color'}

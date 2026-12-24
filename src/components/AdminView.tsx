@@ -377,15 +377,15 @@ export function AdminView({
   return (
     <div className="space-y-5">
       {/* Own Administrator Account Security */}
-      <div className="ui-card p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
-          <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#eef4fc] text-[#084091]">
-              <KeyRound className="h-3.5 w-3.5" />
+      <div className="ui-card ui-toolbar p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#084091]/10 pb-4">
+          <div className="flex items-center gap-2.5">
+            <div aria-hidden="true" className="ui-icon-tile h-9 w-9">
+              <KeyRound className="h-4 w-4" />
             </div>
-            <h2 className="text-sm font-bold text-slate-900">My Administrator Credentials</h2>
+            <h2 className="font-display text-base font-bold text-slate-900">My Administrator Credentials</h2>
           </div>
-          <span className="text-xs text-slate-500">
+          <span className="text-xs leading-5 text-slate-500">
             Update your own login username, display name, or password
           </span>
         </div>
@@ -489,7 +489,7 @@ export function AdminView({
       </div>
 
       {/* Users & Permissions Toolbar */}
-      <div className="ui-card flex flex-wrap items-center justify-between gap-4 px-5 py-3.5">
+      <div className="ui-card ui-toolbar flex flex-wrap items-center justify-between gap-4 px-5 py-3.5">
         <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-500">
           <span className="font-semibold text-slate-800">{users.length} total accounts</span>
           <span className="text-slate-300" aria-hidden="true">·</span>
@@ -575,7 +575,7 @@ export function AdminView({
                           <button
                             type="button"
                             onClick={() => openEditModal(u)}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors"
+                            className="ui-btn-small"
                           >
                             <Pencil className="h-3 w-3" />
                             Edit
@@ -583,7 +583,7 @@ export function AdminView({
                           <button
                             type="button"
                             onClick={() => handleToggleActive(u)}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors"
+                            className="ui-btn-small"
                           >
                             {u.is_active ? (
                               <>
@@ -601,7 +601,7 @@ export function AdminView({
                             type="button"
                             disabled={isSelf}
                             onClick={() => setDeleteTarget(u)}
-                            className="inline-flex cursor-pointer items-center rounded-lg border border-red-200/80 bg-white p-1.5 text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
+                            className="ui-btn-icon-danger"
                             title={isSelf ? 'Cannot delete your own active account' : 'Delete user'}
                             aria-label={`Delete ${u.username}`}
                           >
@@ -626,10 +626,10 @@ export function AdminView({
           aria-modal="true"
           aria-labelledby="admin-user-modal-title"
         >
-          <div className="flex min-h-full items-center justify-center p-4">
+          <div className="ui-modal-center">
             <div className="ui-modal-panel max-w-2xl my-6">
               <div className="ui-modal-header">
-                <h3 id="admin-user-modal-title" className="text-base font-semibold text-slate-900">
+                <h3 id="admin-user-modal-title" className="ui-modal-title">
                   {editingUser ? `Edit User @${editingUser.username}` : 'Create User Account'}
                 </h3>
                 <button type="button" onClick={closeModal} className="ui-icon-btn" aria-label="Close">

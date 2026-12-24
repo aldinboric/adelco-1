@@ -38,8 +38,11 @@ const ServicesView = lazy(() =>
 );
 
 const VIEW_FALLBACK = (
-  <div className="flex items-center justify-center py-16 text-xs font-medium text-slate-500">
-    Loading view...
+  <div className="ui-card ui-empty-state min-h-64">
+    <div aria-hidden="true" className="ui-icon-tile mb-4 h-12 w-12">
+      <Layers className="h-6 w-6 animate-pulse" />
+    </div>
+    <p className="ui-empty-description font-medium">Loading view...</p>
   </div>
 );
 import { roleHasPermission, type PermissionKey } from '../shared/permissions.ts';
@@ -490,9 +493,9 @@ export default function App() {
 
   if (authChecking) {
     return (
-      <div className="min-h-screen bg-[var(--color-canvas)] flex items-center justify-center p-6">
+      <div className="ui-auth-screen items-center p-6">
         <div className="flex flex-col items-center gap-3.5 text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+          <div className="ui-icon-tile h-14 w-14 rounded-2xl bg-white p-2.5">
             <img
               src="/assets/logo/Company_logo_1.0__Clean__no_black_shadow__bfc97f74.svg"
               alt="AdelCo Inc."
@@ -518,7 +521,7 @@ export default function App() {
   const userInitial = (currentUser.display_name || currentUser.username || 'U').charAt(0).toUpperCase();
 
   return (
-    <div className="min-h-screen bg-[var(--color-canvas)] text-slate-900 flex">
+    <div className="flex min-h-screen bg-gradient-to-br from-[#f4f6f9] via-[#f4f6f9] to-[#eef4fc]/50 text-slate-900">
       {/* Mobile Sidebar Backdrop */}
       {mobileMenuOpen && (
         <div
@@ -536,7 +539,7 @@ export default function App() {
         {/* Company Brand Lockup */}
         <div className="flex h-16 items-center justify-between border-b border-slate-100 px-5">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#eef4fc] p-1.5 ring-1 ring-[#084091]/10">
+            <div className="ui-icon-tile h-9 w-9 p-1.5">
               <img
                 src="/assets/logo/Company_logo_1.0__Clean__no_black_shadow__bfc97f74.svg"
                 alt="AdelCo Inc. Logo"
@@ -575,15 +578,15 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => requestTabChange(item.id)}
-                className={`group flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[13px] font-semibold whitespace-nowrap transition-all ${
+                className={`group flex w-full cursor-pointer items-center gap-3 whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-[13px] font-semibold transition-all duration-200 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#084091]/20 focus-visible:ring-offset-2 ${
                   active
-                    ? 'bg-[#084091] text-white shadow-sm shadow-[#084091]/20'
-                    : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                    ? 'bg-gradient-to-r from-[#084091] to-[#063273] text-white shadow-md shadow-[#084091]/20'
+                    : 'text-slate-600 hover:bg-[#eef4fc]/70 hover:text-[#084091]'
                 }`}
               >
                 <Icon
                   className={`h-4 w-4 shrink-0 transition-colors ${
-                    active ? 'text-white' : 'text-slate-400 group-hover:text-slate-600'
+                    active ? 'text-white' : 'text-slate-400 group-hover:text-[#084091]'
                   }`}
                 />
                 <span className="truncate">{item.label}</span>
@@ -602,16 +605,16 @@ export default function App() {
                 setMobileMenuOpen(false);
                 setSettingsOpen(true);
               }}
-              className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-[13px] font-medium text-slate-700 hover:bg-slate-100/80 hover:text-slate-900 whitespace-nowrap transition-colors"
+              className="flex w-full cursor-pointer items-center gap-3 whitespace-nowrap rounded-xl px-3 py-2 text-left text-[13px] font-medium text-slate-700 transition-all duration-200 hover:bg-[#eef4fc]/70 hover:text-[#084091] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#084091]/20"
             >
               <DatabaseBackup className="h-4 w-4 shrink-0 text-[#2a6f3b]" />
               <span>{isAdmin ? 'Backup & Settings' : 'Settings'}</span>
             </button>
           )}
 
-          <div className="flex items-center justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/80 p-2.5">
+          <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-[#084091]/10 bg-gradient-to-br from-white to-[#eef4fc]/60 p-2.5 shadow-xs">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#084091]/10 font-display text-xs font-bold text-[#084091]">
+              <div className="ui-icon-tile h-8 w-8 font-display text-xs font-bold">
                 {userInitial}
               </div>
               <div className="min-w-0">
@@ -626,7 +629,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-600 shadow-2xs hover:border-red-200 hover:bg-red-50 hover:text-red-700 transition-colors"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-600 shadow-2xs transition-all duration-200 hover:border-red-200 hover:bg-red-50 hover:text-red-700 hover:shadow-sm focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#084091]/20"
               title="Sign Out"
             >
               <LogOut className="h-3 w-3" />
@@ -638,12 +641,12 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-8 border-b border-slate-200/80 bg-white/90 px-6 backdrop-blur-md">
+        <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-8 border-b border-[#084091]/10 bg-white/85 px-6 shadow-sm shadow-slate-200/40 backdrop-blur-md">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 lg:hidden"
+              className="ui-icon-btn border border-slate-200 text-slate-600 lg:hidden"
               aria-label="Open navigation"
             >
               <Menu className="h-5 w-5" />
@@ -658,9 +661,12 @@ export default function App() {
         <main className="flex-1 p-5 sm:p-6 lg:p-7">
           <div className="mx-auto max-w-[1320px] space-y-5">
             {navItems.length === 0 ? (
-              <div className="ui-card px-6 py-14 text-center">
-                <h2 className="text-sm font-semibold text-slate-900">No Modules Enabled</h2>
-                <p className="mt-1 text-xs text-slate-500">
+              <div className="ui-card ui-empty-state px-6 py-14">
+                <div aria-hidden="true" className="ui-icon-tile mb-4 h-12 w-12">
+                  <Layers className="h-6 w-6" />
+                </div>
+                <h2 className="ui-empty-title">No Modules Enabled</h2>
+                <p className="ui-empty-description">
                   Your account currently has no workspace modules enabled. Contact your administrator to adjust permissions.
                 </p>
               </div>
@@ -804,9 +810,9 @@ export default function App() {
           {toasts.map((t) => (
             <div
               key={t.id}
-              className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-medium shadow-lg backdrop-blur-sm ${
+              className={`flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs font-medium shadow-xl shadow-slate-200/60 backdrop-blur-md ${
                 t.type === 'success'
-                  ? 'border-emerald-200 bg-white/95 text-slate-900'
+                  ? 'border-emerald-200 bg-gradient-to-br from-white/95 to-[#edf6f0]/90 text-slate-900'
                   : 'border-red-200 bg-red-50/95 text-red-800'
               }`}
             >

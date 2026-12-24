@@ -65,10 +65,10 @@ export function ForcePasswordChangeView({ currentUser, onDone }: ForcePasswordCh
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#f4f6f9] via-white to-[#eef4fc] flex flex-col justify-center px-4 py-12">
+    <div className="ui-auth-screen">
       <div className="mx-auto w-full max-w-md">
         <div className="mb-7 flex flex-col items-center text-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-200/80 bg-white p-2.5 shadow-sm">
+          <div className="ui-icon-tile h-16 w-16 rounded-2xl bg-white p-2.5">
             <img
               src="/assets/logo/Company_logo_1.0__Clean__no_black_shadow__bfc97f74.svg"
               alt="AdelCo Inc."
@@ -78,7 +78,7 @@ export function ForcePasswordChangeView({ currentUser, onDone }: ForcePasswordCh
           <h1 className="mt-3.5 text-2xl font-bold tracking-tight text-[#084091]">AdelCo Inc.</h1>
         </div>
 
-        <div className="rounded-2xl border border-amber-200/90 bg-white p-7 shadow-lg shadow-slate-200/60">
+        <div className="ui-card border-amber-200/90 p-7 shadow-lg">
           <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs font-medium text-amber-900">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
             <span>

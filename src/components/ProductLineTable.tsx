@@ -659,7 +659,7 @@ export function ProductLineTable({
                   <button
                     type="button"
                     onClick={() => onRemoveRow(item.rowKey)}
-                    className="inline-flex cursor-pointer items-center rounded-lg border border-red-200/80 bg-white p-1.5 text-red-600 hover:bg-red-50 transition-colors"
+                    className="ui-btn-icon-danger"
                     title="Remove line item"
                     aria-label="Remove line item"
                   >

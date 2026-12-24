@@ -271,7 +271,7 @@ export function IssuedQuotesView({
   return (
     <div className="space-y-4">
       {/* Search & Filter Toolbar */}
-      <div className="ui-card p-4">
+      <div className="ui-card ui-toolbar p-4">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex flex-wrap items-end gap-3 flex-1 min-w-[280px]">
             <div className="w-full sm:w-64">
@@ -351,17 +351,20 @@ export function IssuedQuotesView({
         {loading ? (
           <TableSkeleton rows={3} rowHeightClass="h-11" cells={['h-4 w-24', 'h-4 w-24', 'h-4 w-44']} />
         ) : quotes.length === 0 ? (
-          <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-            <h3 className="text-sm font-semibold text-slate-900">
+          <div className="ui-empty-state">
+            <div aria-hidden="true" className="ui-icon-tile mb-4 h-12 w-12">
+              {hasFilters ? <Search className="h-6 w-6" /> : <FileText className="h-6 w-6" />}
+            </div>
+            <h3 className="ui-empty-title">
               {hasFilters ? 'No matching issued quotes' : 'No issued quotes yet'}
             </h3>
-            <p className="mt-1 max-w-sm text-xs text-slate-500">
+            <p className="ui-empty-description">
               {hasFilters
                 ? 'Try clearing or adjusting your search term and date range.'
                 : 'Build a quote in Customer Quote and click Issue Quote to store an immutable record here.'}
             </p>
             {!hasFilters && canCreateQuote && (
-              <button type="button" onClick={onStartNewQuote} className="ui-btn-primary mt-4">
+              <button type="button" onClick={onStartNewQuote} className="ui-btn-primary mt-5">
                 <Plus className="h-3.5 w-3.5" />
                 Create Customer Quote
               </button>
@@ -517,7 +520,7 @@ export function IssuedQuotesView({
                         <button
                           type="button"
                           onClick={() => handleViewQuote(q.id)}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors"
+                          className="ui-btn-small"
                         >
                           <Eye className="h-3 w-3 text-[#084091]" />
                           View
@@ -533,7 +536,7 @@ export function IssuedQuotesView({
                                 onNotify('error', err instanceof Error ? err.message : 'Export failed.')
                               )
                             }
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap transition-colors"
+                            className="ui-btn-small"
                             title="Export PDF"
                           >
                             <FileText className="h-3 w-3 text-[#084091]" />
@@ -544,7 +547,7 @@ export function IssuedQuotesView({
                           <button
                             type="button"
                             onClick={() => onCopyToNewQuote(q.id)}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#2a6f3b]/40 bg-white px-2.5 py-1.5 text-xs font-medium text-[#2a6f3b] hover:bg-[#2a6f3b] hover:text-white whitespace-nowrap transition-colors"
+                            className="ui-btn-small ui-btn-small-green"
                             title="Copy to new quote using current prices"
                           >
                             <Copy className="h-3 w-3" />
@@ -555,7 +558,7 @@ export function IssuedQuotesView({
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(q)}
-                            className="inline-flex cursor-pointer items-center rounded-lg border border-red-200/80 bg-white p-1.5 text-red-600 hover:bg-red-50 transition-colors"
+                            className="ui-btn-icon-danger"
                             title="Delete issued quote"
                             aria-label={`Delete quote ${q.quote_number}`}
                           >

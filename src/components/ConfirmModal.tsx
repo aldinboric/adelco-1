@@ -35,18 +35,19 @@ export function ConfirmModal({
       aria-modal="true"
       aria-labelledby="confirm-modal-title"
     >
-      <div className="flex min-h-full items-center justify-center p-4">
+      <div className="ui-modal-center">
         <div className="ui-modal-panel max-w-md">
           <div className="ui-modal-header">
             <div className="flex items-center gap-2.5">
               <div
-                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                  tone === 'danger' ? 'bg-red-50 text-red-600' : 'bg-[#eef4fc] text-[#084091]'
+                aria-hidden="true"
+                className={`ui-icon-tile h-9 w-9 ${
+                  tone === 'danger' ? 'border-red-200 bg-red-50 text-red-600' : ''
                 }`}
               >
                 <AlertTriangle className="h-4 w-4" />
               </div>
-              <h3 id="confirm-modal-title" className="text-base font-semibold text-slate-900">
+              <h3 id="confirm-modal-title" className="ui-modal-title">
                 {title}
               </h3>
             </div>

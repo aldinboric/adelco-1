@@ -1,9 +1,13 @@
 import {
   AlertCircle,
+  ArrowRight,
   CheckCircle2,
+  Info,
+  Package,
   Plus,
   RotateCcw,
   Trash2,
+  Wrench,
 } from 'lucide-react';
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { DOWN_PAYMENT_PCTS, formatDownPaymentPct } from '../../shared/downPayment.ts';
@@ -77,10 +81,7 @@ function quotableNow(service: Service): boolean {
   return isQuotableService(service, service.is_available === 1);
 }
 
-/**
- * What the Product table asks of the seller, said once: the empty state offers it beside
- * `Quote products`, and again over the table once the kind is chosen.
- */
+/** What the chosen table asks of the seller, repeated over its empty state. */
 const PRODUCT_TABLE_INSTRUCTIONS =
   'The goods a customer buys. On each line: the product, its material type, size, color and quantity.';
 
@@ -94,44 +95,133 @@ const SERVICE_TABLE_INSTRUCTIONS =
   'The work you do for them. On each line: the service, the charge range that prices it, and the count where its measure asks for one.';
 
 /**
- * The one rule both choices sit under, said above them so it is read before the choice rather
- * than after it: the kind is taken once, and the other table is reached by clearing the draft
- * (ADR-0021).
+ * The one rule both choices sit under, read before the choice rather than after it: the kind is
+ * taken once, and the other table is reached by clearing the draft (ADR-0021). This is guidance,
+ * not an error, so it wears the screen's neutral colors rather than a warning's amber.
  */
-const KIND_TAKEN_ONCE_WARNING =
-  'A quote is one kind, chosen once. To fill the other table, clear the draft and start a new quote.';
+const KIND_TAKEN_ONCE_NOTE =
+  'One quote has one kind. To change it later, Go Back clears the current draft.';
 
-/**
- * One of the two tables the empty state offers: the button that starts it, and the instructions
- * the seller reads before choosing, so the rules arrive with the choice rather than after it.
- */
+/** One large, single-click choice on the screen that starts a Customer Quote. */
 function KindChoice({
   label,
-  instructions,
+  description,
+  details,
+  icon,
   disabled,
   emptyHint,
   onChoose,
 }: {
   label: string;
-  instructions: string;
+  description: string;
+  details: string;
+  icon: ReactNode;
   disabled: boolean;
   emptyHint: string;
   onChoose: () => void;
 }) {
   return (
-    <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-white p-4 text-center">
-      <button
-        type="button"
-        onClick={onChoose}
-        disabled={disabled}
-        className="ui-btn-primary w-fit px-4 py-2 text-sm"
+    <button
+      type="button"
+      onClick={onChoose}
+      disabled={disabled}
+      aria-label={disabled ? `${label}. ${emptyHint}` : `${label}. Start quote`}
+      className="group ui-choice-card"
+    >
+      <span
+        aria-hidden="true"
+        className="ui-icon-tile h-12 w-12"
       >
-        <Plus className="h-4 w-4" />
+        {icon}
+      </span>
+      <span className="mt-5 block font-display text-xl font-bold tracking-tight text-slate-900">
         {label}
-      </button>
-      <p className="mt-3 text-xs leading-relaxed text-slate-500">{instructions}</p>
-      {disabled && <p className="mt-2 text-xs font-medium text-red-600">{emptyHint}</p>}
-    </div>
+      </span>
+      <span className="mt-2 block text-sm leading-6 text-slate-600">{description}</span>
+      <span className="mt-4 block text-xs leading-5 text-slate-500">{details}</span>
+      <span className="mt-auto block pt-6">
+        {disabled ? (
+          <span className="block rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs leading-5 text-slate-500">
+            {emptyHint}
+          </span>
+        ) : (
+          <span className="flex items-center justify-between border-t border-slate-100 pt-4 text-sm font-semibold text-[#084091]">
+            Start quote
+            <ArrowRight
+              aria-hidden="true"
+              className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1"
+            />
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+/** The whole screen before a kind exists: one decision, with no quote form or table behind it. */
+function QuoteKindSelector({
+  productsAvailable,
+  servicesAvailable,
+  onChooseProduct,
+  onChooseService,
+}: {
+  productsAvailable: boolean;
+  servicesAvailable: boolean;
+  onChooseProduct: () => void;
+  onChooseService: () => void;
+}) {
+  return (
+    <section
+      aria-labelledby="quote-kind-title"
+      className="ui-card relative mx-auto max-w-5xl overflow-hidden"
+    >
+      <div
+        aria-hidden="true"
+        className="ui-soft-gradient"
+      />
+      <div className="relative px-5 py-9 sm:px-8 sm:py-12 lg:px-12">
+        <div className="mx-auto max-w-2xl text-center">
+          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#084091]">
+            Start a Customer Quote
+          </p>
+          <h2
+            id="quote-kind-title"
+            className="mt-2 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl"
+          >
+            What are you quoting?
+          </h2>
+          <p className="mt-2 text-sm leading-6 text-slate-500">
+            Choose a kind to add the first line.
+          </p>
+        </div>
+
+        <div className="mx-auto mt-8 grid max-w-4xl gap-5 md:grid-cols-2">
+          <KindChoice
+            label={QUOTE_KIND_WORDS.product}
+            description="The goods a customer buys."
+            details="Each line: product, material type, size, color and quantity."
+            icon={<Package className="h-6 w-6" />}
+            disabled={!productsAvailable}
+            emptyHint="No available products found. Enable or add products in Products first."
+            onChoose={onChooseProduct}
+          />
+          <KindChoice
+            label={QUOTE_KIND_WORDS.service}
+            description="The work you do, with any products used beneath each service."
+            details="Each line: service, charge range, and the count its measure asks for."
+            icon={<Wrench className="h-6 w-6" />}
+            disabled={!servicesAvailable}
+            emptyHint="No service charged in Each is available. Add one in Services first."
+            onChoose={onChooseService}
+          />
+        </div>
+
+        <div className="mx-auto mt-7 flex max-w-2xl items-start justify-center gap-2 text-slate-500">
+          <Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+          <p className="text-center text-xs leading-5">{KIND_TAKEN_ONCE_NOTE}</p>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -1064,10 +1154,24 @@ export function CustomerQuoteView({
         </tfoot>
   );
 
+  // Until the first Line chooses a kind, the choice is the whole screen. The metadata form and
+  // the kind's table appear only after that click, which still records the kind and first Line
+  // together exactly as ADR-0021 requires.
+  if (draft.kind === null && draft.items.length === 0) {
+    return (
+      <QuoteKindSelector
+        productsAvailable={availableProducts.length > 0}
+        servicesAvailable={availableServices.length > 0}
+        onChooseProduct={addProductRow}
+        onChooseService={addServiceRow}
+      />
+    );
+  }
+
   return (
     <div className="space-y-4">
-      {/* Quote Header Metadata Bar */}
-      <div className="ui-card p-5">
+      {/* Quote Header Metadata Bar, shown once the kind has been chosen */}
+      <div className="ui-card ui-toolbar p-5">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div>
@@ -1192,60 +1296,34 @@ export function CustomerQuoteView({
       {/* Working Quote Table */}
       <div className="ui-card overflow-hidden">
         {draft.items.length === 0 ? (
-          <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-            {draft.kind === null ? (
-              <>
-                <h3 className="text-xl font-semibold text-slate-900">Start a Customer Quote</h3>
-                {/* The one rule both choices sit under, above them, so it is read before the
-                    choice is made (ADR-0021). */}
-                <p className="mt-4 max-w-lg rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-800">
-                  {KIND_TAKEN_ONCE_WARNING}
-                </p>
-                <div className="mt-6 grid w-full max-w-3xl gap-4 sm:grid-cols-2">
-                  <KindChoice
-                    label="Quote products"
-                    instructions={PRODUCT_TABLE_INSTRUCTIONS}
-                    disabled={availableProducts.length === 0}
-                    emptyHint="No available products found. Enable or add products in Products first."
-                    onChoose={addProductRow}
-                  />
-                  <KindChoice
-                    label="Quote services"
-                    instructions={SERVICE_TABLE_INSTRUCTIONS}
-                    disabled={availableServices.length === 0}
-                    emptyHint="No service charged in Each is available. Add one in Services first."
-                    onChoose={addServiceRow}
-                  />
-                </div>
-              </>
-            ) : (
-              <>
-                <h3 className="text-xl font-semibold text-slate-900">
-                  {QUOTE_KIND_WORDS[quoteKind]}
-                </h3>
-                <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-slate-500">
-                  {isServiceQuote ? SERVICE_TABLE_INSTRUCTIONS : PRODUCT_TABLE_INSTRUCTIONS}
-                </p>
-                <button
-                  type="button"
-                  onClick={isServiceQuote ? addServiceRow : addProductRow}
-                  disabled={isServiceQuote ? availableServices.length === 0 : availableProducts.length === 0}
-                  className="ui-btn-primary mt-5 px-5 py-2.5 text-sm"
-                >
-                  <Plus className="h-4 w-4" />
-                  {isServiceQuote ? 'Add service' : 'Add product'}
-                </button>
-                {isServiceQuote && availableServices.length === 0 && (
-                  <p className="mt-3 text-xs font-medium text-red-600">
-                    No service charged in Each is available. Add one in Services first.
-                  </p>
-                )}
-                {!isServiceQuote && availableProducts.length === 0 && (
-                  <p className="mt-3 text-xs font-medium text-red-600">
-                    No available products found. Enable or add products in Products first.
-                  </p>
-                )}
-              </>
+          <div className="ui-empty-state">
+            <div aria-hidden="true" className="ui-icon-tile mb-4 h-12 w-12">
+              {isServiceQuote ? <Wrench className="h-6 w-6" /> : <Package className="h-6 w-6" />}
+            </div>
+            <h3 className="ui-empty-title text-xl">
+              {QUOTE_KIND_WORDS[quoteKind]}
+            </h3>
+            <p className="ui-empty-description mt-1.5 max-w-lg text-xs leading-relaxed">
+              {isServiceQuote ? SERVICE_TABLE_INSTRUCTIONS : PRODUCT_TABLE_INSTRUCTIONS}
+            </p>
+            <button
+              type="button"
+              onClick={isServiceQuote ? addServiceRow : addProductRow}
+              disabled={isServiceQuote ? availableServices.length === 0 : availableProducts.length === 0}
+              className="ui-btn-primary mt-5 px-5 py-2.5 text-sm"
+            >
+              <Plus className="h-4 w-4" />
+              {isServiceQuote ? 'Add service' : 'Add product'}
+            </button>
+            {isServiceQuote && availableServices.length === 0 && (
+              <p className="mt-3 text-xs font-medium text-red-600">
+                No service charged in Each is available. Add one in Services first.
+              </p>
+            )}
+            {!isServiceQuote && availableProducts.length === 0 && (
+              <p className="mt-3 text-xs font-medium text-red-600">
+                No available products found. Enable or add products in Products first.
+              </p>
             )}
           </div>
         ) : isServiceQuote ? (
@@ -1574,7 +1652,7 @@ export function CustomerQuoteView({
                         <button
                           type="button"
                           onClick={() => removeRow(item.rowKey)}
-                          className="inline-flex cursor-pointer items-center rounded-lg border border-red-200/80 bg-white p-1.5 text-red-600 hover:bg-red-50 transition-colors"
+                          className="ui-btn-icon-danger"
                           title="Remove line item"
                           aria-label="Remove line item"
                         >
@@ -1603,7 +1681,7 @@ export function CustomerQuoteView({
                 <button
                   type="button"
                   onClick={addServiceRow}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#084091] bg-white px-3.5 py-2 text-xs font-semibold text-[#084091] hover:bg-[#084091] hover:text-white transition-colors"
+                  className="ui-btn-outline-blue"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Add service
@@ -1629,7 +1707,7 @@ export function CustomerQuoteView({
                 <button
                   type="button"
                   onClick={addProductRow}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#084091] bg-white px-3.5 py-2 text-xs font-semibold text-[#084091] hover:bg-[#084091] hover:text-white transition-colors"
+                  className="ui-btn-outline-blue"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Add product

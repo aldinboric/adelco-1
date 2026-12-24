@@ -99,31 +99,73 @@
 
 @layer components {
   .ui-card {
-    @apply rounded-xl border border-slate-200/90 bg-white shadow-xs;
+    @apply rounded-2xl border border-slate-200/90 bg-white shadow-sm shadow-slate-200/60;
+  }
+
+  /* Toolbars and metadata share the quote selector's quiet blue wash without adding markup. */
+  .ui-toolbar {
+    @apply border-[#084091]/10 bg-gradient-to-br from-white via-white to-[#eef4fc]/50;
+  }
+
+  .ui-icon-tile {
+    @apply flex shrink-0 items-center justify-center rounded-xl border border-[#084091]/10 bg-[#eef4fc] text-[#084091] shadow-xs;
+  }
+
+  .ui-empty-state {
+    @apply relative flex flex-col items-center justify-center overflow-hidden bg-gradient-to-b from-[#eef4fc]/65 via-white to-white px-6 py-16 text-center;
+  }
+
+  .ui-empty-title {
+    @apply font-display text-base font-bold tracking-tight text-slate-900;
+  }
+
+  .ui-empty-description {
+    @apply mt-2 max-w-md text-sm leading-6 text-slate-500;
+  }
+
+  /* The large single-choice surface, shared rather than duplicated in component class strings. */
+  .ui-choice-card {
+    @apply flex h-full min-h-72 w-full flex-col rounded-2xl border border-slate-200 bg-white p-6 text-left shadow-xs transition-all duration-200 enabled:cursor-pointer enabled:hover:-translate-y-1 enabled:hover:border-[#084091]/35 enabled:hover:shadow-xl enabled:hover:shadow-slate-200/70 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#084091]/20 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50/80 sm:p-7;
+  }
+
+  .ui-soft-gradient {
+    @apply pointer-events-none absolute inset-x-0 top-0 h-48 bg-gradient-to-b from-[#eef4fc]/90 via-[#eef4fc]/35 to-transparent;
+  }
+
+  .ui-auth-screen {
+    @apply flex min-h-screen flex-col justify-center bg-gradient-to-br from-[#f4f6f9] via-white to-[#eef4fc]/70 px-4 py-12;
   }
 
   .ui-modal-backdrop {
-    @apply fixed inset-0 z-50 overflow-y-auto bg-slate-900/50 backdrop-blur-[2px];
+    @apply fixed inset-0 z-50 overflow-y-auto bg-slate-900/45 backdrop-blur-sm;
   }
 
   .ui-modal-panel {
-    @apply w-full rounded-2xl border border-slate-200/90 bg-white shadow-2xl;
+    @apply w-full rounded-2xl border border-[#084091]/10 bg-white shadow-2xl shadow-slate-900/10;
+  }
+
+  .ui-modal-center {
+    @apply flex min-h-full items-center justify-center p-4;
+  }
+
+  .ui-modal-title {
+    @apply font-display text-base font-bold tracking-tight text-slate-900;
   }
 
   .ui-modal-header {
-    @apply flex items-center justify-between border-b border-slate-200/80 px-6 py-4;
+    @apply flex items-center justify-between rounded-t-2xl border-b border-[#084091]/10 bg-gradient-to-r from-[#eef4fc]/80 via-white to-white px-6 py-5;
   }
 
   .ui-modal-footer {
-    @apply flex items-center justify-end gap-2.5 rounded-b-2xl border-t border-slate-200/80 bg-slate-50/90 px-6 py-3.5;
+    @apply flex items-center justify-end gap-2.5 rounded-b-2xl border-t border-[#084091]/10 bg-gradient-to-r from-slate-50/90 to-[#eef4fc]/45 px-6 py-3.5;
   }
 
   .ui-input {
-    @apply h-10 w-full rounded-lg border border-slate-300/90 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12;
+    @apply h-10 w-full rounded-xl border border-slate-300/90 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 transition-all duration-200 hover:border-slate-400 focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-500;
   }
 
   .ui-input-sm {
-    @apply h-9 w-full rounded-lg border border-slate-300/90 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 transition-colors focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12;
+    @apply h-9 w-full rounded-xl border border-slate-300/90 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 transition-all duration-200 hover:border-slate-400 focus:border-[#084091] focus:outline-none focus:ring-3 focus:ring-[#084091]/12 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-500;
   }
 
   .ui-label {
@@ -131,27 +173,47 @@
   }
 
   .ui-btn-primary {
-    @apply inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#084091] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-[#063273] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 whitespace-nowrap shrink-0;
+    @apply inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#084091] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all duration-200 enabled:hover:bg-[#063273] enabled:hover:shadow-md enabled:hover:shadow-[#084091]/20 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#084091]/20 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500;
   }
 
   .ui-btn-green {
-    @apply inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#2a6f3b] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-[#21572e] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 whitespace-nowrap shrink-0;
+    @apply inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#2a6f3b] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all duration-200 enabled:hover:bg-[#21572e] enabled:hover:shadow-md enabled:hover:shadow-[#2a6f3b]/20 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#084091]/20 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500;
   }
 
   .ui-btn-secondary {
-    @apply inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-300/90 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0;
+    @apply inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-300/90 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition-all duration-200 enabled:hover:border-[#084091]/30 enabled:hover:bg-[#eef4fc]/60 enabled:hover:text-[#084091] enabled:hover:shadow-sm focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#084091]/20 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .ui-btn-danger {
-    @apply inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-red-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-red-300 whitespace-nowrap shrink-0;
+    @apply inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all duration-200 enabled:hover:bg-red-700 enabled:hover:shadow-md enabled:hover:shadow-red-600/20 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#084091]/20 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-red-300;
+  }
+
+  .ui-btn-small {
+    @apply inline-flex shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition-all duration-200 enabled:hover:border-[#084091]/30 enabled:hover:bg-[#eef4fc]/60 enabled:hover:text-[#084091] enabled:hover:shadow-sm focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#084091]/20 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .ui-btn-small-green {
+    @apply border-[#2a6f3b]/40 text-[#2a6f3b] enabled:hover:border-[#2a6f3b] enabled:hover:bg-[#2a6f3b] enabled:hover:text-white enabled:hover:shadow-[#2a6f3b]/20;
+  }
+
+  .ui-btn-outline-blue {
+    @apply inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#084091] bg-white px-3.5 py-2 text-xs font-semibold text-[#084091] shadow-2xs transition-all duration-200 enabled:hover:bg-[#084091] enabled:hover:text-white enabled:hover:shadow-md enabled:hover:shadow-[#084091]/20 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#084091]/20 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .ui-btn-outline-green {
+    @apply inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#2a6f3b] bg-white px-3.5 py-2 text-xs font-semibold text-[#2a6f3b] shadow-2xs transition-all duration-200 enabled:hover:bg-[#2a6f3b] enabled:hover:text-white enabled:hover:shadow-md enabled:hover:shadow-[#2a6f3b]/20 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#084091]/20 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .ui-btn-icon-danger {
+    @apply inline-flex shrink-0 cursor-pointer items-center justify-center rounded-xl border border-red-200/80 bg-white p-1.5 text-red-600 shadow-2xs transition-all duration-200 enabled:hover:border-red-300 enabled:hover:bg-red-50 enabled:hover:shadow-sm focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#084091]/20 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-40;
   }
 
   .ui-icon-btn {
-    @apply inline-flex cursor-pointer items-center justify-center rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-[#084091];
+    @apply inline-flex cursor-pointer items-center justify-center rounded-xl p-1.5 text-slate-400 transition-all duration-200 hover:bg-[#eef4fc] hover:text-[#084091] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#084091]/20 disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .ui-table-head {
-    @apply border-b border-slate-200/80 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500;
+    @apply border-b border-slate-200/80 bg-gradient-to-r from-slate-50/90 via-slate-50/90 to-[#eef4fc]/45 text-[11px] font-semibold uppercase tracking-wider text-slate-500;
   }
 
   /* Thin rules between the columns and rows of a table whose cells read as one grid. One kind

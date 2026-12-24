@@ -224,7 +224,11 @@ describe('the Issued Quotes list, searched twice at once', () => {
 
   it('keeps the skeleton up while the newest read is still out, though a stale one has answered', async () => {
     const { answers } = await drawEmptyView();
-    expect(screen.getByText(/no issued quotes yet/i)).toBeInTheDocument();
+    const emptyTitle = screen.getByText(/no issued quotes yet/i);
+    expect(emptyTitle).toBeInTheDocument();
+    expect(emptyTitle).toHaveClass('ui-empty-title');
+    expect(emptyTitle.parentElement).toHaveClass('ui-empty-state');
+    expect(searchBox().closest('.ui-card')).toHaveClass('ui-toolbar');
 
     await searchJThenJohn();
 

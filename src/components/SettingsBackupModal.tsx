@@ -96,10 +96,10 @@ export function SettingsBackupModal({
         aria-modal="true"
         aria-labelledby="settings-modal-title"
       >
-        <div className="flex min-h-full items-center justify-center p-4">
+        <div className="ui-modal-center">
           <div className="ui-modal-panel max-w-lg">
             <div className="ui-modal-header">
-              <h3 id="settings-modal-title" className="text-base font-semibold text-slate-900">
+              <h3 id="settings-modal-title" className="ui-modal-title">
                 {canManageBackups ? 'Backup, Restore & Settings' : 'Workstation Settings'}
               </h3>
               <button type="button" onClick={onClose} className="ui-icon-btn" aria-label="Close">

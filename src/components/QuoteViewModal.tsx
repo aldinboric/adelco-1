@@ -173,11 +173,11 @@ export function QuoteViewModal({
       aria-modal="true"
       aria-labelledby="quote-modal-title"
     >
-      <div className="flex min-h-full items-center justify-center p-4">
+      <div className="ui-modal-center">
         <div className="ui-modal-panel max-w-4xl">
           {/* Modal Action Bar — sticky so it stays reachable on long quotes */}
-          <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-t-2xl border-b border-slate-200/80 bg-slate-50/95 px-6 py-3.5 backdrop-blur-sm">
-            <h3 id="quote-modal-title" className="text-sm font-semibold text-slate-900">
+          <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-t-2xl border-b border-[#084091]/10 bg-gradient-to-r from-[#eef4fc]/90 via-white/95 to-white/95 px-6 py-4 backdrop-blur-md">
+            <h3 id="quote-modal-title" className="ui-modal-title">
               Issued Quote <span className="font-mono text-[#084091]">{quote.quote_number}</span>
             </h3>
 
@@ -200,7 +200,7 @@ export function QuoteViewModal({
                 <button
                   type="button"
                   onClick={() => onCopyToNewQuote(quote.id)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#2a6f3b] bg-white px-3.5 py-2 text-xs font-semibold text-[#2a6f3b] hover:bg-[#2a6f3b] hover:text-white whitespace-nowrap shrink-0 transition-colors"
+                  className="ui-btn-outline-green"
                 >
                   <Copy className="h-3.5 w-3.5" />
                   Copy to New Quote

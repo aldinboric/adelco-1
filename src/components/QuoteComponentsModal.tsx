@@ -325,11 +325,11 @@ export function QuoteComponentsModal({
 
   return (
     <div className="ui-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="components-title">
-      <div className="flex min-h-full items-center justify-center p-4">
+      <div className="ui-modal-center">
         <div className="ui-modal-panel flex max-h-[85vh] max-w-5xl flex-col overflow-hidden">
           <div className="ui-modal-header shrink-0">
             <div className="min-w-0">
-              <h3 id="components-title" className="text-base font-semibold text-slate-900">
+              <h3 id="components-title" className="ui-modal-title">
                 Components for {productName}
               </h3>
               <p className="mt-0.5 text-[11px] text-slate-500">
@@ -567,7 +567,7 @@ export function QuoteComponentsModal({
                           <button
                             type="button"
                             onClick={() => removeRow(row.key)}
-                            className="inline-flex cursor-pointer items-center rounded-lg border border-red-200/80 bg-white p-1.5 text-red-600 transition-colors hover:bg-red-50"
+                            className="ui-btn-icon-danger"
                             title="Remove this Component"
                             aria-label={`Remove ${name}`}
                           >

@@ -48,11 +48,11 @@ export function LoginView({ onLoginSuccess, sessionNotice }: LoginViewProps) {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#f4f6f9] via-white to-[#eef4fc] flex flex-col justify-center px-4 py-12">
+    <div className="ui-auth-screen">
       <div className="mx-auto w-full max-w-md">
         {/* Brand Header */}
         <div className="mb-7 flex flex-col items-center text-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-200/80 bg-white p-2.5 shadow-sm">
+          <div className="ui-icon-tile h-16 w-16 rounded-2xl bg-white p-2.5">
             <img
               src="/assets/logo/Company_logo_1.0__Clean__no_black_shadow__bfc97f74.svg"
               alt="AdelCo Inc."
@@ -66,7 +66,7 @@ export function LoginView({ onLoginSuccess, sessionNotice }: LoginViewProps) {
         </div>
 
         {/* Sign-In Card */}
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-7 shadow-lg shadow-slate-200/60">
+        <div className="ui-card ui-toolbar p-7 shadow-lg">
           <div className="mb-5 border-b border-slate-100 pb-4">
             <h2 className="text-base font-bold text-slate-900">Sign in to your account</h2>
             <p className="mt-1 text-xs text-slate-500">

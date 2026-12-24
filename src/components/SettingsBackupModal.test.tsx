@@ -53,4 +53,14 @@ describe('SettingsBackupModal', () => {
     expect(screen.queryByText('Restore Backup (.zip)')).not.toBeInTheDocument();
     expect(screen.getByText('Component Nesting')).toBeInTheDocument();
   });
+
+  it('uses the shared modal chrome without changing the accessible name', () => {
+    renderModal(true);
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAccessibleName('Backup, Restore & Settings');
+    expect(dialog.querySelector('.ui-modal-center')).not.toBeNull();
+    expect(dialog.querySelector('.ui-modal-header')).not.toBeNull();
+    expect(screen.getByText('Backup, Restore & Settings')).toHaveClass('ui-modal-title');
+  });
 });

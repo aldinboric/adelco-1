@@ -155,3 +155,43 @@ describe('a Color whose availability is switched', () => {
     expect(within(row).getByText('Used by 12 products')).toBeInTheDocument();
   });
 });
+
+describe('the shared catalog visual language', () => {
+  function renderColors(rows: MetalColor[]) {
+    return render(
+      <MetalColorsView
+        colors={rows}
+        loading={false}
+        canManage
+        canExport={false}
+        onSaved={() => {}}
+        onPatched={() => {}}
+        onRemoved={() => {}}
+        onOrderSaved={() => {}}
+        onNotify={() => {}}
+      />
+    );
+  }
+
+  it('uses the shared toolbar and empty-state primitives', () => {
+    const { container } = renderColors([]);
+
+    expect(container.querySelector('.ui-card.ui-toolbar')).not.toBeNull();
+    expect(container.querySelector('.ui-empty-state .ui-icon-tile')).not.toBeNull();
+    expect(screen.getByText('No colors yet')).toHaveClass('ui-empty-title');
+    expect(screen.getByText(/Add colors with a name and a HEX code/)).toHaveClass(
+      'ui-empty-description'
+    );
+  });
+
+  it('uses the shared small actions without changing their accessible names', () => {
+    renderColors(colors);
+
+    const editButtons = screen.getAllByRole('button', { name: 'Edit' });
+    expect(editButtons).toHaveLength(2);
+    expect(editButtons[0]).toHaveClass('ui-btn-small');
+    expect(screen.getByRole('button', { name: 'Delete Charcoal Slate' })).toHaveClass(
+      'ui-btn-icon-danger'
+    );
+  });
+});

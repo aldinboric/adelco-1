@@ -285,3 +285,15 @@ input[type='number'] {
   -moz-appearance: textfield;
   appearance: textfield;
 }
+
+/* iOS Safari sizes a date input to its intrinsic content width and lets it overflow the
+   box holding it even at width:100% — on an iPhone the Quote Date control renders wider
+   than its field and spills past the card's content edge. Stripping the native appearance
+   makes the control obey the box it is given, as the number inputs above do; the value
+   still reads in the locale's format and the native picker still opens on tap. */
+input[type='date'] {
+  -webkit-appearance: none;
+  appearance: none;
+  min-width: 0;
+  max-width: 100%;
+}

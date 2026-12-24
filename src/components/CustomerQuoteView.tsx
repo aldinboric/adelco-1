@@ -1169,7 +1169,12 @@ export function CustomerQuoteView({
       {/* Quote Header Metadata Bar, shown once the kind has been chosen */}
       <div className="ui-card ui-toolbar p-5">
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {/* The fields claim the full row below xl so the buttons wrap beneath them: a
+              flex-1 grid has a zero flex-basis, which never forces a wrap, so without the
+              floor the buttons beside it squeezed the fields to ~30px on a phone (and to
+              ~100px on a 1024px laptop, where the sidebar narrows the card). From xl up
+              there is room for both on one row, as before. */}
+          <div className="grid min-w-full flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:min-w-0">
             <div>
               <label className="ui-label" htmlFor="quote-customer-name">
                 Customer Name
@@ -1227,7 +1232,10 @@ export function CustomerQuoteView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          {/* ml-auto keeps the buttons on the right edge when they wrap onto their own row
+              below the fields; on the one row from xl up the flex-1 grid already fills the
+              space, so the auto margin changes nothing there. */}
+          <div className="ml-auto flex flex-wrap items-center gap-2.5">
             {/* The kind is taken once, in the empty state below, and is not changed from here:
                 Go Back is the one way back to that empty state, so the button stands whenever
                 the draft holds anything to clear — its rows, or the kind alone (ADR-0021). */}

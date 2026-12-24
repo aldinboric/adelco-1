@@ -290,6 +290,10 @@ export function IssuedQuotesView({
               </div>
             </div>
 
+            {/* The date inputs take a fixed width, never w-auto: under the global appearance:none
+            rule in index.css an empty date input's intrinsic content width collapses on
+            mobile WebKit, so a w-auto field shrinks to its padding — a cramped empty
+            sliver with no dd. mm. gggg hint. w-40 reads whole on desktop and mobile. */}
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                 Date From
@@ -298,7 +302,7 @@ export function IssuedQuotesView({
                 type="date"
                 value={dateFrom}
                 onChange={(e) => setDateFrom(e.target.value)}
-                className="ui-input-sm w-auto font-mono"
+                className="ui-input-sm w-40 font-mono"
               />
             </div>
 
@@ -310,7 +314,7 @@ export function IssuedQuotesView({
                 type="date"
                 value={dateTo}
                 onChange={(e) => setDateTo(e.target.value)}
-                className="ui-input-sm w-auto font-mono"
+                className="ui-input-sm w-40 font-mono"
               />
             </div>
 
@@ -468,7 +472,7 @@ export function IssuedQuotesView({
                             onKeyDown={(e) => {
                               if (e.key === 'Escape') setFinishedDateEditing(null);
                             }}
-                            className="ui-input-sm w-auto font-mono"
+                            className="ui-input-sm w-40 font-mono"
                             aria-label={`Completed date of quote ${q.quote_number}`}
                           />
                         ) : canManage ? (

@@ -315,6 +315,34 @@ describe('a Service Quote’s document', () => {
     expect(blank).not.toContain('$250.00');
   });
 
+  it('states no price line where the amount is $0.00, on a Line and on the goods beneath it', async () => {
+    // A Service Line whose amount is $0.00 and a good carried at $0.00 print no rate: the
+    // ($0.00/ea) and ($0.00/lf) lines are left off rather than stated empty, while the rows
+    // priced beside them keep the price lines they were sold with.
+    const page = await pageText(
+      quote({
+        items: [
+          serviceLine({ service_price_cents: 0, line_total_cents: 0 }),
+          good({
+            product_name: 'Free Fascia',
+            product_price_per_lf_cents: 0,
+            line_total_cents: 0,
+          }),
+          serviceLine({ product_name: 'Gutter Cleaning', service_price_cents: 25_000 }),
+          good({ product_name: 'Priced Fascia' }),
+        ],
+      })
+    );
+    expect(page).not.toContain('($0.00');
+    expect(page).toContain('($250.00/ea)');
+    expect(page).toContain('($5.00/lf)');
+    // The rows themselves still print, with their names.
+    expect(page).toContain('Wall Washing');
+    expect(page).toContain('Free Fascia');
+    expect(page).toContain('Gutter Cleaning');
+    expect(page).toContain('Priced Fascia');
+  });
+
   it('numbers its Services, counts them, and sums the amounts it states', async () => {
     // Two washings at $250.00 and one gutter cleaning at $300.00: the quote bills
     // $500.00 + $300.00 by hand, and states the three Each the two rows were done in.
@@ -332,7 +360,8 @@ describe('a Service Quote’s document', () => {
       })
     );
 
-    expect(page).toContain('2 item(s)');
+    expect(page).toContain('2 service(s)');
+    expect(page).toContain('0 item(s)');
     expect(page).toContain('3 ea');
     // The second row is numbered for it: each Service is a Line of its own.
     expect(page).toContain('1Wall Washing');
@@ -627,9 +656,11 @@ describe('a Service Quote’s document', () => {
     expect(partTile, 'the part’s tile').toBeDefined();
     expect(goodTile!.x).toBeCloseTo(serviceTile!.x, 2);
     expect(partTile!.x).toBeCloseTo(serviceTile!.x, 2);
-    // The bar counts the one Service, and still states the footage and pieces supplied under
-    // it — 120 lf of fascia beside the work, never added to the Each it was done in.
-    expect(page).toContain('1 item(s)');
+    // The bar counts the one Service and the two goods beneath it, and still states the footage
+    // and pieces supplied under it — 120 lf of fascia beside the work, never added to the Each
+    // it was done in.
+    expect(page).toContain('1 service(s)');
+    expect(page).toContain('2 item(s)');
     expect(page.match(/12 lf · 6 pcs · 1 ea/) ?? '').toBeTruthy();
     // Both goods came inside the amount, so both say `incl.` — the third level is printed with
     // the same word as the second, and neither charges a figure of its own.
@@ -1435,8 +1466,9 @@ describe('a Service Quote’s document', () => {
     expect(page).toContain('3 – 4 wh');
     expect(page).toContain('Labor');
     expect(page).toContain('$680.00');
-    // The bar counts the one Service, and no measure: a crew is not an amount of work.
-    expect(page).toContain('1 item(s)');
+    // The bar counts the one Service and no goods, and no measure: a crew is not an amount of work.
+    expect(page).toContain('1 service(s)');
+    expect(page).toContain('0 item(s)');
     expect(page).not.toContain('2 ea');
     expect(page).toContain('GRAND TOTAL:$680.00');
   });

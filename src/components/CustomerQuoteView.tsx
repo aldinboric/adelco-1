@@ -649,6 +649,20 @@ export function CustomerQuoteView({
   const quantityTotals = emptyInvoice
     ? ''
     : formatQuantityTotals(footerQuantityLines(footerRows));
+  // The bar's count, for a Service Quote: the Services themselves, and the goods beneath them —
+  // every Product a Line carries plus the Components supplied under each, matching the page's
+  // count of the rows standing below the first level. A Product Quote keeps its own count of
+  // Lines, Components not among them.
+  const serviceCount = isServiceQuote ? serviceLines.length : 0;
+  const goodsCount = isServiceQuote
+    ? serviceLines.reduce(
+        (sum, line) =>
+          sum +
+          (line.products ?? []).length +
+          (line.products ?? []).reduce((s, good) => s + (good.components ?? []).length, 0),
+        0
+      )
+    : 0;
   // A row whose Service is gone closes the door it would send a broken Line through. A row that
   // has simply not picked the Charge that prices it is left to the sentence the button gives: a
   // Charge nobody has chosen yet is not marked in red, exactly as a Size nobody has chosen yet is
@@ -1118,7 +1132,15 @@ export function CustomerQuoteView({
                   />
 
                   <div className="flex items-center gap-2 text-xs text-slate-500">
-                    <span>{draft.items.length} item(s)</span>
+                    {isServiceQuote ? (
+                      <>
+                        <span>{serviceCount} service(s)</span>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span>{goodsCount} item(s)</span>
+                      </>
+                    ) : (
+                      <span>{draft.items.length} item(s)</span>
+                    )}
                     {quantityTotals && (
                       <>
                         <span className="text-slate-300" aria-hidden="true">·</span>

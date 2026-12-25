@@ -664,11 +664,15 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   /**
    * A Line's Price as the document states it: one figure, read per the Unit its Product is
    * sold in, so a piece count is never priced by the foot (ADR-0011). A Fixed Price Line has
-   * no suffix, since a flat amount is not per anything. The cell's fitting and the page read
+   * no suffix, since a flat amount is not per anything. A Line priced at $0.00 states no price
+   * line at all — a good given away prints its name and its figures, never a zero rate. Null
+   * where the line is left off rather than stated empty; the cell's fitting and the page read
    * the same string.
    */
-  const pricePerUnitText = (it: ExportQuotePayload['items'][number]): string =>
-    `(${formatCAD(it.product_price_per_lf_cents)}${priceWords(it.unit).suffix})`;
+  const pricePerUnitText = (it: ExportQuotePayload['items'][number]): string | null =>
+    it.product_price_per_lf_cents === 0
+      ? null
+      : `(${formatCAD(it.product_price_per_lf_cents)}${priceWords(it.unit).suffix})`;
 
   /**
    * The lines a Line's Product cell sets beside its thumbnail, and a Color cell beside its
@@ -678,16 +682,15 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
   const productLines = (it: ExportQuotePayload['items'][number]): DocumentCell[] => {
     // The Size prints beside the Material Type in the same line, not on its own.
     const detailLine = formatMaterialSizeLine(it.material_type, it);
+    const price = pricePerUnitText(it);
     return [
       { text: it.product_name, font: documentFonts.bodyBold, size: documentSizes.quoteLineName },
       ...(detailLine
         ? [{ text: detailLine, font: documentFonts.body, size: documentSizes.quoteLineDetail }]
         : []),
-      {
-        text: pricePerUnitText(it),
-        font: documentFonts.body,
-        size: documentSizes.quoteLineDetail,
-      },
+      ...(price
+        ? [{ text: price, font: documentFonts.body, size: documentSizes.quoteLineDetail }]
+        : []),
     ];
   };
   /**
@@ -1078,8 +1081,8 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     });
 
     // Col 1: Product — the thumbnail, then the name with the Size beside the Material Type
-    // and the per-lf price beneath it. The tile and its three lines are one block: on the
-    // column's shared left edge, and centred in the row band.
+    // and the per-lf price beneath it where the Line carries one. The tile and its lines are
+    // one block: on the column's shared left edge, and centred in the row band.
     const detailLine = formatMaterialSizeLine(item.material_type, item);
     const prodPriceText = pricePerUnitText(item);
     drawThumbnail(doc, prodCell.tileX, y + (rowH - thumbnail.height) / 2, imageBuffers[i]);
@@ -1093,8 +1096,11 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
     );
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail);
     const detailH = detailLine ? measureCellHeight(doc, detailLine, { width: prodTextW }) : 0;
-    const prodPriceH = measureCellHeight(doc, prodPriceText, { width: prodTextW });
-    const prodStackH = prodNameH + (detailLine ? 3 + detailH : 0) + 3 + prodPriceH;
+    const prodPriceH = prodPriceText
+      ? measureCellHeight(doc, prodPriceText, { width: prodTextW })
+      : 0;
+    const prodStackH =
+      prodNameH + (detailLine ? 3 + detailH : 0) + (prodPriceText ? 3 + prodPriceH : 0);
     let prodCursorY = y + Math.max(3, (rowH - prodStackH) / 2);
 
     doc.font(documentFonts.bodyBold).fontSize(documentSizes.quoteLineName).fillColor(documentColours.textDark);
@@ -1115,8 +1121,10 @@ export async function buildSingleQuotePdf(quote: ExportQuotePayload): Promise<Bu
       });
       prodCursorY += detailH + 3;
     }
-    doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail).fillColor(documentColours.textMuted);
-    doc.text(prodPriceText, prodTextX, prodCursorY, { width: prodTextW, align: 'center' });
+    if (prodPriceText) {
+      doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail).fillColor(documentColours.textMuted);
+      doc.text(prodPriceText, prodTextX, prodCursorY, { width: prodTextW, align: 'center' });
+    }
 
     // Col 2: Color — the swatch and the name with any surcharge it was sold with beneath it,
     // one block on the column's shared left edge and centred in the row band, as the Product

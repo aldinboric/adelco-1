@@ -604,3 +604,110 @@ describe('the Issued Quote window, priced in Each', () => {
     expect(screen.queryByRole('button', { name: /copy to new quote/i })).toBeNull();
   });
 });
+
+describe('the Issued Quote window, a zero price', () => {
+  /** The window's columns, left to right, as the head of its table states them. */
+  function columnTitles(): string[] {
+    return Array.from(document.querySelectorAll('thead th')).map((cell) => cell.textContent ?? '');
+  }
+
+  /** The cells of the row whose name reads `name`, one per column. */
+  function cellsOf(name: string): string[] {
+    const row = screen.getByText(name).closest('tr')!;
+    return Array.from(row.querySelectorAll('td')).map((cell) => cell.textContent ?? '');
+  }
+
+  it('states no Price on a Product or Component priced at $0.00, and keeps a priced row its own', () => {
+    const free = archived({
+      product_name: 'Free Fascia',
+      combined_price_per_lf_cents: 0,
+      quantity: 12,
+      line_total_cents: 0,
+    });
+    const freePart = archived({
+      product_name: 'Free Brackets',
+      combined_price_per_lf_cents: 0,
+      unit: 'qty',
+      quantity: 4,
+      line_total_cents: 0,
+      parent_item_id: free.id,
+      in_total: 0,
+    });
+    const paid = archived({
+      product_name: 'Paid Fascia',
+      combined_price_per_lf_cents: 700,
+      quantity: 12,
+      line_total_cents: 8_400,
+    });
+    renderQuote({
+      quote: { ...issuedQuote().quote, total_cents: 8_400 },
+      items: [free, freePart, paid],
+    });
+
+    const priceCol = columnTitles().indexOf('Price');
+    const totalCol = columnTitles().indexOf('Total Price');
+
+    // A zero-priced row states no rate: the Price cell stands empty, never a $0.00 — the same
+    // rule the document keeps when it leaves the price line off the Product cell.
+    expect(cellsOf('Free Fascia')[priceCol]).toBe('');
+    expect(cellsOf('Free Brackets')[priceCol]).toBe('');
+    // A priced row keeps its Price.
+    expect(cellsOf('Paid Fascia')[priceCol]).toBe('$7.00');
+    // The rows still print, and the free Line's own total still answers in its column.
+    expect(cellsOf('Free Fascia')[totalCol]).toBe('$0.00');
+    expect(cellsOf('Paid Fascia')[totalCol]).toBe('$84.00');
+  });
+
+  it('states no price line under a $0.00 Service or good, and keeps a priced one its own', () => {
+    const freeService = archived({
+      kind: 'service',
+      product_name: 'Free Wash',
+      service_price_cents: 0,
+      unit: 'ea',
+      quantity: 1,
+      line_total_cents: 0,
+    });
+    const freeGood = archived({
+      product_name: 'Free Fascia',
+      parent_item_id: freeService.id,
+      product_price_per_lf_cents: 0,
+      unit: 'lf',
+      quantity: 12,
+      in_total: 0,
+      line_total_cents: 0,
+    });
+    const paidService = archived({
+      kind: 'service',
+      product_name: 'Paid Wash',
+      service_price_cents: 25_000,
+      unit: 'ea',
+      quantity: 1,
+      line_total_cents: 25_000,
+    });
+    const paidGood = archived({
+      product_name: 'Paid Fascia',
+      parent_item_id: paidService.id,
+      product_price_per_lf_cents: 500,
+      unit: 'lf',
+      quantity: 12,
+      in_total: 0,
+      line_total_cents: 6_000,
+    });
+    renderQuote({
+      quote: { ...issuedQuote().quote, total_cents: 25_000 },
+      items: [freeService, freeGood, paidService, paidGood],
+    });
+
+    const freeServiceRow = screen.getByText('Free Wash').closest('tr')!;
+    const freeGoodRow = screen.getByText('Free Fascia').closest('tr')!;
+    const paidServiceRow = screen.getByText('Paid Wash').closest('tr')!;
+    const paidGoodRow = screen.getByText('Paid Fascia').closest('tr')!;
+
+    // No zero rate is stated anywhere: not under the Service's name, not under the good's.
+    expect(freeServiceRow.textContent).not.toContain('($0.00');
+    expect(freeGoodRow.textContent).not.toContain('($0.00');
+    // The priced rows keep the price lines they were sold with.
+    expect(within(paidServiceRow).getByText('($250.00/ea)')).toBeInTheDocument();
+    expect(within(paidGoodRow).getByText('($5.00/lf)')).toBeInTheDocument();
+  });
+});

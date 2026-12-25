@@ -1818,7 +1818,8 @@ describe('a Service Quote, priced end to end', () => {
     expect(printed).toContain('$1,250.00');
     expect(printed).toContain('2 ea');
     expect(printed).toContain('Front wall, two storeys');
-    expect(printed).toContain('2 item(s)');
+    expect(printed).toContain('2 service(s)');
+    expect(printed).toContain('0 item(s)');
     expect(printed).toContain('3 ea');
     expect(totalsPrinted(printed)).toEqual(['GRAND TOTAL:$1,750.00']);
 
@@ -1967,11 +1968,11 @@ describe('a Service Quote, priced end to end', () => {
     expect(printed).toContain('$60.00');
     expect(totalsPrinted(printed)).toEqual(['GRAND TOTAL:$782.00']);
 
-    // The totals bar above the Grand Total counts the goods and their Components beside the Each
-    // the work was done in: 12 lf + 12 lf of fascia and 6 pcs + 6 pcs of brackets, read from the
-    // archive the route just wrote. A crew's 2 wh is a composition of the work and no amount of
-    // it, so the bar never names one (ADR-0022).
-    expect(printed).toContain('2 item(s)  ·  24 lf · 12 pcs · 1 ea');
+    // The totals bar above the Grand Total counts the Services and the goods beneath them, then
+    // the goods and their Components beside the Each the work was done in: 12 lf + 12 lf of
+    // fascia and 6 pcs + 6 pcs of brackets, read from the archive the route just wrote. A crew's
+    // 2 wh is a composition of the work and no amount of it, so the bar never names one (ADR-0022).
+    expect(printed).toContain('2 service(s)  ·  4 item(s)  ·  24 lf · 12 pcs · 1 ea');
 
     // The draft prints the same block, from the same payload the form sends.
     const draft = await draftPdfText({
@@ -1993,7 +1994,7 @@ describe('a Service Quote, priced end to end', () => {
     expect(totalsPrinted(draft)).toEqual(['GRAND TOTAL:$532.00']);
     // The draft bar reads the same way from the same form: the crew lends it no measure, and the
     // good and its Component keep their own.
-    expect(draft).toContain('1 item(s)  ·  12 lf · 6 pcs');
+    expect(draft).toContain('1 service(s)  ·  2 item(s)  ·  12 lf · 6 pcs');
   });
 
   it('refuses a good the catalog cannot sell, and a part charged beneath a good that is not', async () => {

@@ -234,8 +234,10 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
   // block under the Service it belongs to, so it can never read as a Line of its own.
   const rowNumbers: Array<string | null> = [];
   let serviceNumber = 0;
+  let goodsNumber = 0;
   for (const item of quote.items) {
     if (isNested(item)) {
+      goodsNumber += 1;
       rowNumbers.push(null);
     } else {
       serviceNumber += 1;
@@ -339,13 +341,14 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
    * `($340.00/wh)` — and printed under its Type only where the row's quantity multiplies the
    * amount: a count of work in Each, a crew in Worker-hour. A Line by the foot or the square
    * foot bills its picked Charge whole, with no count to multiply, so it prints no price line;
-   * and an Empty invoice prints none either (ADR-0027). Null where the line is
+   * and an Empty invoice prints none either (ADR-0027). A Line whose amount is $0.00 states no
+   * price line too — a zero rate is left off rather than printed. Null where the line is
    * left off rather than stated empty.
    */
   const servicePriceText = (item: ExportServiceQuoteItem): string | null => {
     if (emptyInvoice || serviceLineCountKind(item.unit) === 'none') return null;
     const cents = item.service_price_cents;
-    return cents === null || cents === undefined
+    return cents === null || cents === undefined || cents === 0
       ? null
       : `(${formatCAD(cents)}${priceWords(item.unit).suffix})`;
   };
@@ -402,11 +405,11 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
   /**
    * A nested good's Price per Unit, written as a Product Quote writes a Line's beside its name —
    * `($5.00/lf)`, with no suffix at all on a Fixed Price good. Null where the row carries no
-   * price, so the line is left off rather than stated empty.
+   * price or a $0.00 one, so the line is left off rather than stated empty.
    */
   const nestedPriceText = (item: ExportServiceQuoteItem): string | null => {
     const cents = item.product_price_per_lf_cents;
-    return cents === null || cents === undefined
+    return cents === null || cents === undefined || cents === 0
       ? null
       : `(${formatCAD(cents)}${priceWords(item.unit).suffix})`;
   };
@@ -1093,11 +1096,16 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     }
   }
 
-  // The bar closes the table: it counts the Services, and the measures every row was billed in —
-  // never added across those measures, and read from the same rule the screen's footer reads.
+  // The bar closes the table: it counts the Services and the goods beneath them (Products and
+  // their Components), and the measures every row was billed in — never added across those
+  // measures, and read from the same rule the screen's footer reads.
   const unitTotalsText = emptyInvoice ? '' : formatQuantityTotals(footerQuantityLines(quote.items));
   const bar: DocumentTotalsBar = {
-    summary: [`${serviceNumber} item(s)`, unitTotalsText].filter(Boolean).join('  ·  '),
+    summary: [
+      `${serviceNumber} service(s)`,
+      `${goodsNumber} item(s)`,
+      unitTotalsText,
+    ].filter(Boolean).join('  ·  '),
     lines: barLines,
   };
   return closeQuoteSheet(sheet, bar, { top: y, amountRight: totalsRight });

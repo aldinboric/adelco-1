@@ -301,11 +301,11 @@ function oneSentence(text: string): string {
 }
 
 /**
- * The bar's own sentence out of a footer or a page: from the item count to the Grand Total,
+ * The bar's own sentence out of a footer or a page: from the Service count to the Grand Total,
  * which is the one label both surfaces state after it.
  */
 function barFrom(text: string, grandTotalLabel: string): string {
-  const from = text.search(/\d+\s*item\(s\)/);
+  const from = text.search(/\d+\s*service\(s\)/);
   if (from === -1) return '';
   const to = text.indexOf(grandTotalLabel, from);
   return oneSentence(text.slice(from, to === -1 ? undefined : to));
@@ -351,7 +351,7 @@ async function pageBar(fixture: Fixture): Promise<string> {
   // page takes the bar with it.
   const page = printedText(pdf)
     .flat()
-    .find((line) => line.includes('item(s)'));
+    .find((line) => line.includes('service(s)'));
   return barFrom(page ?? '', 'GRAND TOTAL');
 }
 
@@ -360,11 +360,12 @@ describe('the totals bar, under the table and on the page', () => {
     expect(screenBar(garden)).toBe(await pageBar(garden));
   });
 
-  it('counts the goods and their Components beside the Each, each in its own measure', async () => {
-    // Worked by hand from the payload: three washes, ten feet of fascia and four brackets. The
-    // three read side by side, never added into one figure, and the fascia counts in the bar
-    // although its cost sits inside the Service's amount.
-    const bar = '1 item(s) · 10 lf · 4 pcs · 3 ea';
+  it('counts the Services and the goods beneath them, each in its own measure', async () => {
+    // Worked by hand from the payload: one Service, the fascia and the brackets beneath it, then
+    // ten feet of fascia, four brackets and three washes. The counts and the measures read side
+    // by side, never added into one figure, and the fascia counts in the bar although its cost
+    // sits inside the Service's amount.
+    const bar = '1 service(s) · 2 item(s) · 10 lf · 4 pcs · 3 ea';
     expect(screenBar(garden)).toBe(bar);
     expect(await pageBar(garden)).toBe(bar);
   });
@@ -386,7 +387,7 @@ describe('the totals bar, under the table and on the page', () => {
       },
     };
 
-    const bar = '1 item(s) · 10 lf · 4 pcs';
+    const bar = '1 service(s) · 2 item(s) · 10 lf · 4 pcs';
     const screen = screenBar(crew);
     expect(screen).toBe(await pageBar(crew));
     expect(screen).toBe(bar);

@@ -626,6 +626,36 @@ describe('the Customer Quote / Invoice', () => {
     expect(page).not.toContain('15 pcs');
   });
 
+  it('states no price line on a Line priced at $0.00, and keeps a priced Line its own', async () => {
+    // A good given away prints its name and its figures, never a zero rate: the ($0.00/lf)
+    // line is left off the Product cell rather than stated empty, while the Line beside it
+    // keeps the price it was sold at. The free Line's own total still answers in the Total
+    // Price column — only the per-unit rate under the name is left off.
+    const pdf = await buildSingleQuotePdf(
+      quote({
+        items: [
+          item(0, { product_price_per_lf_cents: 0, line_total_cents: 0 }),
+          item(1, {
+            quantity: 3,
+            unit: 'qty',
+            product_price_per_lf_cents: 320,
+            line_total_cents: 960,
+          }),
+        ],
+        total_cents: 960,
+      })
+    );
+    const page = printedText(pdf).join('\n');
+    expect(page).toContain('Product 1');
+    expect(page).toContain('Product 2');
+    expect(page).not.toContain('($0.00');
+    expect(page).toContain('($3.20/pc)');
+    // The free Line still bills its row: its $0.00 total stands in the Total Price column,
+    // and the bar closes on the priced Line's figure alone.
+    expect(page).toContain('$0.00');
+    expect(page).toContain('GRAND TOTAL:$9.60');
+  });
+
   it("counts a Component's own quantity in the bar, in the Unit the part bills in", async () => {
     // The bar reads the lines the way the quote's own footer does (shared/quoteFooter): a part
     // is supplied like any other, so its pieces stand beside the Product's feet rather than

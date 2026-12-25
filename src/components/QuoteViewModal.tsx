@@ -29,13 +29,14 @@ const scaledFontSize = (basePx: number, level: 1 | 2) => ({
  * A Service Line's Price per Unit as the document prints it (ADR-0028) — `($250.00/ea)`,
  * `($340.00/wh)` — stated under the Service's name only where the Line's count multiplies its
  * amount: a count of work in Each, a crew in Worker-hour. A measure-charged Line bills its
- * picked Charge whole, with no count to multiply, so it states no price line; and a row whose
- * archive entry carries no per-unit amount states none either.
+ * picked Charge whole, with no count to multiply, so it states no price line; a row whose
+ * archive entry carries no per-unit amount states none either; and a Line whose amount is
+ * $0.00 states none too — a zero rate is left off rather than printed.
  */
 function servicePriceLine(item: IssuedQuoteItem): string | null {
   if (serviceLineCountKind(item.unit) === 'none') return null;
   const cents = item.service_price_cents;
-  return cents === null || cents === undefined
+  return cents === null || cents === undefined || cents === 0
     ? null
     : `(${formatCAD(cents)}${priceWords(item.unit).suffix})`;
 }
@@ -75,8 +76,9 @@ function ArchivedNestedRow({
   const { item, detailLine } = row;
   const colorName = item.color_name?.trim() ?? '';
   const priceCents: number | null | undefined = item.product_price_per_lf_cents;
+  // A good priced at $0.00 states no price line: the zero rate is left off rather than printed.
   const priceLine =
-    priceCents === null || priceCents === undefined
+    priceCents === null || priceCents === undefined || priceCents === 0
       ? null
       : `(${formatCAD(priceCents)}${priceWords(item.unit).suffix})`;
   const quantityText =
@@ -465,8 +467,12 @@ export function QuoteViewModal({
                           <span className="text-slate-800">{item.color_name}</span>
                         </div>
                       </td>
+                      {/* A Line priced at $0.00 states no Price: the cell stands empty rather
+                          than printing a zero rate, as the document leaves the price line off. */}
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
-                        {formatCAD(item.combined_price_per_lf_cents)}
+                        {item.combined_price_per_lf_cents === 0
+                          ? ''
+                          : formatCAD(item.combined_price_per_lf_cents)}
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
                         {formatLineQuantity(item.quantity, item.unit)}
@@ -519,8 +525,12 @@ export function QuoteViewModal({
                             <span className="text-xs text-slate-800">{component.color_name}</span>
                           </div>
                         </td>
+                        {/* A Component priced at $0.00 states no Price either: the cell stands
+                            empty, the same rule its Product's row keeps. */}
                         <td className="px-4 py-2 text-right font-mono text-xs tabular-nums text-slate-900">
-                          {formatCAD(component.combined_price_per_lf_cents)}
+                          {component.combined_price_per_lf_cents === 0
+                            ? ''
+                            : formatCAD(component.combined_price_per_lf_cents)}
                         </td>
                         <td className="px-4 py-2 text-right font-mono text-xs tabular-nums text-slate-900">
                           {formatLineQuantity(component.quantity, component.unit)}

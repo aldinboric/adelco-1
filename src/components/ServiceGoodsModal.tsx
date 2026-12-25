@@ -174,7 +174,7 @@ export function ServiceGoodsModal({
   const handleConfirm = () => {
     for (let index = 0; index < rows.length; index++) {
       const row = rows[index];
-      const refusal = productRowRefusal(row, { withoutQuantityAndNotes: !showsMoneyColumns });
+      const refusal = productRowRefusal(row, { emptyInvoice: !showsMoneyColumns });
       if (refusal !== null) {
         const name = row.product?.name ?? row.item.fallbackProductName;
         setError(

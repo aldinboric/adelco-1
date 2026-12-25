@@ -278,7 +278,7 @@ function draft(over: Partial<QuoteDraftState> = {}): QuoteDraftState {
     quote_date: '2026-03-15',
     down_payment_pct: null,
     senior_discount_pct: null,
-    without_quantity_and_notes: false,
+    empty_invoice: false,
     items: [],
     copiedFromQuoteNumber: null,
     ...over,
@@ -1008,11 +1008,11 @@ describe('the Customer Quote screen, priced', () => {
     expect(tableColumns(filling.container)).toEqual({ head: 8, body: 8, foot: 8 });
     cleanup();
 
-    // A quote that records no quantity drops the three columns the switch turns off, and the
+    // An Empty invoice drops the three columns the switch turns off, and the
     // footer covers the seven that remain whether the rows have reached pricing or not.
     const quiet = renderQuote(
       draft({
-        without_quantity_and_notes: true,
+        empty_invoice: true,
         items: [line({ rowKey: 'a', quantity_input: '10' })],
       })
     );
@@ -1021,7 +1021,7 @@ describe('the Customer Quote screen, priced', () => {
 
     const quietFilling = renderQuote(
       draft({
-        without_quantity_and_notes: true,
+        empty_invoice: true,
         items: [line({ rowKey: 'a', product_id: null, material_type: '', color_id: null })],
       })
     );
@@ -1151,7 +1151,7 @@ describe('the Customer Quote screen, priced', () => {
   });
 });
 
-describe('a quote that records no quantity and no note', () => {
+describe('an Empty invoice', () => {
   /** The footer's switch, as the seller flips it. */
   function flipSwitch(): void {
     fireEvent.click(screen.getByLabelText('Empty invoice'));
@@ -1184,7 +1184,7 @@ describe('a quote that records no quantity and no note', () => {
     // Components and the remove button — with the footer's spans still covering exactly those
     // seven.
     expect(onChangeDraft).toHaveBeenLastCalledWith(
-      expect.objectContaining({ without_quantity_and_notes: true })
+      expect.objectContaining({ empty_invoice: true })
     );
     expect(tableColumns(container)).toEqual({ head: 7, body: 7, foot: 7 });
     expect(screen.queryByText('Quantity')).toBeNull();
@@ -1201,7 +1201,7 @@ describe('a quote that records no quantity and no note', () => {
     expect(footerText(container)).not.toContain('$');
   });
 
-  it('exports the document with no quantity and no note, whatever the rows still hold', async () => {
+  it('exports an Empty invoice document, whatever the rows still hold', async () => {
     // jsdom has no object URLs of its own; the download itself is not what this test reads.
     URL.createObjectURL = vi.fn(() => 'blob:quote');
     URL.revokeObjectURL = vi.fn();
@@ -1211,7 +1211,7 @@ describe('a quote that records no quantity and no note', () => {
 
     renderQuote(
       draft({
-        without_quantity_and_notes: true,
+        empty_invoice: true,
         down_payment_pct: 40,
         items: [
           line({
@@ -1238,7 +1238,7 @@ describe('a quote that records no quantity and no note', () => {
       seller_name: null,
       down_payment_pct: 40,
       senior_discount_pct: null,
-      without_quantity_and_notes: true,
+      empty_invoice: true,
       items: [
         {
           kind: 'product',
@@ -1283,7 +1283,7 @@ describe('a quote that records no quantity and no note', () => {
     renderQuote(
       draft({
         kind: 'service',
-        without_quantity_and_notes: true,
+        empty_invoice: true,
         items: [serviceLine({ rowKey: 'a', quantity_input: '2' })],
       }),
       { onQuoteIssued, onNotify }
@@ -1302,7 +1302,7 @@ describe('a quote that records no quantity and no note', () => {
       seller_name: null,
       down_payment_pct: null,
       senior_discount_pct: null,
-      without_quantity_and_notes: true,
+      empty_invoice: true,
       items: [
         {
           kind: 'service',
@@ -1320,7 +1320,7 @@ describe('a quote that records no quantity and no note', () => {
 
   it('keeps Save open with the switch on, as the export-only path', () => {
     renderQuote(
-      draft({ without_quantity_and_notes: true, items: [line({ rowKey: 'a', quantity_input: '10' })] })
+      draft({ empty_invoice: true, items: [line({ rowKey: 'a', quantity_input: '10' })] })
     );
 
     // An issued Line is one that bills, so the switch turns Save into an export-only path
@@ -1331,7 +1331,7 @@ describe('a quote that records no quantity and no note', () => {
   it('asks for every other column before exporting', () => {
     renderQuote(
       draft({
-        without_quantity_and_notes: true,
+        empty_invoice: true,
         items: [line({ rowKey: 'a', material_type: '', quantity_input: '' })],
       })
     );
@@ -1558,11 +1558,11 @@ describe('the Customer Quote screen, priced in Each', () => {
     expect(recorded.items[0].kind).toBe('service');
   });
 
-  it('keeps the Type read, and leaves the Quantity column without a count when the quote records no figures', () => {
+  it('keeps the Type read, and leaves the Quantity column without a count for an Empty invoice', () => {
     const { container } = renderQuote(
       draft({
         kind: 'service',
-        without_quantity_and_notes: true,
+        empty_invoice: true,
         items: [serviceLine({ rowKey: 'a', quantity_input: '2' })],
       })
     );
@@ -1609,9 +1609,19 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     const [row] = serviceRows();
     // Two workers on the 3 – 4 wh Charge at $340.00 owe $680.00 by hand, and the Quantity
     // column's picker says which Charge bought that figure — by its range alone, with no
-    // amount beside it (ADR-0027).
+    // amount beside it (ADR-0027). Where the crew multiplies the Charge's amount, the row
+    // states that amount per unit beside the Service's name — `($340.00/wh)` — using the same
+    // per-unit amount the document prints beneath its name (ADR-0028).
     expect(row.textContent).toContain('3 – 4 wh');
-    expect(row.textContent).not.toContain('$340.00');
+    expect(row.textContent).toContain('($340.00/wh)');
+    // The price sits beside the Service's name in the one flex line, as the Products table
+    // places a Product's price beside its name — not on a line of its own beneath it.
+    expect(within(row).getByText('($340.00/wh)').parentElement).toBe(
+      within(row).getByText('Crew Time').parentElement
+    );
+    const quantityCell = within(row).getByLabelText('Charge range').closest('td')!;
+    expect(quantityCell.textContent).toContain('3 – 4 wh');
+    expect(quantityCell.textContent).not.toContain('$340.00');
     expect(serviceLineTotal(row)).toContain('$680.00');
     expect(footerText(container)).toContain('$680.00');
     // The Type says what the amount already contains, and the crew is drawn as a crew beneath
@@ -1767,11 +1777,11 @@ describe('the Customer Quote screen, priced by a Charge', () => {
     expect(apiFetchMock).not.toHaveBeenCalled();
   });
 
-  it('keeps the range and drops the amount when the quote records no figures', () => {
+  it('keeps the range and drops the amount for an Empty invoice', () => {
     const { container } = renderQuote(
       draft({
         kind: 'service',
-        without_quantity_and_notes: true,
+        empty_invoice: true,
         items: [
           serviceLine({ rowKey: 'a', service_id: 35, ceiling_qty: 1500, quantity_input: '' }),
         ],
@@ -1824,11 +1834,15 @@ describe('a Copied Service Quote', () => {
 
     const [row] = serviceRows();
     // Two workers on the amount the quote carries: $800.00 by hand, and the range it was sold
-    // at — stated alone, marked as the one the catalog no longer holds, with the carried
-    // amount never written beside it (ADR-0027).
+    // at — stated alone in the Quantity column, marked as the one the catalog no longer holds,
+    // with no amount beside it (ADR-0027). The carried amount itself prints beside the
+    // Service's name as the Price per Unit, using the same figure the issued document prints
+    // from the archive (ADR-0028).
     expect(row.textContent).toContain('3 – 4 wh');
     expect(row.textContent).toContain('(no longer held)');
-    expect(row.textContent).not.toContain('$400.00');
+    expect(row.textContent).toContain('($400.00/wh)');
+    const quantityCell = within(row).getByLabelText('Charge range').closest('td')!;
+    expect(quantityCell.textContent).not.toContain('$400.00');
     expect(serviceLineTotal(row)).toContain('$800.00');
     expect(footerText(container)).toContain('$800.00');
     expect(
@@ -1844,6 +1858,7 @@ describe('a Copied Service Quote', () => {
     const [settled] = serviceRows();
     expect(settled.textContent).toContain('3 – 4 wh');
     expect(settled.textContent).not.toContain('$400.00');
+    expect(settled.textContent).toContain('($340.00/wh)');
     expect(serviceLineTotal(settled)).toContain('$680.00');
     expect(
       screen.queryByText('The catalog no longer holds this charge - please pick another.')

@@ -228,7 +228,7 @@ function draftOf(fixture: Fixture) {
     quote_date: '2026-03-15',
     down_payment_pct: null,
     senior_discount_pct: null,
-    without_quantity_and_notes: false,
+    empty_invoice: false,
     copiedFromQuoteNumber: null,
     items: [
       {

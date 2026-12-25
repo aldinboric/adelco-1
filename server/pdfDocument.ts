@@ -1333,12 +1333,17 @@ export function drawComponentBlock(
  * three levels and so take three heights. Whatever the rows are, the block is one piece: the
  * rows inside it belong to the row above, not to the table's columns.
  *
+ * `skipAccent` leaves the brand rule undrawn, for a caller that paints the accent per row
+ * instead — the Service Quote's document, whose rows step the accent lighter at each level
+ * down (`nestedLevelAccent`), the way the screen's border opacities step them.
+ *
  * Returns the height it took, so the caller advances past it.
  */
 export function drawNestedBlock(
   doc: PDFKit.PDFDocument,
   topY: number,
-  height: number
+  height: number,
+  options?: { skipAccent?: boolean }
 ): number {
   if (height === 0) return 0;
 
@@ -1348,9 +1353,11 @@ export function drawNestedBlock(
 
   doc.save();
   doc.rect(left, topY, contentWidth(), height).fill(documentColours.componentTint);
-  doc
-    .rect(left, topY, documentComponentBlock.accentWidth, height)
-    .fill(documentColours.brandBlue);
+  if (!options?.skipAccent) {
+    doc
+      .rect(left, topY, documentComponentBlock.accentWidth, height)
+      .fill(documentColours.brandBlue);
+  }
   // The frame's sides and the rule that closes the block, stroked as one joined path so the
   // corners meet in the right angles the rest of the table keeps.
   doc
@@ -1387,6 +1394,30 @@ export function drawNestedRowTint(
 
   doc.save();
   doc.rect(left, topY, right - left, height).fill(tint);
+  doc.restore();
+}
+
+/**
+ * The segment of the block's left accent one nested row wears, in the colour its level calls
+ * for: a Component's segment painted lighter than the Product row it belongs to, so the two
+ * levels part cleanly down the block's edge — the same relationship the screen sets with the
+ * brand-blue border at a lighter opacity on a Component's row than on a Product's. It
+ * covers the accent's own width on the page's left margin, and the caller paints it per row
+ * after opening the block with `skipAccent`, so each row's segment meets the next at the row's
+ * boundary rather than running as one unbroken strip.
+ */
+export function drawNestedRowAccent(
+  doc: PDFKit.PDFDocument,
+  topY: number,
+  height: number,
+  colour: string
+): void {
+  if (height === 0) return;
+
+  doc.save();
+  doc
+    .rect(documentPage.margin, topY, documentComponentBlock.accentWidth, height)
+    .fill(colour);
   doc.restore();
 }
 

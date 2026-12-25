@@ -11,6 +11,8 @@ import {
   documentFonts,
   documentNestedLevels,
   fontDirectory,
+  nestedLevelAccent,
+  nestedLevelAccentLighten,
   nestedLevelInk,
   nestedLevelInkLighten,
   nestedLevelTint,
@@ -156,10 +158,29 @@ describe('the nested levels’ lightening steps', () => {
     expect(nestedLevelInk(documentColours.textDark, 2)).toBe('#333A4A');
   });
 
+  it('steps the left accent lighter at each level down, as the screen’s border opacities do', () => {
+    // The screen sets the brand-blue border at 35% opacity on a Product's row and 20% on a
+    // Component's; lightening toward white by the complementary fraction is the same blend.
+    expect(nestedLevelAccentLighten(0)).toBe(0);
+    expect(nestedLevelAccentLighten(1)).toBe(documentNestedLevels.accentLighten[1]);
+    expect(nestedLevelAccentLighten(2)).toBe(documentNestedLevels.accentLighten[2]);
+    // The brand blue #084091 lightened 65% toward white, channel by channel, by hand:
+    // 8 + 247·0.65 = 168.55 → 169 (A9), 64 + 191·0.65 = 188.15 → 188 (BC),
+    // 145 + 110·0.65 = 216.5 → 217 (D9).
+    expect(nestedLevelAccent(1)).toBe('#A9BCD9');
+    // And 80% toward white: 8 + 247·0.8 = 205.6 → 206 (CE), 64 + 191·0.8 = 216.8 → 217 (D9),
+    // 145 + 110·0.8 = 233 (E9).
+    expect(nestedLevelAccent(2)).toBe('#CED9E9');
+    // The Component's segment is lighter than the Product row it belongs to.
+    expect(nestedLevelAccent(2)).not.toBe(nestedLevelAccent(1));
+  });
+
   it('clamps a level deeper than the block carries to the deepest one declared', () => {
     expect(nestedLevelTintLighten(9)).toBe(nestedLevelTintLighten(2));
     expect(nestedLevelInkLighten(9)).toBe(nestedLevelInkLighten(2));
+    expect(nestedLevelAccentLighten(9)).toBe(nestedLevelAccentLighten(2));
     expect(nestedLevelTint(9)).toBe(nestedLevelTint(2));
+    expect(nestedLevelAccent(9)).toBe(nestedLevelAccent(2));
     expect(nestedLevelInk(documentColours.textDark, 9)).toBe(
       nestedLevelInk(documentColours.textDark, 2)
     );

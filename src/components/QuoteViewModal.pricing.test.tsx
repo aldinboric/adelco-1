@@ -381,7 +381,7 @@ describe('the Issued Quote window, priced in Each', () => {
     };
   }
 
-  it('reads back the name, Type, quantity and note it was sold with, and no Price beside them', () => {
+  it('reads back the name, Type, quantity and note it was sold with, and its Price per Unit beneath the name', () => {
     renderQuote(issuedServiceQuote());
 
     const headers = Array.from(document.querySelectorAll('thead th')).map(
@@ -401,11 +401,20 @@ describe('the Issued Quote window, priced in Each', () => {
     expect(within(once).getByText('1 ea')).toBeInTheDocument();
     expect(within(once).getByText('Front wall, two storeys')).toBeInTheDocument();
     expect(within(once).getByText('$250.00')).toBeInTheDocument();
-    // The unit Price is not stated anywhere on the row: the amount answers to Total Price
-    // alone (ADR-0027).
-    expect(within(once).queryByText('$250.00/ea')).toBeNull();
+    expect(within(once).getByText('All-inclusive')).toHaveClass('text-[11px]', 'font-normal');
+    expect(within(once).getByText('1 ea')).toHaveClass('font-mono', 'tabular-nums');
+    expect(within(once).getByText('Front wall, two storeys')).toHaveClass('text-xs');
+    expect(within(once).getByText('$250.00')).toHaveClass('font-mono', 'tabular-nums');
+    // Where the count multiplies the Price, the row states the Price per Unit beneath the
+    // Service's name — the same line the document prints (ADR-0028) — while the billed figure
+    // still answers to Total Price alone, with no amount beside the count (ADR-0027).
+    const priceLine = within(once).getByText('($250.00/ea)');
+    expect(priceLine).toHaveClass('text-[11px]', 'font-normal', 'text-slate-500');
+    const quantityCell = within(once).getByText('1 ea').closest('td')!;
+    expect(quantityCell.textContent).not.toContain('$250.00');
 
     expect(within(twice).getByText('2 ea')).toBeInTheDocument();
+    expect(within(twice).getByText('($250.00/ea)')).toBeInTheDocument();
     expect(within(twice).getByText('$500.00')).toBeInTheDocument();
     // A Line nobody wrote a note on states the dash, not an empty cell.
     expect(within(twice).getByText('—')).toBeInTheDocument();
@@ -477,6 +486,7 @@ describe('the Issued Quote window, priced in Each', () => {
       material_type: 'Aluminum',
       color_name: 'Charcoal Slate',
       color_hex: '#36414C',
+      product_price_per_lf_cents: 500,
       unit: 'lf',
       quantity: 12,
       in_total: 0,
@@ -488,6 +498,7 @@ describe('the Issued Quote window, priced in Each', () => {
       material_type: 'Steel',
       color_name: 'Charcoal Slate',
       color_hex: '#36414C',
+      product_price_per_lf_cents: 125,
       unit: 'qty',
       quantity: 6,
       in_total: 1,
@@ -522,9 +533,62 @@ describe('the Issued Quote window, priced in Each', () => {
     expect(fasciaRow.compareDocumentPosition(bracketRow)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING
     );
-    // Each level is set smaller than the one above it, and no level carries a column of its own.
-    expect(fasciaRow.textContent).toContain('Aluminum');
-    expect(fasciaRow.textContent).toContain('12 lf');
+    // No gray grid or row separators: only the left-edge Product and Component accents remain.
+    const table = screen.getByRole('table');
+    expect(table).not.toHaveClass('ui-table-grid');
+    expect(table.querySelector('thead tr')).toHaveClass('border-b-0');
+    expect(serviceRow).toHaveClass('bg-white', 'hover:bg-slate-50/60');
+    expect(fasciaRow).toHaveClass('bg-white');
+    expect(fasciaRow).not.toHaveClass('text-[0.9em]');
+    expect(fasciaRow).not.toHaveClass('ui-table-subrow');
+    expect(bracketRow).toHaveClass('bg-slate-50/60');
+    expect(bracketRow).not.toHaveClass('text-[0.8em]');
+    expect(bracketRow).not.toHaveClass('ui-table-subrow');
+    expect(bracketRow.querySelector('td')).toHaveClass('py-1.5');
+    const fasciaCells = Array.from(fasciaRow.querySelectorAll('td'));
+    expect(fasciaCells).toHaveLength(5); // Preview, Service + Type, Quantity, Notes, Total Price.
+    expect(fasciaCells[0]).toHaveClass('border-l-[3px]', 'border-l-[#084091]/35');
+    expect(fasciaCells[1]).toHaveAttribute('colspan', '2');
+    expect(fasciaCells[1]).not.toHaveClass('border-l-[3px]');
+    expect(fasciaCells[2]).toHaveTextContent('12 lf');
+    expect(fasciaCells[3]).toBeEmptyDOMElement();
+    expect(fasciaCells[4]).toHaveTextContent('$60.00');
+    const bracketCells = Array.from(bracketRow.querySelectorAll('td'));
+    expect(bracketCells[0]).toHaveClass('border-l-[3px]', 'border-l-[#084091]/20');
+    expect(bracketCells[1]).not.toHaveClass('border-l-[3px]');
+
+    // Products View supplies the base roles; the PDF supplies only the nested 90%/80% scale.
+    expect(table).toHaveClass('text-sm');
+    const serviceName = within(serviceRow).getByText('Wall Washing');
+    expect(serviceName).toHaveClass('font-medium', 'text-slate-900');
+    expect(serviceName.style.fontSize).toBe('');
+    const productName = within(fasciaRow).getByText('Fascia').parentElement!;
+    expect(productName).toHaveClass('font-medium', 'text-slate-900');
+    expect(productName.style.fontSize).toBe('12.6px');
+    const componentName = within(bracketRow).getByText('Brackets').parentElement!;
+    expect(componentName).toHaveClass('font-medium', 'text-slate-900');
+    expect(componentName.style.fontSize).toBe('11.2px');
+    expect(within(fasciaRow).getByText('Aluminum').style.fontSize).toBe('9.9px');
+    expect(within(bracketRow).getByText('Steel').style.fontSize).toBe('8.8px');
+    expect(within(fasciaRow).getByText('($5.00/lf)').style.fontSize).toBe('12.6px');
+    expect(within(bracketRow).getByText('($1.25/pc)').style.fontSize).toBe('11.2px');
+    expect(within(fasciaRow).getByText('$60.00').style.fontSize).toBe('12.6px');
+    expect(within(bracketRow).getByText('$12.00').style.fontSize).toBe('11.2px');
+
+    // Icons share the Service's Preview column and names share its Service-column left edge.
+    const servicePreview = serviceRow.querySelector('td')!;
+    expect(servicePreview).toHaveClass('px-4');
+    expect(servicePreview.querySelector('[aria-label="Wall Washing"]')).not.toBeNull();
+    expect(fasciaCells[0]).toHaveClass('pl-[13px]', 'pr-4');
+    expect(bracketCells[0]).toHaveClass('pl-[13px]', 'pr-4');
+    expect(fasciaCells[0].querySelector('[aria-label="Fascia"]')).not.toBeNull();
+    expect(bracketCells[0].querySelector('[aria-label="Brackets"]')).not.toBeNull();
+    expect(fasciaCells[1]).toHaveClass('px-4');
+    expect(fasciaCells[1]).not.toHaveClass('pl-6');
+    expect(bracketCells[1]).not.toHaveClass('pl-12');
+    expect(fasciaCells[1].querySelector('[aria-label="Fascia"]')).toBeNull();
+    expect(bracketCells[1].querySelector('[aria-label="Brackets"]')).toBeNull();
+    expect(fasciaRow.textContent).toContain('Fascia · Charcoal Slate');
     // The fascia came inside the amount above it, so its figure is drawn grey; the brackets were
     // charged, so theirs is drawn in the green the Grand Total is written in.
     expect(within(fasciaRow).getByText('$60.00').className).toContain('text-slate-400');

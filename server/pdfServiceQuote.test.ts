@@ -25,6 +25,7 @@ import {
   nestedLevelInk,
   nestedLevelScale,
   nestedLevelTint,
+  nestedLevelAccent,
   nestedRowHeight,
 } from '../shared/documentStyle.ts';
 import { createDocument, finishDocument } from './pdfDocument.ts';
@@ -163,8 +164,10 @@ describe('a Service Quote’s document', () => {
 
     expect(page).toContain('Wall Washing');
     expect(page).toContain('All-inclusive');
-    // The count of work, and no unit Price anywhere: the amount answers to Total Price alone
-    // (ADR-0027).
+    // The count of work, and no amount beside it: the line's billed figure answers to Total
+    // Price alone (ADR-0027). This payload carries no per-unit price, so no price line prints
+    // either — where one is carried on an Each or Worker-hour Line, it prints under the
+    // Service's name, not beside the count (ADR-0028).
     expect(page).toContain('1 ea');
     expect(page).not.toContain('/ea');
     expect(page).toContain('GRAND TOTAL:$250.00');
@@ -198,6 +201,118 @@ describe('a Service Quote’s document', () => {
     expect(type.family).toBe(documentFonts.body);
     expect(type.size).toBeCloseTo(documentSizes.quoteLineDetail, 2);
     expect(type.ink).toBe(documentColours.brandBlue);
+  });
+
+  it('prints an Each Line’s Price per Unit under its Type, in a good’s price-line face', async () => {
+    // A washing at $250.00 the piece, done once: the Service column states the name, the Type,
+    // and beneath them the Price per Unit `($250.00/ea)` — the line a good prints under its
+    // spec, in the same body face, detail size and muted ink. The count stays in the Quantity
+    // column with no amount beside it, and the billed figure answers to Total Price alone
+    // (ADR-0028, amending ADR-0027).
+    const pdf = await buildServiceQuotePdf(
+      quote({ items: [serviceLine({ service_price_cents: 25_000 })] })
+    );
+    const runs = textRuns(pdf).flat();
+    const name = runs.find((run) => run.text === 'Wall Washing')!;
+    const type = runs.find((run) => run.text === 'All-inclusive')!;
+    const price = runs.find((run) => run.text === '($250.00/ea)');
+
+    expect(price, 'the Price per Unit under the Type').toBeDefined();
+    // Beneath the Type, one reading down the Service column — y reads from the page's bottom.
+    expect(price!.y).toBeLessThan(type.y);
+    expect(type.y).toBeLessThan(name.y);
+    // The same face, size and ink a good's price line wears.
+    expect(price!.family).toBe(documentFonts.body);
+    expect(price!.size).toBeCloseTo(documentSizes.quoteLineDetail, 2);
+    expect(price!.ink).toBe(documentColours.textMuted);
+    // The count and the billed figure stand where they always have.
+    const page = printedText(pdf).join('\n');
+    expect(page).toContain('1 ea');
+    expect(page).toContain('GRAND TOTAL:$250.00');
+  });
+
+  it('prints a Worker-hour Line’s Charge amount per unit under its Type', async () => {
+    // A Labor Service whose picked Charge bills $340.00 a worker, two workers on the job:
+    // $680.00 by hand. The Service column states `($340.00/wh)` under the Type — the amount
+    // the crew multiplies — while the Quantity column keeps the range with the crew beneath it
+    // and no amount beside the range (ADR-0028).
+    const pdf = await buildServiceQuotePdf(
+      quote({
+        total_cents: 68_000,
+        items: [
+          serviceLine({
+            product_name: 'Crew Time',
+            service_type: 'labor',
+            unit: 'wh',
+            service_range: '3 – 4 wh',
+            quantity: 2,
+            line_total_cents: 68_000,
+            service_price_cents: 34_000,
+          }),
+        ],
+      })
+    );
+    const page = printedText(pdf).join('\n');
+    expect(page).toContain('($340.00/wh)');
+    expect(page).toContain('3 – 4 wh');
+    expect(page).toContain('×2 workers');
+    expect(page).toContain('GRAND TOTAL:$680.00');
+    // The amount prints once, inside the price line — never as a bare figure of its own.
+    const runs = textRuns(pdf).flat();
+    expect(runs.filter((run) => run.text === '$340.00')).toHaveLength(0);
+    expect(runs.filter((run) => run.text === '($340.00/wh)')).toHaveLength(1);
+  });
+
+  it('prints no Price per Unit on a Line whose picked Charge bills whole', async () => {
+    // A Service by the square foot bills its picked Charge once, with no count to multiply, so
+    // no price line prints under its Type even though the row carries the Charge's amount —
+    // ADR-0027's refusal stands for measure-charged Lines (ADR-0028).
+    const pdf = await buildServiceQuotePdf(
+      quote({
+        items: [
+          serviceLine({
+            unit: 'sf',
+            service_range: '1000 – 1500 sf',
+            quantity: null,
+            line_total_cents: 28_000,
+            service_price_cents: 28_000,
+          }),
+        ],
+      })
+    );
+    const page = printedText(pdf).join('\n');
+    expect(page).toContain('1000 – 1500 sf');
+    expect(page).not.toContain('/sf');
+    // The Charge's amount prints nowhere as a rate: no price line under the Type, and no bare
+    // figure beside the range — the $280.00 the Line bills answers to Total Price alone.
+    const runs = textRuns(pdf).flat();
+    expect(runs.filter((run) => run.text === '($280.00/sf)')).toHaveLength(0);
+    expect(runs.filter((run) => run.text === '$280.00')).toHaveLength(1);
+  });
+
+  it('prints no Price per Unit where the row carries none, and none on an Empty invoice', async () => {
+    // A Line whose payload holds no per-unit amount prints no price line, and an Empty invoice
+    // prints no billing figures on its Lines — they were never priced (ADR-0017, ADR-0028).
+    // Nested Products & Components keep their existing catalog price lines.
+    const noPrice = await pageText(quote({ items: [serviceLine()] }));
+    expect(noPrice).not.toContain('/ea');
+
+    const blank = await pageText(
+      quote({
+        empty_invoice: true,
+        total_cents: 0,
+        items: [
+          serviceLine({
+            unit: 'ea',
+            quantity: null,
+            line_total_cents: 0,
+            service_price_cents: 25_000,
+          }),
+        ],
+      })
+    );
+    expect(blank).not.toContain('/ea');
+    expect(blank).not.toContain('$250.00');
   });
 
   it('numbers its Services, counts them, and sums the amounts it states', async () => {
@@ -400,12 +515,12 @@ describe('a Service Quote’s document', () => {
     expect(single).not.toContain('×1 workers');
   });
 
-  it('keeps the range and drops the amount on a quote that records no figure', async () => {
+  it('keeps the range and drops the amount on an Empty invoice', async () => {
     // A quote exported as an `Empty invoice` states what is quoted for and no money:
     // the Quantity column is where a Service's work is measured, so it prints the range alone.
     const page = await pageText(
       quote({
-        without_quantity_and_notes: true,
+        empty_invoice: true,
         total_cents: 0,
         items: [
           serviceLine({
@@ -424,8 +539,8 @@ describe('a Service Quote’s document', () => {
     // The bar keeps its labels and prints no amounts at all.
     expect(page).toContain('GRAND TOTAL:');
     expect(page).not.toMatch(/GRAND TOTAL:\$/);
-    // The header prints no identifier under its title: the quote number stays off a document
-    // that records no figure.
+    // The header prints no identifier under its title: the quote number stays off an Empty
+    // invoice.
     expect(page).not.toContain('2026-0007');
   });
 
@@ -698,12 +813,13 @@ describe('a Service Quote’s document', () => {
     expect(tileCentreIn(bands[1], tileSize(2))).toBeCloseTo(clipCentre, 1);
   });
 
-  it('lights a Component’s row above the Product row it belongs to, in tint and in ink', async () => {
+  it('lights a Component’s row above the Product row it belongs to, in tint, in ink and down the accent', async () => {
     // A Service with a Product beneath it and a Component beneath that. The Product keeps the
-    // block's own tint and inks; the Component's row wears the tint 30% lighter and its inks
-    // one step lighter, so the two levels part cleanly inside the one field — a separation
-    // the size step alone cannot give, both rows being read at a glance as belonging to the
-    // one block.
+    // block's own tint and inks; the Component's row wears the tint 30% lighter, its inks
+    // one step lighter, and its segment of the block's left accent lighter than the Product
+    // row's — so the two levels part cleanly inside the one field and down the block's edge,
+    // the same relationship the screen sets with border opacities. A separation the size step
+    // alone cannot give, both rows being read at a glance as belonging to the one block.
     const pdf = await buildServiceQuotePdf(
       quote({
         // $250.00 of work with a $7.50 extra sold on top: $257.50, by hand.
@@ -732,6 +848,13 @@ describe('a Service Quote’s document', () => {
     expect(fills).toContain(documentColours.componentTint.toUpperCase());
     expect(fills).toContain(nestedLevelTint(2));
 
+    // The accent steps lighter at each level down: the Product's segment in the brand blue
+    // lightened by its level's fraction, the Component's segment lighter still — the same
+    // relationship the screen's border opacities set.
+    expect(fills).toContain(nestedLevelAccent(1).toUpperCase());
+    expect(fills).toContain(nestedLevelAccent(2).toUpperCase());
+    expect(nestedLevelAccent(2)).not.toBe(nestedLevelAccent(1));
+
     // The band itself: from the accent's inner edge to just inside the frame's right rule, as
     // tall as the Component's three-line row — and only one such band, the Product's row
     // painting none of its own.
@@ -755,11 +878,13 @@ describe('a Service Quote’s document', () => {
     expect(inkOf('Cedar (26 ga 5" x 10\')')).toBe(nestedLevelInk(documentColours.brandBlue, 2));
     expect(inkOf('($5.00/lf)')).toBe(documentColours.textMuted);
     expect(inkOf('($1.25/lf)')).toBe(nestedLevelInk(documentColours.textMuted, 2));
-    // The count each row asks for: a good billed by the foot asks for none, so both print the
-    // dash — the Product's in the block's own ink, the Component's one step lighter, in the
-    // order the rows are drawn.
-    const dashes = runs.filter((run) => run.text === '—');
-    expect(dashes.map((run) => run.ink)).toEqual([
+    // The quantity each row states reads in the good's own Unit, the way the screen's goods
+    // rows read it — `12 lf` for the Product, `6 lf` for the Component — not the dash the
+    // Service Line's count rule would give a measure that asks for no count. The Product's
+    // in the block's own ink, the Component's one step lighter, in the order the rows drawn.
+    const quantities = runs.filter((run) => run.text === '12 lf' || run.text === '6 lf');
+    expect(quantities.map((run) => run.text)).toEqual(['12 lf', '6 lf']);
+    expect(quantities.map((run) => run.ink)).toEqual([
       documentColours.textDark,
       nestedLevelInk(documentColours.textDark, 2),
     ]);
@@ -1165,8 +1290,10 @@ describe('a Service Quote’s document', () => {
   });
 
   it('draws a block that fits as one rectangle, its ordinary row at the level’s own height', async () => {
-    // A block that fits is the block it has always been: one tint, one accent, one rectangle of
-    // the two rows' heights. The break must not be paid for by a block that never breaks.
+    // A block that fits is the block it has always been: one tint field, and the accent down
+    // its left edge painted per row — the Product's segment and the Component's lighter one —
+    // together covering the block's whole height. The break must not be paid for by a block
+    // that never breaks.
     const pdf = await buildServiceQuotePdf(
       quote({
         items: [
@@ -1186,24 +1313,37 @@ describe('a Service Quote’s document', () => {
 
     // The first level's row stacks the name, its spec and its Price per Unit beside the tile,
     // and that is 41.4pt whatever the code does; the second level's stack is the same three
-    // lines at its own scale, 37.8pt. The block is `padY` above and below and those two between,
-    // so the two rectangles it paints are one field and one accent, exactly that tall.
+    // lines at its own scale, 37.8pt. The block is `padY` above and below and those two between.
     expect(nestedRowHeight(1, 3)).toBeCloseTo(41.4, 10);
     expect(nestedRowHeight(2, 3)).toBeCloseTo(37.8, 10);
+    const padY = documentNestedLevels.padY;
     const height =
-      documentNestedLevels.padY * 2 + nestedRowHeight(1, 3) + nestedRowHeight(2, 3);
+      padY * 2 + nestedRowHeight(1, 3) + nestedRowHeight(2, 3);
     const rects = paintedRects(pdf).flat();
+    // The tint field is still one rectangle of the block's whole height.
     const fields = rects.filter(
       (rect) => Math.abs(rect.w - contentWidth()) < 0.01 && Math.abs(rect.h - height) < 0.01
     );
     expect(fields).toHaveLength(1);
-    const accent = rects.filter(
-      (rect) =>
-        Math.abs(rect.w - documentComponentBlock.accentWidth) < 0.01 &&
-        Math.abs(rect.h - height) < 0.01
-    );
-    expect(accent).toHaveLength(1);
-    expect(accent[0].x).toBeCloseTo(documentPage.margin, 2);
+    // The accent is painted per row: the Product's segment reaches up over the opening padY,
+    // the Component's down over the closing padY, and together they cover the whole height.
+    const accents = rects
+      .filter((rect) => Math.abs(rect.w - documentComponentBlock.accentWidth) < 0.01)
+      .sort((a, b) => a.y - b.y);
+    expect(accents).toHaveLength(2);
+    expect(accents[0].x).toBeCloseTo(documentPage.margin, 2);
+    expect(accents[1].x).toBeCloseTo(documentPage.margin, 2);
+    // The Product's segment: the opening padY plus its own row.
+    expect(accents[0].h).toBeCloseTo(padY + nestedRowHeight(1, 3), 1);
+    // The Component's segment: its own row plus the closing padY.
+    expect(accents[1].h).toBeCloseTo(nestedRowHeight(2, 3) + padY, 1);
+    // Together they cover the block's whole height, with no gap between them.
+    expect(accents[0].h + accents[1].h).toBeCloseTo(height, 1);
+    expect(accents[1].y).toBeCloseTo(accents[0].y + accents[0].h, 1);
+    // Each segment wears its own level's colour: the Component's lighter than the Product's.
+    const fills = rectFills(pdf).flat();
+    expect(fills).toContain(nestedLevelAccent(1).toUpperCase());
+    expect(fills).toContain(nestedLevelAccent(2).toUpperCase());
   });
 
   it('grows a row to the whole of a note, and prints every word of it', async () => {

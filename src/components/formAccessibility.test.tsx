@@ -53,7 +53,7 @@ const products = [
 const draft: QuoteDraftState = {
   kind: 'product',
   customer_name: '', customer_address: '', seller_name: '', quote_date: '2026-03-15',
-  down_payment_pct: null, senior_discount_pct: null, without_quantity_and_notes: false,
+  down_payment_pct: null, senior_discount_pct: null, empty_invoice: false,
   items: [], copiedFromQuoteNumber: null,
 } as QuoteDraftState;
 

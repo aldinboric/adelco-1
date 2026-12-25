@@ -348,8 +348,9 @@ export function componentBlockHeight(lines: number): number {
  * good's Photo stands where the Service's own stands — and their text is centred on the axis
  * the Service's text is centred on, so the hierarchy is carried by the size step, the tint and
  * the rules parting the rows rather than by an indent — and, below the Product, by a band tint
- * `tintLighten` lighter and inks one `inkLightenStep` lighter at each level, so a Component's
- * row parts cleanly from the Product row it belongs to inside the one field.
+ * `tintLighten` lighter, inks one `inkLightenStep` lighter, and a segment of the block's left
+ * accent `accentLighten` lighter at each level, so a Component's row parts cleanly from the
+ * Product row it belongs to inside the one field and down the block's edge.
  *
  * Nothing here is called a tier: a tier is what the glossary calls a Charge's band of work,
  * and these are levels of nesting.
@@ -364,6 +365,16 @@ export const documentNestedLevels = {
    * than the Product row it belongs to, so the two levels part cleanly inside the one field.
    */
   tintLighten: [0, 0, 0.3],
+  /**
+   * How much lighter toward white each level's segment of the block's left accent prints than
+   * the brand blue, as the fraction of the remaining way each colour channel moves. The screen
+   * sets the same rule with border opacity — the brand-blue border at a lighter opacity on a
+   * Component's row than on a Product's — and lightening toward white by the complementary
+   * fraction is the same blend on paper: the Product's segment at 65% lighter reads as the
+   * brand blue at 35%, and the Component's at 80% lighter reads as the brand blue at 20%, so
+   * the Component's segment parts lighter from the Product row it belongs to.
+   */
+  accentLighten: [0, 0.65, 0.8],
   /**
    * How much lighter each level below the Product prints its inks than the level above it, as
    * the fraction of the remaining way each colour channel moves toward white: a Component's
@@ -442,6 +453,28 @@ export function nestedLevelInkLighten(level: number): number {
  */
 export function nestedLevelTint(level: number): string {
   return lightenHex(documentColours.componentTint, nestedLevelTintLighten(level));
+}
+
+/**
+ * How much lighter a level's segment of the block's left accent prints than the brand blue,
+ * read from `accentLighten`: the brand blue itself at the Service Line, the declared fraction
+ * at each level inside the block — a Component's segment lighter than the Product row it
+ * belongs to, the same relationship the screen's border opacities set. Clamped like
+ * `nestedLevelScale`.
+ */
+export function nestedLevelAccentLighten(level: number): number {
+  const clamped = Math.min(Math.max(Math.round(level), 0), DEEPEST_LEVEL);
+  return documentNestedLevels.accentLighten[clamped];
+}
+
+/**
+ * The colour a nested row's segment of the block's left accent prints in: the brand blue
+ * lightened by `nestedLevelAccentLighten` at each level — a Component's segment a shade
+ * lighter than the Product row's above it, so the two levels part cleanly down the block's
+ * edge, the way the screen's border opacities part them.
+ */
+export function nestedLevelAccent(level: number): string {
+  return lightenHex(documentColours.brandBlue, nestedLevelAccentLighten(level));
 }
 
 /**

@@ -1487,7 +1487,7 @@ describe('the tile columns', () => {
   });
 });
 
-describe('a draft quote that records no quantity and no note', () => {
+describe('a draft exported as an Empty invoice', () => {
   /**
    * Where the Total Price column opens, read from the page: the head band draws a divider on
    * every column's edge, so the last data column opens on the second one from the table's right
@@ -1533,7 +1533,7 @@ describe('a draft quote that records no quantity and no note', () => {
   it('keeps its three columns and fills them empty', async () => {
     const pdf = await buildSingleQuotePdf(
       quote({
-        without_quantity_and_notes: true,
+        empty_invoice: true,
         items: [item(0, { quantity: null, note: 'North elevation', line_total_cents: 7500 })],
       })
     );
@@ -1548,14 +1548,14 @@ describe('a draft quote that records no quantity and no note', () => {
     expect(page).not.toContain('12.5 lf');
     expect(page).not.toContain('North elevation');
     expect(page).not.toContain('75.00');
-    // The header prints no identifier under its title either: no quote number on a document
-    // that records no figure.
+    // The header prints no identifier under its title either: no quote number on an Empty
+    // invoice.
     expect(page).not.toContain('2026-0001');
   });
 
   it('states its bar’s labels and leaves their amounts out, with every other figure as it was', async () => {
     const pdf = await buildSingleQuotePdf(
-      quote({ without_quantity_and_notes: true, senior_discount_pct: 20 })
+      quote({ empty_invoice: true, senior_discount_pct: 20 })
     );
     const runs = textRuns(pdf).flat();
     const label = runs.findIndex((run) => run.text === 'GRAND TOTAL');
@@ -1574,7 +1574,7 @@ describe('a draft quote that records no quantity and no note', () => {
 
   it('ends its block where the Total Price column opens, instead of reaching into it', async () => {
     const blank = await buildSingleQuotePdf(
-      quote({ without_quantity_and_notes: true, senior_discount_pct: 20 })
+      quote({ empty_invoice: true, senior_discount_pct: 20 })
     );
     const columnEdge = totalPriceColumnEdge(blank);
 

@@ -1882,17 +1882,17 @@ describe('a Product whose offered Colors are all Unavailable', () => {
   });
 });
 
-describe('a draft quote exported without quantity and notes', () => {
+describe('a draft quote exported as an Empty invoice', () => {
   it('accepts Lines that state neither, keeps every other rule, and prints those columns empty', async () => {
     const cookie = await login('admin', 'admin');
-    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Without Quantity');
+    const { productId, sizeId, colorId } = await quoteFixture(cookie, 'Fascia Empty Invoice');
 
     // The Line the table sends for such a quote: every column it names, and the two it does not
     // left empty.
     const draft = {
       quote_date: new Date().toISOString().slice(0, 10),
       customer_name: 'Draft Customer',
-      without_quantity_and_notes: true,
+      empty_invoice: true,
       items: [
         {
           product_id: productId,
@@ -1915,13 +1915,13 @@ describe('a draft quote exported without quantity and notes', () => {
     expect(pdfBuf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
 
     // The document is the quote it always was, with the three columns left blank: no footage,
-    // and no figure where the Line's total or the Grand Total would print.
+    // and no billing figure where the Line's total or the Grand Total would print.
     const page = printedText(pdfBuf).join('\n');
-    expect(page).toContain('Fascia Without Quantity');
+    expect(page).toContain('Fascia Empty Invoice');
     expect(page).toContain('GRAND TOTAL');
     expect(page).not.toContain('10 lf');
     expect(page).not.toContain('50.00');
-    // The header prints no DRAFT under its title: a quote that records no figure wears no
+    // The header prints no DRAFT under its title: an Empty invoice wears no
     // draft stamp.
     expect(page).not.toContain('DRAFT');
 
@@ -1933,14 +1933,14 @@ describe('a draft quote exported without quantity and notes', () => {
     });
     expect(noMaterial.status).toBe(400);
     expect(noMaterial.body).toEqual({
-      error: 'Every quote line for "Fascia Without Quantity" must have a Material Type selected.',
+      error: 'Every quote line for "Fascia Empty Invoice" must have a Material Type selected.',
     });
 
     // And without the switch, the quantity it does not record is demanded as it always was.
     const withoutSwitch = await api('/quotes/draft/export/pdf', {
       method: 'POST',
       cookie,
-      body: { ...draft, without_quantity_and_notes: false },
+      body: { ...draft, empty_invoice: false },
     });
     expect(withoutSwitch.status).toBe(400);
     expect(withoutSwitch.body).toEqual({

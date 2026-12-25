@@ -58,7 +58,7 @@ export const SERVICE_TABLE_COLUMN_COUNT = SERVICE_TABLE_COLUMNS.length;
  * Components, whichever of the two stands first — so every figure still stands under the header
  * it answers to; no column stands empty beneath a good for a price of its own — a good carries
  * no price column, and its amount answers to Total Price (ADR-0027). The columns are the ones
- * the table actually drew, since a quote that records no quantity leaves some out.
+ * the table actually drew, since an Empty invoice leaves some out.
  */
 export function serviceGoodsRowSpans(
   columns: readonly ServiceTableColumn[] = SERVICE_TABLE_COLUMNS
@@ -85,13 +85,13 @@ export function serviceGoodsRowSpans(
  * Line is priced from, which the server asks for whether or not the quote records a quantity,
  * so the switch leaves the column standing and the row draws only its picker in it.
  */
-export const SERVICE_QUANTITY_AND_NOTE_COLUMNS = ['notes', 'total'] as const;
+export const EMPTY_INVOICE_HIDDEN_COLUMNS = ['notes', 'total'] as const;
 
-/** Whether a column is drawn while the quote records no quantity and no note. */
+/** Whether a column is drawn for an Empty invoice. */
 export function serviceColumnShown(
   key: ServiceTableColumn['key'],
-  withoutQuantityAndNotes: boolean
+  emptyInvoice: boolean
 ): boolean {
-  if (!withoutQuantityAndNotes) return true;
-  return !(SERVICE_QUANTITY_AND_NOTE_COLUMNS as readonly string[]).includes(key);
+  if (!emptyInvoice) return true;
+  return !(EMPTY_INVOICE_HIDDEN_COLUMNS as readonly string[]).includes(key);
 }

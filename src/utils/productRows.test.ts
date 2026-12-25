@@ -130,7 +130,7 @@ function computeOneRow(
   over: ProductRowCatalog = catalog
 ): { row: ReturnType<typeof computeProductRows>[number]; refusal: string | null } {
   const [row] = computeProductRows([line], over);
-  return { row, refusal: productRowRefusal(row, { withoutQuantityAndNotes: false }) };
+  return { row, refusal: productRowRefusal(row, { emptyInvoice: false }) };
 }
 
 describe('a Product row, read against the catalog it names', () => {

@@ -206,9 +206,10 @@ The goods a **Service Line** carries: the **Products** the work uses, each with 
 They are listed beneath their **Service** and are no **Lines** of their own; only those marked **Include in Price** are billed.
 _Avoid_: Materials, Supplies, Kit, Add-ons
 
-**Without Quantity and Notes**:
-The state of a **Customer Quote** whose **Lines** record neither a quantity nor a note: nothing is billed, and the quote's document prints no figures.
+**Empty invoice**:
+The state of a **Customer Quote** whose **Lines** record neither a quantity nor a note: nothing is billed, and the quote's document omits its billing figures.
 On a Product Quote the table shows no Quantity, Notes or Total Price column; on a Service Quote the Notes and Total Price columns go and the Quantity column stays — it holds the **Charge** picker a **Service Line** is priced from, which states the range of its **Charge** alone, with the amount left off (ADR-0027).
+On a Service Quote, nested **Products & Components** keep their existing **Price per Unit** lines; the **Service Line**'s own per-unit price line is omitted.
 Such a quote is exported, never issued: an **Issued Quote**'s **Line** is one that bills.
 _Avoid_: Unpriced quote, Price on request, Quote without prices
 

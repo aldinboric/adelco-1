@@ -189,7 +189,7 @@ export function draftFromCopy(copy: CopiedQuote): QuoteDraftState {
     quote_date: copy.quote_date,
     down_payment_pct: copy.down_payment_pct ?? null,
     senior_discount_pct: copy.senior_discount_pct ?? null,
-    without_quantity_and_notes: false,
+    empty_invoice: false,
     items,
     copiedFromQuoteNumber: copy.source_quote_number,
   };

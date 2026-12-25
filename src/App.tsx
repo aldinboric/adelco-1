@@ -73,8 +73,8 @@ function createEmptyDraft(): QuoteDraftState {
     quote_date: todayIsoDate(),
     down_payment_pct: null,
     senior_discount_pct: null,
-    // A new quote records a quantity and a note on every Line until the seller says otherwise.
-    without_quantity_and_notes: false,
+    // A new quote is not an Empty invoice until the seller turns that switch on.
+    empty_invoice: false,
     items: [],
     copiedFromQuoteNumber: null,
   };

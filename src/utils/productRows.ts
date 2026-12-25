@@ -306,14 +306,14 @@ const COMPONENT_STATUS_REFUSAL: Record<Exclude<ComponentRowStatus, 'available'>,
  * beneath a Service, which obey every rule a product line obeys (ADR-0021) — what differs
  * between the two is only how the refusal names the row it is about.
  *
- * A quote that records no quantity and no note asks none of its rows either, so the quantity and
+ * An Empty invoice asks nothing of its rows either, so the quantity and
  * the repeat rule are read under that switch rather than against a figure nobody may state.
  */
 export function productRowRefusal(
   row: ProductLineRow,
-  options: { withoutQuantityAndNotes: boolean }
+  options: { emptyInvoice: boolean }
 ): string | null {
-  const { withoutQuantityAndNotes } = options;
+  const { emptyInvoice } = options;
   // A Product with offered Colors and none Available has one reason and one sentence, the
   // server's own, rather than asking for a product the seller already chose (ADR-0013).
   if (row.colorsAllUnavailable || row.item.productIssue === 'no-colors') {
@@ -344,11 +344,11 @@ export function productRowRefusal(
     return 'Please select an available color.';
   }
   // A Fixed Price Line has no quantity to ask for, so nothing is demanded of it (ADR-0011).
-  if (!withoutQuantityAndNotes && row.unit !== null && (row.quantity ?? 0) <= 0) {
+  if (!emptyInvoice && row.unit !== null && (row.quantity ?? 0) <= 0) {
     return `Please enter ${UNIT_WORDS[row.unit].quantityLabel} greater than 0.`;
   }
   if (
-    !withoutQuantityAndNotes &&
+    !emptyInvoice &&
     row.unit !== null &&
     UNIT_WORDS[row.unit].whole &&
     !Number.isInteger(row.quantity)
@@ -383,10 +383,10 @@ export function productRowRefusal(
       colorId: color && color.is_available === 1 ? chosen.color_id : null,
       // A part whose own Product offers no Colors needs none (ADR-0009).
       colorRequired: componentRow.colorRequired,
-      // A quote that records no quantity asks none of its parts either; the Unit is left out so
+      // An Empty invoice asks no quantity of its parts either; the Unit is left out so
       // the row is read as one that has no quantity to be missing (ADR-0011).
-      quantity: withoutQuantityAndNotes ? null : componentRow.quantity,
-      unit: withoutQuantityAndNotes ? null : componentRow.unit,
+      quantity: emptyInvoice ? null : componentRow.quantity,
+      unit: emptyInvoice ? null : componentRow.unit,
     });
     if (reason !== null) {
       return `Component "${componentName}": ${reason}`;

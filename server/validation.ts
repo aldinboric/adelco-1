@@ -271,12 +271,12 @@ function parseInTotal(raw: unknown): boolean {
 function createLinePricer(options: {
   requireAvailable: boolean;
   /**
-   * True for a quote that records no quantity and no note: its Lines are read for everything
+   * True for an Empty invoice: its Lines are read for everything
    * else a Line must state, and demand neither, so nothing on them is priced.
    */
-  withoutQuantityAndNotes: boolean;
+  emptyInvoice: boolean;
 }) {
-  const { requireAvailable, withoutQuantityAndNotes } = options;
+  const { requireAvailable, emptyInvoice } = options;
   const db = getDb();
   const getProd = db.prepare('SELECT * FROM metal_products WHERE id = ?');
   const getColor = db.prepare('SELECT * FROM metal_colors WHERE id = ?');
@@ -303,7 +303,7 @@ function createLinePricer(options: {
     // A quote that records no note carries none, whatever a payload still holds from before
     // the seller turned its quantity and notes off.
     const note =
-      !withoutQuantityAndNotes && typeof item.note === 'string' && item.note.trim()
+      !emptyInvoice && typeof item.note === 'string' && item.note.trim()
         ? item.note.trim().slice(0, 500)
         : null;
 
@@ -323,7 +323,7 @@ function createLinePricer(options: {
     // Quote whose Product has since become Fixed Price opens with no quantity, instead of
     // failing over a measure its Product no longer sells in.
     let quantity: number | null = null;
-    if (unit !== null && !withoutQuantityAndNotes) {
+    if (unit !== null && !emptyInvoice) {
       const typed = Number(item.quantity);
       if (!Number.isFinite(typed) || typed <= 0 || typed > MAX_LINE_QUANTITY) {
         throw new ValidationError(
@@ -465,9 +465,9 @@ function createLinePricer(options: {
     }
     // The Line's money comes from the shared module, so the issued figure and the one the
     // quote view shows are the same expression. The Product carries it: a Color adds
-    // nothing (ADR-0007). A quote that records no quantity bills nothing at all, so its Lines
-    // carry no figure for the document's Total Price column to print.
-    const lineTotal = withoutQuantityAndNotes
+    // nothing (ADR-0007). An Empty invoice bills nothing at all, so its Lines
+    // carry no billing figure for the document's Total Price column to print.
+    const lineTotal = emptyInvoice
       ? 0
       : lineTotalCents({ quantity, pricePerUnitCents: basePriceCents });
 
@@ -503,7 +503,7 @@ function createLinePricer(options: {
  */
 interface LineReadingOptions {
   requireAvailable: boolean;
-  withoutQuantityAndNotes?: boolean;
+  emptyInvoice?: boolean;
   /**
    * The kind of quote the payload is, which every Line must belong to. A caller that names
    * none is building a Product Quote, which is every quote this build has made.
@@ -566,9 +566,9 @@ function missingChargeRefusal(
  */
 function createServiceLinePricer(options: {
   requireAvailable: boolean;
-  withoutQuantityAndNotes: boolean;
+  emptyInvoice: boolean;
 }): (payload: unknown) => PricedServiceLine {
-  const { requireAvailable, withoutQuantityAndNotes } = options;
+  const { requireAvailable, emptyInvoice } = options;
   const db = getDb();
   const getService = db.prepare('SELECT * FROM services WHERE id = ?');
   const getCharges = db.prepare(
@@ -623,15 +623,15 @@ function createServiceLinePricer(options: {
 
     // A quote that records no note carries none, whatever a payload still holds.
     const note =
-      !withoutQuantityAndNotes && typeof item.note === 'string' && item.note.trim()
+      !emptyInvoice && typeof item.note === 'string' && item.note.trim()
         ? item.note.trim().slice(0, 500)
         : null;
 
     // The count the row states, in the measure its Service charges by — and none at all by the
-    // foot or the square foot, where the picked Charge is the whole of what the row bills. A
-    // quote that records no quantity states none either, whatever the payload still holds.
+    // foot or the square foot, where the picked Charge is the whole of what the row bills. An
+    // Empty invoice states none either, whatever the payload still holds.
     let quantity: number | null = null;
-    if (countKind !== 'none' && !withoutQuantityAndNotes) {
+    if (countKind !== 'none' && !emptyInvoice) {
       const typed = Number(item.quantity);
       if (!Number.isFinite(typed) || typed <= 0 || typed > MAX_LINE_QUANTITY) {
         throw new ValidationError(
@@ -649,9 +649,9 @@ function createServiceLinePricer(options: {
     }
 
     // The Line's money comes from the shared module the quote screen reads, so the figure the
-    // seller watched and the figure issued are the same expression. A quote that records no
-    // quantity bills nothing at all.
-    const lineTotal = withoutQuantityAndNotes
+    // seller watched and the figure issued are the same expression. An Empty invoice bills
+    // nothing at all.
+    const lineTotal = emptyInvoice
       ? 0
       : (serviceLineTotalCents({
           unit: service.unit,
@@ -690,7 +690,7 @@ export function validateAndBuildServiceQuoteLines(
   const rawItems = readPayloadLines(rawItemsInput, 'service');
   const priceLine = createServiceLinePricer({
     requireAvailable: options.requireAvailable,
-    withoutQuantityAndNotes: options.withoutQuantityAndNotes === true,
+    emptyInvoice: options.emptyInvoice === true,
   });
 
   // The goods a Service carries are Product Lines, and every rule a Product Line obeys is
@@ -785,7 +785,7 @@ function validateAndBuildProductLines(
   const getProd = db.prepare('SELECT * FROM metal_products WHERE id = ?');
   const priceLine = createLinePricer({
     requireAvailable: options.requireAvailable,
-    withoutQuantityAndNotes: options.withoutQuantityAndNotes === true,
+    emptyInvoice: options.emptyInvoice === true,
   });
   const getDeclaredComponents = db.prepare(
     'SELECT component_product_id FROM product_components WHERE parent_product_id = ? ORDER BY sort_order ASC, id ASC'

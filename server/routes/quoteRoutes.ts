@@ -146,11 +146,11 @@ function draftQuoteHeader(body: Record<string, unknown>): DraftQuoteHeader {
       SENIOR_DISCOUNT_PCTS,
       'Senior Discount'
     ),
-    // A quote that records no quantity and no note is exported as one: nothing on its Lines is
-    // priced, and the document prints no figures — a Service Quote keeps in its Quantity column
-    // the range it was quoted for (ADR-0027).
-    without_quantity_and_notes:
-      body.without_quantity_and_notes === true || body.without_quantity_and_notes === 'true',
+    // An Empty invoice is exported with no billing figures: nothing on its Lines is priced,
+    // and the document omits those figures — a Service Quote keeps in its Quantity column the
+    // range it was quoted for (ADR-0027).
+    empty_invoice:
+      body.empty_invoice === true || body.empty_invoice === 'true',
   };
 }
 
@@ -161,7 +161,7 @@ function buildDraftServicePayloadForExport(
 ): ExportServiceQuotePayload {
   const { items, totalCents } = validateAndBuildServiceQuoteLines(body.items, {
     requireAvailable: false,
-    withoutQuantityAndNotes: header.without_quantity_and_notes,
+    emptyInvoice: header.empty_invoice,
   });
 
   return {
@@ -172,7 +172,7 @@ function buildDraftServicePayloadForExport(
     seller_name: header.seller_name,
     down_payment_pct: header.down_payment_pct,
     senior_discount_pct: header.senior_discount_pct,
-    without_quantity_and_notes: header.without_quantity_and_notes,
+    empty_invoice: header.empty_invoice,
     total_cents: totalCents,
     // A Service Line prints as one row, with the goods a job uses beneath it: a Product at the
     // second level and its own parts a level below that, exactly as the archive reads them back
@@ -185,6 +185,9 @@ function buildDraftServicePayloadForExport(
         service_type: line.service_type,
         unit: line.unit,
         service_range: line.service_range,
+        // The amount the Line bills per unit — an Each Service's Price, or the picked
+        // Charge's — printed under its Type where the count multiplies it (ADR-0028).
+        service_price_cents: line.price_cents,
         quantity: line.quantity,
         note: line.note,
         line_total_cents: line.line_total_cents,
@@ -198,6 +201,7 @@ function buildDraftServicePayloadForExport(
           service_type: null,
           unit: good.unit,
           service_range: null,
+          service_price_cents: null,
           quantity: good.quantity,
           note: null,
           line_total_cents: good.line_total_cents,
@@ -217,6 +221,7 @@ function buildDraftServicePayloadForExport(
           service_type: null,
           unit: component.unit,
           service_range: null,
+          service_price_cents: null,
           quantity: component.quantity,
           note: null,
           line_total_cents: component.line_total_cents,
@@ -241,7 +246,7 @@ function buildDraftPayloadForExport(
 ): ExportQuotePayload {
   const { items, totalCents } = validateAndBuildQuoteLines(body.items, {
     requireAvailable: false,
-    withoutQuantityAndNotes: header.without_quantity_and_notes,
+    emptyInvoice: header.empty_invoice,
     kind: 'product',
   });
 
@@ -266,7 +271,7 @@ function buildDraftPayloadForExport(
     seller_name: header.seller_name,
     down_payment_pct: header.down_payment_pct,
     senior_discount_pct: header.senior_discount_pct,
-    without_quantity_and_notes: header.without_quantity_and_notes,
+    empty_invoice: header.empty_invoice,
     total_cents: totalCents,
     items: rows,
   };
@@ -1003,6 +1008,9 @@ export function createQuoteRouter(): Router {
               service_type: row.service_type,
               unit: row.unit,
               service_range: row.service_range,
+              // A Service Line prints the amount it bills per unit under its Type where the
+              // count multiplies it (ADR-0028); a good's row leaves the Service's columns null.
+              service_price_cents: depth === 0 ? row.service_price_cents : null,
               quantity: row.quantity,
               note: row.note,
               line_total_cents: row.line_total_cents,
@@ -1014,7 +1022,8 @@ export function createQuoteRouter(): Router {
               length_ft: row.length_ft,
               color_name: row.color_name,
               color_hex: row.color_hex,
-              // A nested good prints its Price per Unit under its spec; a Service Line carries none.
+              // A nested good prints its Price per Unit under its spec; a Service Line prints
+              // its own amount per unit from `service_price_cents` above.
               product_price_per_lf_cents: depth > 0 ? row.product_price_per_lf_cents : null,
             };
           }),

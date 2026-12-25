@@ -37,7 +37,9 @@ import { footerQuantityLines, type FooterQuoteRow } from '../../shared/quoteFoot
 import {
   formatQuantityTotals,
   NO_QUANTITY,
+  priceWords,
   UNIT_WORDS,
+  type QuoteLineUnit,
 } from '../../shared/unit.ts';
 import type {
   IssuedQuoteDetail,
@@ -79,6 +81,18 @@ const COLUMN_ALIGN = { left: 'text-left', right: 'text-right', center: 'text-cen
  */
 function quotableNow(service: Service): boolean {
   return isQuotableService(service, service.is_available === 1);
+}
+
+/**
+ * A Service Line's Price per Unit using the document's amount (ADR-0028) — `($250.00/ea)`,
+ * `($340.00/wh)` — stated beside the Service's name in this creation table where the Line's
+ * count multiplies its amount. The document and issued window place it beneath the name. A
+ * measure-charged Line bills its picked Charge whole, so it states none; the caller also
+ * withholds the line on an Empty invoice.
+ */
+function servicePriceLineText(cents: number | null, unit: QuoteLineUnit): string | null {
+  if (cents === null || serviceLineCountKind(unit) === 'none') return null;
+  return `(${formatCAD(cents)}${priceWords(unit).suffix})`;
 }
 
 /** What the chosen table asks of the seller, repeated over its empty state. */
@@ -299,15 +313,15 @@ export function CustomerQuoteView({
   // no dropdown is narrower than the choice it shows.
   const widthFloors = pickerWidthFloors(availableProducts, availableColors);
 
-  // The footer's switch: the quote records no quantity and no note on any Line, so the columns
-  // that would hold them — and the Total Price they feed — are not shown at all, nothing is
+  // The footer's Empty invoice switch: its Lines record neither quantity nor note, so the
+  // columns that would hold them — and the Total Price they feed — are not shown at all, nothing is
   // billed, and the draft export prints those columns empty. On the Service table the Quantity
   // column stands (ADR-0027): it holds the Charge picker a measure-charged Line is priced
   // from, which the server asks for whether or not the quote records a quantity, so the switch
   // leaves the column and the row draws only its picker in it. Every other column is filled by
   // the same rules as always, and the quote cannot be issued while the switch is on: an issued
   // Line is one that bills.
-  const withoutQuantityAndNotes = draft.without_quantity_and_notes === true;
+  const emptyInvoice = draft.empty_invoice === true;
 
   // The kind this draft is: the one it records, or the product kind — the table a draft holding
   // none starts — so neither the draft nor a payload travels without one (ADR-0021).
@@ -332,7 +346,7 @@ export function CustomerQuoteView({
   // Lines the table priced. Only the draft export records the switch, so only it passes one.
   const quotePayload = (
     items: QuotePayloadLine[],
-    withoutQuantityAndNotesOnPayload = false
+    emptyInvoiceOnPayload = false
   ): QuotePayload => ({
     kind: quoteKind,
     quote_date: draft.quote_date,
@@ -341,7 +355,7 @@ export function CustomerQuoteView({
     seller_name: draft.seller_name.trim() || null,
     down_payment_pct: draft.down_payment_pct,
     senior_discount_pct: draft.senior_discount_pct,
-    ...(withoutQuantityAndNotesOnPayload ? { without_quantity_and_notes: true } : {}),
+    ...(emptyInvoiceOnPayload ? { empty_invoice: true } : {}),
     items,
   });
 
@@ -577,6 +591,17 @@ export function CustomerQuoteView({
           // column's picker states, and what an issued quote keeps and prints (ADR-0022,
           // ADR-0027). No amount stands beside it — the amount answers to Total Price alone.
           rangeLabel: carried === null ? pickedPoint?.rangeLabel ?? null : carried.rangeLabel,
+          // The amount the Line bills per unit, printed beside the Service's name in this table where the
+          // count multiplies it (ADR-0028): an Each Service's own Price, or the picked
+          // Charge's amount — the carried one while a dropped Charge stands in for it. A Line
+          // by the foot or the square foot bills its Charge whole, with no count to multiply,
+          // so it states none; and a row with no Charge picked yet states none either.
+          pricePerUnitCents:
+            service === null || countKind === 'none'
+              ? null
+              : countKind === 'count'
+                ? service.price_cents
+                : (carried?.priceCents ?? pickedPoint?.priceCents ?? null),
         };
       }),
     [serviceLines, serviceById]
@@ -621,7 +646,7 @@ export function CustomerQuoteView({
         ...(serviceGoodsRows.get(row.item.rowKey) ?? []),
       ])
     : computedRows;
-  const quantityTotals = withoutQuantityAndNotes
+  const quantityTotals = emptyInvoice
     ? ''
     : formatQuantityTotals(footerQuantityLines(footerRows));
   // A row whose Service is gone closes the door it would send a broken Line through. A row that
@@ -654,8 +679,8 @@ export function CustomerQuoteView({
   const anyRowReachedPricing = computedRows.some(
     (r) => (r.productUsable && (!r.colorRequired || r.colorAvailable)) || r.hasColorIssue
   );
-  const showsMoneyColumns = anyRowReachedPricing && !withoutQuantityAndNotes;
-  const showsNotesColumn = !withoutQuantityAndNotes;
+  const showsMoneyColumns = anyRowReachedPricing && !emptyInvoice;
+  const showsNotesColumn = !emptyInvoice;
 
   // The footer's spans always add up to the header's column count. The controls hold # through
   // Notes in every state the switch leaves standing — eight columns while the money columns are
@@ -665,7 +690,7 @@ export function CustomerQuoteView({
   // Price, or the one the switch leaves it — so the block ends on the right edge the figures
   // end on and no column stands empty between it and the item count, the way the Service
   // table's footer reads; the remove column stays last.
-  const controlsSpan = withoutQuantityAndNotes
+  const controlsSpan = emptyInvoice
     ? anyRowReachedPricing
       ? 5
       : 6
@@ -677,7 +702,7 @@ export function CustomerQuoteView({
   // The Service table's own arithmetic: the columns the footer's switch leaves, and the columns
   // its controls have to hold so the spans still add up to the header's count.
   const serviceShownColumns = SERVICE_TABLE_COLUMNS.filter((column) =>
-    serviceColumnShown(column.key, withoutQuantityAndNotes)
+    serviceColumnShown(column.key, emptyInvoice)
   );
   const serviceControlsSpan = serviceShownColumns.length - 2;
   // The goods beneath a Service carry a cell under each column their figures answer to: the
@@ -719,8 +744,8 @@ export function CustomerQuoteView({
         setValidationError(`Line #${i + 1}: Please pick the charge that prices this job.`);
         return null;
       }
-      // A quote that records no quantity asks for no count, and bills nothing.
-      if (!withoutQuantityAndNotes && row.countKind !== 'none') {
+      // An Empty invoice asks for no count, and bills nothing.
+      if (!emptyInvoice && row.countKind !== 'none') {
         if (row.quantity <= 0) {
           setValidationError(
             row.countKind === 'crew'
@@ -746,7 +771,7 @@ export function CustomerQuoteView({
       for (const good of goods) {
         const goodName =
           good.product?.name ?? good.item.fallbackProductName ?? `Product #${good.item.product_id}`;
-        const refusal = productRowRefusal(good, { withoutQuantityAndNotes });
+        const refusal = productRowRefusal(good, { emptyInvoice });
         if (refusal !== null) {
           setValidationError(`Line #${i + 1}: Product "${goodName}": ${refusal}`);
           return null;
@@ -764,7 +789,7 @@ export function CustomerQuoteView({
           material_type: good.item.material_type.trim() || null,
           size_id: good.item.sizeResolution.size_id,
           color_id: good.colorRequired ? good.item.color_id : null,
-          quantity: withoutQuantityAndNotes ? null : good.quantity,
+          quantity: emptyInvoice ? null : good.quantity,
           note: null,
           // A part stays listed whichever side of the price its good sits on — the document
           // prints it either way — but it counts only inside a good that counts (GLOSSARY).
@@ -777,7 +802,7 @@ export function CustomerQuoteView({
                     material_type: c.component.material_type.trim(),
                     size_id: c.component.size_id,
                     color_id: c.colorRequired ? c.component.color_id : null,
-                    quantity: withoutQuantityAndNotes ? null : c.quantity,
+                    quantity: emptyInvoice ? null : c.quantity,
                     in_total: good.item.in_total && c.inTotal,
                   },
                 ]
@@ -793,9 +818,9 @@ export function CustomerQuoteView({
         ceiling_qty: row.countKind === 'count' ? null : row.pickedCeiling,
         // A job priced whole states no count, whatever the row still holds from before.
         quantity:
-          withoutQuantityAndNotes || row.countKind === 'none' ? null : row.quantity,
+          emptyInvoice || row.countKind === 'none' ? null : row.quantity,
         note:
-          withoutQuantityAndNotes || !row.item.note_input.trim()
+          emptyInvoice || !row.item.note_input.trim()
             ? null
             : row.item.note_input.trim().slice(0, 500),
         products: goodPayloads,
@@ -818,7 +843,7 @@ export function CustomerQuoteView({
       const r = computedRows[i];
       // One walk answers why a Product row cannot be quoted — for the rows of this table and for
       // the goods beneath a Service alike, since the two obey the same rules (ADR-0021).
-      const refusal = productRowRefusal(r, { withoutQuantityAndNotes });
+      const refusal = productRowRefusal(r, { emptyInvoice });
       if (refusal !== null) {
         setValidationError(`Line #${i + 1}: ${refusal}`);
         return null;
@@ -836,11 +861,11 @@ export function CustomerQuoteView({
         material_type: r.item.material_type.trim() || null,
         size_id: r.item.sizeResolution.size_id,
         color_id: r.colorRequired ? r.item.color_id : null,
-        // A quote that records no quantity and no note sends neither, whatever the row still
+        // An Empty invoice sends neither, whatever the row still
         // holds from before the switch was turned on.
-        quantity: withoutQuantityAndNotes ? null : r.quantity,
+        quantity: emptyInvoice ? null : r.quantity,
         note:
-          withoutQuantityAndNotes || !r.item.note_input.trim()
+          emptyInvoice || !r.item.note_input.trim()
             ? null
             : r.item.note_input.trim().slice(0, 500),
         // A row without a Product is refused above, and so is one missing the Color its own
@@ -854,7 +879,7 @@ export function CustomerQuoteView({
                   material_type: c.component.material_type.trim(),
                   size_id: c.component.size_id,
                   color_id: c.colorRequired ? c.component.color_id : null,
-                  quantity: withoutQuantityAndNotes ? null : c.quantity,
+                  quantity: emptyInvoice ? null : c.quantity,
                   in_total: c.inTotal,
                 },
               ]
@@ -877,7 +902,7 @@ export function CustomerQuoteView({
       // The draft export prints the columns the switch turns off empty — Notes and Total Price,
       // and Quantity on a Product Quote, where a Service Quote keeps in its Quantity column the
       // range it was quoted for — so the switch travels with the payload.
-      body: JSON.stringify(quotePayload(items, withoutQuantityAndNotes)),
+      body: JSON.stringify(quotePayload(items, emptyInvoice)),
     });
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
@@ -904,7 +929,7 @@ export function CustomerQuoteView({
 
     setSaving(true);
     try {
-      if (withoutQuantityAndNotes) {
+      if (emptyInvoice) {
         if (canExport) {
           await exportDraftPdf(items);
           onNotify('success', 'PDF exported. The quote remains a draft - it was not issued.');
@@ -1023,12 +1048,12 @@ export function CustomerQuoteView({
                   >
                     <input
                       type="checkbox"
-                      checked={withoutQuantityAndNotes}
+                      checked={emptyInvoice}
                       onChange={(e) => {
                         setValidationError(null);
                         onChangeDraft({
                           ...draft,
-                          without_quantity_and_notes: e.target.checked,
+                          empty_invoice: e.target.checked,
                         });
                       }}
                       className="h-3.5 w-3.5 accent-[#084091]"
@@ -1116,7 +1141,7 @@ export function CustomerQuoteView({
                     empty, in the table as on the page. */}
                 <div
                   className={`inline-grid items-baseline gap-x-1.5 gap-y-1 ${
-                    withoutQuantityAndNotes
+                    emptyInvoice
                       ? 'grid-cols-[auto_auto]'
                       : 'grid-cols-[auto_auto_auto_auto]'
                   }`}
@@ -1129,7 +1154,7 @@ export function CustomerQuoteView({
                           {line.label}
                         </span>
                         <span className="text-xs text-slate-600">:</span>
-                        {!withoutQuantityAndNotes && (
+                        {!emptyInvoice && (
                           <>
                             <span className="font-mono text-base font-bold tabular-nums text-[#2a6f3b]">
                               {symbol}
@@ -1256,7 +1281,7 @@ export function CustomerQuoteView({
                 // Issue Quote button did; with it on, Save only exports, as the Export PDF
                 // button did, and needs the exports permission that button was shown for.
                 disabled={
-                  saving || (withoutQuantityAndNotes ? !canExport : hasAnySelectionError)
+                  saving || (emptyInvoice ? !canExport : hasAnySelectionError)
                 }
                 onClick={handleSave}
                 className="ui-btn-green border border-[#21572e] shadow-2xs disabled:border-slate-300"
@@ -1448,6 +1473,16 @@ export function CustomerQuoteView({
                               <span className="text-xs font-medium text-slate-800">
                                 {service.name}
                               </span>
+                              {/* The Price per Unit beside the Service's name, where the Line's
+                                  count multiplies its amount — placed as the Products table
+                                  places a Product's price beside its name, in the same muted
+                                  mono (ADR-0028). A measure-charged Line bills whole and states
+                                  none, and an Empty invoice prints none either. */}
+                              {!emptyInvoice && row.pricePerUnitCents !== null && (
+                                <span className="font-mono text-[11px] text-slate-500">
+                                  {servicePriceLineText(row.pricePerUnitCents, service.unit)}
+                                </span>
+                              )}
                             </div>
                           )}
                         </div>
@@ -1458,7 +1493,7 @@ export function CustomerQuoteView({
                         {service ? serviceTypeLabel(service.type) : '—'}
                       </td>
 
-                      {serviceColumnShown('quantity', withoutQuantityAndNotes) && (
+                      {serviceColumnShown('quantity', emptyInvoice) && (
                         <td
                           className={`px-4 py-3 align-top text-right ${
                             row.carried !== null ? 'bg-red-50' : ''
@@ -1540,10 +1575,10 @@ export function CustomerQuoteView({
                               )}
                             {/* A Service's count follows its measure (ADR-0022): a whole number
                                 of times the work is done in Each, and — beneath the range
-                                picker — the crew that takes the job in the Worker-hour. A quote
-                                that records no quantity asks for no count, so the switch leaves
-                                the inputs out and the column shows the picker alone. */}
-                            {!withoutQuantityAndNotes && row.countKind === 'count' && (
+                                picker — the crew that takes the job in the Worker-hour. An Empty
+                                invoice asks for no count, so the switch leaves the inputs out and
+                                the column shows the picker alone. */}
+                            {!emptyInvoice && row.countKind === 'count' && (
                               <div className="flex w-fit items-center justify-end gap-1.5 self-end">
                                 <span
                                   className="text-xs font-medium text-slate-600"
@@ -1567,7 +1602,7 @@ export function CustomerQuoteView({
                                 />
                               </div>
                             )}
-                            {!withoutQuantityAndNotes && row.countKind === 'crew' && (
+                            {!emptyInvoice && row.countKind === 'crew' && (
                               <div className="flex w-fit items-center justify-end gap-1.5 self-end">
                                 <span
                                   className="text-xs font-medium text-slate-600"
@@ -1626,7 +1661,7 @@ export function CustomerQuoteView({
                         </button>
                       </td>
 
-                      {serviceColumnShown('notes', withoutQuantityAndNotes) && (
+                      {serviceColumnShown('notes', emptyInvoice) && (
                         <td className="px-4 py-3 align-top text-left">
                           <textarea
                             rows={2}
@@ -1642,7 +1677,7 @@ export function CustomerQuoteView({
                         </td>
                       )}
 
-                      {serviceColumnShown('total', withoutQuantityAndNotes) && (
+                      {serviceColumnShown('total', emptyInvoice) && (
                         <td className="px-4 py-3 align-top text-right font-mono text-sm font-semibold tabular-nums text-[#2a6f3b]">
                           {row.lineTotalCents > 0 ? (
                             <div>{formatCAD(row.lineTotalCents)}</div>
@@ -1672,7 +1707,7 @@ export function CustomerQuoteView({
                       rows={serviceGoodsRows.get(item.rowKey) ?? []}
                       leadingColumns={serviceGoodsSpans.leading}
                       nameColSpan={serviceGoodsSpans.nameSpan}
-                      showsFigures={!withoutQuantityAndNotes}
+                      showsFigures={!emptyInvoice}
                       onToggleInTotal={(goodRowKey) => toggleGoodInTotal(item.rowKey, goodRowKey)}
                     />
                     </Fragment>
@@ -1749,7 +1784,7 @@ export function CustomerQuoteView({
           widthFloors={widthFloors}
           // The window prices as the seller picks, so the money columns stand from the first
           // row; a good carries no note, since no Notes column stands beneath a Service.
-          showsMoneyColumns={!withoutQuantityAndNotes}
+          showsMoneyColumns={!emptyInvoice}
           showsNotesColumn={false}
           onConfirm={(products) => {
             setServiceGoods(goodsTarget.rowKey, products);

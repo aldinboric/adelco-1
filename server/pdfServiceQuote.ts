@@ -11,13 +11,21 @@
  * where the measure asks for one — a Worker-hour range that runs from zero printing its ceiling
  * spelled out below ten and in digits from ten on, with the measure's full name (`Up to one
  * working hour` for the kept `Up to 1 wh`), the range printing in the document's dark ink, and
- * the crew beneath it reading `×2 workers` in the range's face and size but the muted ink — and no amount beside the range: the amount answers to
- * Total Price alone (ADR-0027). The Notes column closes a third wider than the fit gave it —
+ * the crew beneath it reading `×2 workers` in the range's face and size but the muted ink — and no amount beside the range: the billed amount answers to
+ * Total Price alone (ADR-0027). Where the Line's count multiplies its amount — a count of work
+ * in Each, a crew in Worker-hour — its Price per Unit prints beneath the Type in the Service
+ * column, written the way a good prints its own (`($25.00/ea)`, `($340.00/wh)`), in the muted
+ * ink a good's price line wears (ADR-0028); a measure-charged Line, whose picked Charge bills
+ * whole, prints none. The Notes column closes a third wider than the fit gave it —
  * the room coming out of the other columns, its grown width its new minimum — and the goods
  * the job uses are drawn as a block under the Service
  * instead of as columns of their own, a level smaller for each level down (ADR-0021, ADR-0023),
- * and a Component's row wearing the block's tint 30% lighter and its inks one step lighter than
- * the Product row it belongs to, so the two levels part cleanly inside the one field. A good
+ * and a Component's row wearing the block's tint 30% lighter, its inks one step lighter, and
+ * its segment of the block's left accent lighter than the Product row it belongs to — the same
+ * relationship the screen sets with the brand-blue border at a lighter opacity on a Component's
+ * row than on a Product's — so the two levels part cleanly inside the one
+ * field and down the block's edge. A good's Quantity reads in its own Unit (`12 lf`, `6 pcs`),
+ * the way the screen's goods rows read it, not by the Service Line's count rule. A good
  * reads the way a Product Quote reads a Product: its Photo tile, and beside it one above the
  * other — the name with its Color after a middle dot, the Material Type and Size, and the Price
  * per Unit. Every good's Photo stands on the one tile edge the Service's own Photo stands on,
@@ -41,7 +49,7 @@ import { seniorDiscountLines, type GrandTotalLine } from '../shared/seniorDiscou
 import { formatMaterialSizeLine } from '../shared/size.ts';
 import { serviceTypeLabel, type ServiceType } from '../shared/service.ts';
 import { CREW_MARK, serviceLineCountKind, serviceLineCountText } from '../shared/serviceLine.ts';
-import { formatQuantityTotals, priceWords, type QuoteLineUnit } from '../shared/unit.ts';
+import { formatLineQuantity, formatQuantityTotals, NO_QUANTITY, priceWords, type QuoteLineUnit } from '../shared/unit.ts';
 import {
   cellPadX,
   documentColours,
@@ -62,6 +70,7 @@ import {
   nestedLevelInk,
   nestedLevelTint,
   nestedLevelTintLighten,
+  nestedLevelAccent,
   rowHeightFor,
 } from '../shared/documentStyle.ts';
 import {
@@ -70,6 +79,7 @@ import {
   columnFloors,
   drawCellText,
   drawNestedBlock,
+  drawNestedRowAccent,
   drawNestedRowTint,
   drawRowBand,
   drawTableHead,
@@ -171,6 +181,15 @@ export interface ExportServiceQuoteItem {
    * `Up to 1 wh` reads `Up to one working hour` — while every other range prints as kept.
    */
   service_range: string | null;
+  /**
+   * A Service Line's amount per Unit — an Each Service's own Price, or the picked Charge's
+   * amount in Worker-hour — printed under its Type the way a good prints its Price per Unit
+   * (`($340.00/wh)`). Carried only on the Service Line; a good leaves it null. A Line whose
+   * measure asks for no count (by the foot or the square foot, where the picked Charge is the
+   * whole of what it bills) prints no price line, and neither does a quote that records no
+   * figure.
+   */
+  service_price_cents?: number | null;
   quantity: number | null;
   note: string | null;
   line_total_cents: number;
@@ -224,17 +243,16 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     }
   }
 
-  // A quote that records no quantity and no note bills nothing: nothing on its Lines was
+  // An Empty invoice bills nothing: nothing on its Lines was
   // priced, so its Notes and Total Price columns print empty and the bar keeps its labels
   // without their amounts — but the range it was quoted for still stands in the Quantity
-  // column, since that is where a Service's work is measured (GLOSSARY: Without Quantity and
-  // Notes, ADR-0027).
-  const blankColumns = quote.without_quantity_and_notes === true;
+  // column, since that is where a Service's work is measured (GLOSSARY: Empty invoice, ADR-0027).
+  const emptyInvoice = quote.empty_invoice === true;
 
   const seniorDiscountPct =
     typeof quote.senior_discount_pct === 'number' ? quote.senior_discount_pct : null;
   const grandTotalLines: GrandTotalLine[] = seniorDiscountLines(quote.total_cents, seniorDiscountPct);
-  const barLines: TotalsBarLine[] = blankColumns
+  const barLines: TotalsBarLine[] = emptyInvoice
     ? grandTotalLines.map((line) => ({ label: line.label, amountCents: null }))
     : grandTotalLines;
 
@@ -268,7 +286,7 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
    * whole of what the row bills (ADR-0022).
    */
   const countText = (item: ExportServiceQuoteItem): string => {
-    if (blankColumns || item.quantity === null || serviceLineCountKind(item.unit) === 'none') {
+    if (emptyInvoice || item.quantity === null || serviceLineCountKind(item.unit) === 'none') {
       return '';
     }
     if (serviceLineCountKind(item.unit) === 'crew') {
@@ -317,25 +335,69 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
   };
 
   /**
+   * A Service Line's Price per Unit, written the way a good's is — `($25.00/ea)`,
+   * `($340.00/wh)` — and printed under its Type only where the row's quantity multiplies the
+   * amount: a count of work in Each, a crew in Worker-hour. A Line by the foot or the square
+   * foot bills its picked Charge whole, with no count to multiply, so it prints no price line;
+   * and an Empty invoice prints none either (ADR-0027). Null where the line is
+   * left off rather than stated empty.
+   */
+  const servicePriceText = (item: ExportServiceQuoteItem): string | null => {
+    if (emptyInvoice || serviceLineCountKind(item.unit) === 'none') return null;
+    const cents = item.service_price_cents;
+    return cents === null || cents === undefined
+      ? null
+      : `(${formatCAD(cents)}${priceWords(item.unit).suffix})`;
+  };
+
+  /**
    * The lines a Service Line's Service cell sets beside its Photo: the name, and beneath it the
    * Type — in the same face, one step smaller, and in the same brand blue a Product Quote sets
-   * a Product's Material Type under its name, so the two documents read alike. A Service that
-   * states no Type prints no line under its name, as a Product with no Material Type prints
-   * none. The same lines fit the column, measure the cell's block and reach the page, so the
-   * three cannot disagree about how wide a cell's text is.
+   * a Product's Material Type under its name, so the two documents read alike — and beneath
+   * that the Price per Unit where the row's count multiplies its amount, in the muted ink a
+   * good's price line wears. A Service that states no Type prints no line under its name, as a
+   * Product with no Material Type prints none. The same lines fit the column, measure the
+   * cell's block and reach the page, so the three cannot disagree about how wide a cell's text
+   * is.
    */
-  const serviceLines = (item: ExportServiceQuoteItem): DocumentCell[] => [
-    { text: item.product_name, font: documentFonts.bodyBold, size: documentSizes.quoteLineName },
-    ...(item.service_type
-      ? [
-          {
-            text: serviceTypeLabel(item.service_type),
-            font: documentFonts.body,
-            size: documentSizes.quoteLineDetail,
-          },
-        ]
-      : []),
-  ];
+  const serviceLines = (item: ExportServiceQuoteItem): DocumentCell[] => {
+    const price = servicePriceText(item);
+    return [
+      { text: item.product_name, font: documentFonts.bodyBold, size: documentSizes.quoteLineName },
+      ...(item.service_type
+        ? [
+            {
+              text: serviceTypeLabel(item.service_type),
+              font: documentFonts.body,
+              size: documentSizes.quoteLineDetail,
+            },
+          ]
+        : []),
+      ...(price
+        ? [
+            {
+              text: price,
+              font: documentFonts.body,
+              size: documentSizes.quoteLineDetail,
+            },
+          ]
+        : []),
+    ];
+  };
+
+  /**
+   * A nested good's quantity as the document prints it: the count in its own Unit — `12 lf`,
+   * `6 pcs` — or the dash where the row has none (a Fixed Price good, no quantity recorded,
+   * or a count of zero). This is the same reading the screen's goods rows give (`NestedQuantity`
+   * in `ServiceGoodsRows.tsx`, `ArchivedNestedRow` in `QuoteViewModal.tsx`), and not the Service
+   * Line's own count rule (`serviceLineCountText`), which a good beneath a Service does not
+   * follow: a good bills in its Product's Unit, where the foot and the square foot state a
+   * quantity rather than asking for none.
+   */
+  const nestedQuantityText = (item: ExportServiceQuoteItem): string =>
+    item.unit === null || item.quantity === null || item.quantity <= 0
+      ? NO_QUANTITY
+      : formatLineQuantity(item.quantity, item.unit);
 
   /**
    * A nested good's Price per Unit, written as a Product Quote writes a Line's beside its name —
@@ -421,7 +483,7 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
       // The range the Charge was picked for, with the count beneath it where the measure asks
       // for one — and no amount beside the range: the amount answers to Total Price alone
       // (ADR-0027). The column is fitted to both lines, which quantityCellLines states. A quote
-      // that records no figure keeps the range and prints no count.
+      // An Empty invoice keeps the range and prints no count.
       label: 'Quantity',
       align: 'center',
       minW: 52,
@@ -439,7 +501,7 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
       headerSize,
       // Measure a capped prefix so a long note cannot widen the column; the row grows instead.
       cells: serviceRows.map((item) => ({
-        text: blankColumns ? '' : (item.note?.trim() ?? '').slice(0, 24),
+        text: emptyInvoice ? '' : (item.note?.trim() ?? '').slice(0, 24),
         font: documentFonts.body,
         size: documentSizes.quoteLineNote,
       })),
@@ -452,7 +514,7 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
       headerFont,
       headerSize,
       cells: serviceRows.flatMap((item) =>
-        blankColumns ? [] : [{ ...money, text: formatCAD(chargedCents(item)) }]
+        emptyInvoice ? [] : [{ ...money, text: formatCAD(chargedCents(item)) }]
       ),
     },
   ];
@@ -552,7 +614,7 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
   // the bar's totals under the table — each measured at the size it prints at, so the column is
   // fitted to the widest and every figure ends on one right edge. A quote that records no
   // figure prints none of them, and its bar ends on the column's own opening edge instead.
-  const figures = blankColumns
+  const figures = emptyInvoice
     ? []
     : [
         ...quote.items.flatMap((item) =>
@@ -574,7 +636,7 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     widestFigureWidth(doc, figures),
     PAD_X + MONEY_SYMBOL_GAP
   );
-  const totalsRight = blankColumns ? totalCol.x : totalFigureRight;
+  const totalsRight = emptyInvoice ? totalCol.x : totalFigureRight;
 
   const drawHead = (topY: number) => drawTableHead(doc, topY, cols, documentInsets.cellDense);
   y = drawHead(y);
@@ -751,12 +813,13 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
       }
     }
 
-    if (blankColumns) return;
+    if (emptyInvoice) return;
 
     // The quantity under the head it answers to, and the amount on the column's one right edge:
-    // green inside the price, grey outside it, or the word that says it came inside.
+    // green inside the price, grey outside it, or the word that says it came inside. The
+    // quantity reads in the good's own Unit, the same way the screen's goods rows read it.
     doc.font(documentFonts.mono).fontSize(figureSize).fillColor(nestedLevelInk(documentColours.textDark, level));
-    drawCellText(doc, serviceLineCountText(item.quantity, item.unit), cols[2].x + documentInsets.cellDense, top, height, {
+    drawCellText(doc, nestedQuantityText(item), cols[2].x + documentInsets.cellDense, top, height, {
       width: cols[2].w - PAD_X,
       align: 'center',
       height: height - documentInsets.cellText,
@@ -813,15 +876,28 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     const nestedHeights = nestedRows.map((row) => row.height);
     const nestedPadY = documentNestedLevels.padY;
 
-    // The row is as tall as the taller of its two stacks — the Photo and name, the range and
-    // its count — and as tall as its note wraps to, never shorter than the tile it draws.
+    // The row is as tall as the tallest of its stacks — the Photo and the name with its Type
+    // and Price per Unit, the range and its count — and as tall as its note wraps to, never
+    // shorter than the tile it draws.
     const quantityLines = quantityCellLines(item);
     const quantityStackH = quantityLines.reduce((sum, line) => {
       doc.font(line.font).fontSize(line.size);
       return sum + measureCellHeight(doc, line.text, { width: cols[2].w - PAD_X });
     }, 0);
 
-    const noteText = blankColumns ? '' : (item.note?.trim() ?? '');
+    // The Service stack, measured before the row's height is set so the row stands tall enough
+    // to hold it: the name, the Type beneath it, and the Price per Unit where the row's count
+    // multiplies its amount.
+    const typeLine = item.service_type ? serviceTypeLabel(item.service_type) : null;
+    const priceLine = servicePriceText(item);
+    doc.font(documentFonts.bodyBold).fontSize(documentSizes.quoteLineName);
+    const nameH = Math.min(measureCellHeight(doc, item.product_name, { width: serviceCell.textW }), 19);
+    doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail);
+    const typeH = typeLine ? measureCellHeight(doc, typeLine, { width: serviceCell.textW }) : 0;
+    const priceH = priceLine ? measureCellHeight(doc, priceLine, { width: serviceCell.textW }) : 0;
+    const serviceStackH = nameH + (typeLine ? 3 + typeH : 0) + (priceLine ? 3 + priceH : 0);
+
+    const noteText = emptyInvoice ? '' : (item.note?.trim() ?? '');
     const noteW = cols[3].w - PAD_X;
     doc.font(documentFonts.body).fontSize(documentSizes.quoteLineNote);
     const wrappedNote = noteText ? wrapTextToWidth(doc, noteText, noteW) : '';
@@ -829,7 +905,12 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
 
     const rowH = Math.min(
       contentBottom - documentContinuationTop,
-      Math.max(MIN_SERVICE_ROW_H, quantityStackH + NOTE_ROW_PADDING, Math.ceil(noteH) + NOTE_ROW_PADDING)
+      Math.max(
+        MIN_SERVICE_ROW_H,
+        serviceStackH + NOTE_ROW_PADDING,
+        quantityStackH + NOTE_ROW_PADDING,
+        Math.ceil(noteH) + NOTE_ROW_PADDING
+      )
     );
 
     // The last Service carries the bar below it, and every Service carries the block of its
@@ -861,17 +942,13 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     });
 
     // The Service: its Photo on the column's one tile edge, and beside it the name with its Type
-    // beneath — the same stack a Product Quote sets in its Product column. The name prints in the
-    // bold face at the Line's own size; the Type one step smaller, in the brand blue, exactly as
-    // a Product's Material Type prints under its name. A Service that states no Type prints the
-    // name alone, centred in the band as it always was.
+    // beneath — the same stack a Product Quote sets in its Product column — and the Price per
+    // Unit beneath that where the row's count multiplies its amount, in the muted ink a good's
+    // price line wears. The name prints in the bold face at the Line's own size; the Type one
+    // step smaller, in the brand blue, exactly as a Product's Material Type prints under its
+    // name. A Service that states no Type prints no line under its name, as a Product with no
+    // Material Type prints none.
     drawThumbnail(doc, serviceCell.tileX, y + (rowH - thumbnail.height) / 2, imageBuffers[i]);
-    const typeLine = item.service_type ? serviceTypeLabel(item.service_type) : null;
-    doc.font(documentFonts.bodyBold).fontSize(documentSizes.quoteLineName);
-    const nameH = Math.min(measureCellHeight(doc, item.product_name, { width: serviceCell.textW }), 19);
-    doc.font(documentFonts.body).fontSize(documentSizes.quoteLineDetail);
-    const typeH = typeLine ? measureCellHeight(doc, typeLine, { width: serviceCell.textW }) : 0;
-    const serviceStackH = nameH + (typeLine ? 3 + typeH : 0);
     let serviceCursorY = y + Math.max(3, (rowH - serviceStackH) / 2);
 
     doc
@@ -896,13 +973,26 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
         height: typeH + 2,
         ellipsis: true,
       });
+      serviceCursorY += typeH + 3;
+    }
+    if (priceLine) {
+      doc
+        .font(documentFonts.body)
+        .fontSize(documentSizes.quoteLineDetail)
+        .fillColor(documentColours.textMuted);
+      doc.text(priceLine, serviceCell.textX, serviceCursorY, {
+        width: serviceCell.textW,
+        align: 'center',
+        height: priceH + 2,
+        ellipsis: true,
+      });
     }
 
     // The Quantity: the range the Charge was picked for, with the count beneath it where the
     // measure asks for one — and no amount beside the range, which answers to Total Price alone
     // (ADR-0027). Each line prints in the ink quantityCellLines gave it: the range in the dark
     // ink, the crew beneath it in the muted ink at the range's face and size, an Each count in
-    // the monospaced figure face and the dark ink. A quote that records no figure keeps the
+    // the monospaced figure face and the dark ink. An Empty invoice keeps the
     // range and prints no count.
     let quantityCursorY = y + Math.max(documentNestedLevels.padY, (rowH - quantityStackH) / 2);
     for (const line of quantityLines) {
@@ -929,7 +1019,7 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
     }
 
     // The amount, in the brand green: what the Line adds to the Grand Total.
-    if (!blankColumns) {
+    if (!emptyInvoice) {
       drawAmount(
         formatCAD(chargedCents(item)),
         y,
@@ -960,12 +1050,24 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
           doc.addPage();
           y = drawHead(documentContentTop);
         }
-        drawNestedBlock(doc, y, segment.height);
+        // The block opens without its accent: each row paints its own segment of the left
+        // edge in its level's colour (`nestedLevelAccent`), so a Component's segment parts
+        // lighter from the Product row it belongs to — the same relationship the screen sets
+        // with the brand-blue border at a lighter opacity on a Component's row. The first row's
+        // segment reaches up over the block's opening padY and the last row's down over its
+        // closing padY, so the edge runs unbroken for the whole segment.
+        drawNestedBlock(doc, y, segment.height, { skipAccent: true });
         let nestedTop = y + nestedPadY;
         for (let k = 0; k < segment.count; k++) {
           const row = segment.first + k;
           const itemIndex = nestedIndexes[row];
           const item = quote.items[itemIndex];
+          const accentTop = k === 0 ? nestedTop - nestedPadY : nestedTop;
+          const accentH =
+            nestedRows[row].height +
+            (k === 0 ? nestedPadY : 0) +
+            (k === segment.count - 1 ? nestedPadY : 0);
+          drawNestedRowAccent(doc, accentTop, accentH, nestedLevelAccent(item.depth));
           // A row below the Product wears the block's tint lighter than the level above it —
           // a Component's band 30% lighter than the Product row it belongs to — painted
           // before the rule that parts it from the row above, so the rule strokes on top of
@@ -993,7 +1095,7 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
 
   // The bar closes the table: it counts the Services, and the measures every row was billed in —
   // never added across those measures, and read from the same rule the screen's footer reads.
-  const unitTotalsText = blankColumns ? '' : formatQuantityTotals(footerQuantityLines(quote.items));
+  const unitTotalsText = emptyInvoice ? '' : formatQuantityTotals(footerQuantityLines(quote.items));
   const bar: DocumentTotalsBar = {
     summary: [`${serviceNumber} item(s)`, unitTotalsText].filter(Boolean).join('  ·  '),
     lines: barLines,

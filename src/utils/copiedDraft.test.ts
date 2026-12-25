@@ -44,7 +44,7 @@ describe('the draft a Copied Quote starts', () => {
     expect(draft.quote_date).toBe('2026-03-15');
     expect(draft.down_payment_pct).toBe(40);
     // A copy carries the quantities and the notes across, so the switch that blanks them is off.
-    expect(draft.without_quantity_and_notes).toBe(false);
+    expect(draft.empty_invoice).toBe(false);
     expect(draft.items).toEqual([
       {
         kind: 'service',

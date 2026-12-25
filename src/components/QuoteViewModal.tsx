@@ -1,12 +1,13 @@
 import { Copy, FileText, X } from 'lucide-react';
 import { Fragment } from 'react';
+import { nestedLevelScale } from '../../shared/documentStyle.ts';
 import { formatDownPaymentPct } from '../../shared/downPayment.ts';
 import { issuedQuoteLines } from '../../shared/issuedQuoteLines.ts';
 import { serviceTypeLabel } from '../../shared/service.ts';
 import { serviceLineCountKind, serviceLineCountText } from '../../shared/serviceLine.ts';
 import { seniorDiscountLines } from '../../shared/seniorDiscount.ts';
 import { formatMaterialSizeLine } from '../../shared/size.ts';
-import { formatLineQuantity, type QuoteLineUnit } from '../../shared/unit.ts';
+import { formatLineQuantity, NO_QUANTITY, priceWords } from '../../shared/unit.ts';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import type { IssuedQuoteDetail, IssuedQuoteItem } from '../types';
 import { downloadProtectedFile } from '../utils/api';
@@ -15,10 +16,54 @@ import { formatCAD, splitCAD } from '../utils/format';
 import { ProductThumbnail } from './ProductThumbnail';
 
 /**
- * One good beneath a Service, or one of its parts: a row merged from the Service column to the
- * right edge, indented and set a level smaller than the row above it — 85% for a Product, 70%
- * for its Component. Its amount prints grey where it came inside the Service's amount and in
- * the document's green where it was charged (GLOSSARY: Include in Price).
+ * Products View's screen type roles: `text-sm` is 14px for names and money, and its detail
+ * line is `text-[11px]`. Services keeps those roles and applies the PDF's 90%/80% level scale
+ * only to the nested Product and Component rows.
+ */
+const PRODUCT_VIEW_FONT_SIZE = { name: 14, detail: 11, money: 14 } as const;
+const scaledFontSize = (basePx: number, level: 1 | 2) => ({
+  fontSize: `${basePx * nestedLevelScale(level)}px`,
+});
+
+/**
+ * A Service Line's Price per Unit as the document prints it (ADR-0028) — `($250.00/ea)`,
+ * `($340.00/wh)` — stated under the Service's name only where the Line's count multiplies its
+ * amount: a count of work in Each, a crew in Worker-hour. A measure-charged Line bills its
+ * picked Charge whole, with no count to multiply, so it states no price line; and a row whose
+ * archive entry carries no per-unit amount states none either.
+ */
+function servicePriceLine(item: IssuedQuoteItem): string | null {
+  if (serviceLineCountKind(item.unit) === 'none') return null;
+  const cents = item.service_price_cents;
+  return cents === null || cents === undefined
+    ? null
+    : `(${formatCAD(cents)}${priceWords(item.unit).suffix})`;
+}
+
+/**
+ * The Price per Unit line beneath a Service Line's name, where the count multiplies the
+ * amount (ADR-0028); nothing where the Line bills whole or carries no per-unit amount.
+ */
+function ServicePriceLine({ item }: { item: IssuedQuoteItem }) {
+  const line = servicePriceLine(item);
+  if (line === null) return null;
+  return (
+    <div className="mt-0.5 text-[11px] font-normal font-mono tabular-nums text-slate-500">
+      {line}
+    </div>
+  );
+}
+
+/** The Photo tile and vertical padding a nested archived row takes at each level. */
+const ARCHIVED_LEVEL_TILE: Record<1 | 2, string> = { 1: 'h-8 w-8', 2: 'h-7 w-7' };
+const ARCHIVED_LEVEL_PADDING: Record<1 | 2, string> = { 1: 'py-2', 2: 'py-1.5' };
+
+/**
+ * One good beneath a Service, or one of its parts. Its Photo occupies the same Preview column
+ * and left edge as the Service's Photo, and its name starts in the Service column where the
+ * Service's name starts — the PDF's shared tile edge and text axis, without an extra indent.
+ * The blue Product accent and lighter Component accent stay on the table's left edge. Type roles
+ * are those of Products View, scaled by the PDF's 90%/80% levels; no gray grid separators return.
  */
 function ArchivedNestedRow({
   row,
@@ -28,51 +73,86 @@ function ArchivedNestedRow({
   level: 1 | 2;
 }) {
   const { item, detailLine } = row;
+  const colorName = item.color_name?.trim() ?? '';
+  const priceCents: number | null | undefined = item.product_price_per_lf_cents;
+  const priceLine =
+    priceCents === null || priceCents === undefined
+      ? null
+      : `(${formatCAD(priceCents)}${priceWords(item.unit).suffix})`;
+  const quantityText =
+    item.unit === null || item.quantity === null || item.quantity <= 0
+      ? NO_QUANTITY
+      : formatLineQuantity(item.quantity, item.unit);
+  const billed = item.in_total === 1;
+  const nameStyle = scaledFontSize(PRODUCT_VIEW_FONT_SIZE.name, level);
+  const detailStyle = scaledFontSize(PRODUCT_VIEW_FONT_SIZE.detail, level);
+  const moneyStyle = scaledFontSize(PRODUCT_VIEW_FONT_SIZE.money, level);
+
   return (
-    <tr className="bg-slate-50/60">
+    <tr className={level === 1 ? 'bg-white' : 'bg-slate-50/60'}>
       <td
-        colSpan={6}
-        className={`px-4 py-2 ${
-          level === 1
-            ? 'border-l-[3px] border-l-[#084091]/35 text-[0.85em]'
-            : 'border-l-[3px] border-l-[#084091]/20 text-[0.7em]'
+        className={`border-l-[3px] pl-[13px] pr-4 ${ARCHIVED_LEVEL_PADDING[level]} align-middle text-left ${
+          level === 1 ? 'border-l-[#084091]/35' : 'border-l-[#084091]/20'
         }`}
       >
-        <div
-          className="grid items-center gap-3"
-          style={{ gridTemplateColumns: 'minmax(0, 1fr) 8rem 6rem 8rem' }}
-        >
-          <div className={`flex min-w-0 items-center gap-3 ${level === 1 ? 'pl-4' : 'pl-10'}`}>
-            <div className="min-w-0">
-              <div className="truncate font-medium text-slate-800">{item.product_name}</div>
-              {detailLine && <div className="mt-0.5 truncate text-slate-500">{detailLine}</div>}
-            </div>
-            {item.color_name && (
-              <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                <span
-                  className="inline-block h-3 w-4 shrink-0 rounded border border-slate-300/70"
-                  style={{ backgroundColor: item.color_hex }}
-                />
-                <span className="text-slate-600">{item.color_name}</span>
-              </div>
-            )}
-          </div>
-          <div className="text-right font-mono tabular-nums text-slate-700">
-            {formatLineQuantity(item.quantity, item.unit)}
-          </div>
-          <div />
-          <div className="text-right">
-            {item.in_total === 1 ? (
-              <span className="font-mono tabular-nums text-[#2a6f3b]">
-                {formatCAD(item.line_total_cents)}
-              </span>
-            ) : (
-              <span className="font-mono tabular-nums text-slate-400" title="Inside the amount above it">
-                {formatCAD(item.line_total_cents)}
-              </span>
-            )}
-          </div>
+        {/* The 3px accent plus this 13px inset equals the Service cell's 16px left inset. */}
+        <div className="flex items-center">
+          <ProductThumbnail
+            imagePath={item.product_image_path}
+            alt={item.product_name}
+            sizeClass={ARCHIVED_LEVEL_TILE[level]}
+          />
         </div>
+      </td>
+      <td
+        colSpan={2}
+        className={`px-4 ${ARCHIVED_LEVEL_PADDING[level]} align-middle text-left`}
+      >
+        <div className="min-w-0">
+          <div className="truncate font-medium text-slate-900" style={nameStyle}>
+            <span>{item.product_name}</span>
+            {colorName !== '' && <span>{` · ${colorName}`}</span>}
+          </div>
+          {detailLine && (
+            <div
+              className="mt-0.5 truncate font-normal text-[#084091]"
+              style={detailStyle}
+            >
+              {detailLine}
+            </div>
+          )}
+          {priceLine && (
+            <div
+              className="mt-0.5 truncate font-mono tabular-nums text-slate-900"
+              style={moneyStyle}
+            >
+              {priceLine}
+            </div>
+          )}
+        </div>
+      </td>
+      <td className={`px-4 ${ARCHIVED_LEVEL_PADDING[level]} align-middle text-right`}>
+        <span
+          className={`font-mono tabular-nums ${
+            quantityText === NO_QUANTITY ? 'text-slate-300' : 'text-slate-900'
+          }`}
+          style={moneyStyle}
+        >
+          {quantityText}
+        </span>
+      </td>
+      {/* A good carries no note of its own, so the Notes column stands empty beneath it. */}
+      <td className={`px-4 ${ARCHIVED_LEVEL_PADDING[level]} align-middle`} />
+      <td className={`px-4 ${ARCHIVED_LEVEL_PADDING[level]} align-middle text-right`}>
+        <span
+          className={`font-mono tabular-nums ${billed ? 'text-[#2a6f3b]' : 'text-slate-400'}`}
+          style={moneyStyle}
+          title={
+            billed ? 'Charged on top of the amount above it' : 'Already inside the amount above it'
+          }
+        >
+          {formatCAD(item.line_total_cents)}
+        </span>
       </td>
     </tr>
   );
@@ -261,9 +341,13 @@ export function QuoteViewModal({
 
           {/* Snapshot Items Table */}
           <div className="mt-6 overflow-x-auto rounded-xl border border-slate-200/90">
-            <table className="w-full border-collapse text-left text-sm">
+            <table
+              className={`w-full border-collapse text-left text-sm ${
+                isServiceQuote ? 'min-w-max' : ''
+              }`}
+            >
               <thead>
-                <tr className="ui-table-head">
+                <tr className={`ui-table-head ${isServiceQuote ? 'border-b-0' : ''}`}>
                   <th className="px-4 py-3 w-14 text-left">Preview</th>
                   <th className="px-4 py-3 text-left">{isServiceQuote ? 'Service' : 'Product'}</th>
                   {isServiceQuote ? (
@@ -286,51 +370,65 @@ export function QuoteViewModal({
                   <th className="px-4 py-3 text-right">Total Price</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className={isServiceQuote ? '' : 'divide-y divide-slate-100'}>
                 {lines.map(({ item, detailLine, components }) =>
                   item.kind === 'service' ? (
                     <Fragment key={item.id}>
-                    <tr>
-                      <td className="px-4 py-3 text-left">
-                        <div className="flex items-center">
-                          <ProductThumbnail
-                            imagePath={item.product_image_path}
-                            alt={item.product_name}
-                            sizeClass="h-9 w-9"
-                          />
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-left font-medium text-slate-900">
-                        {item.product_name}
-                      </td>
-                      <td className="px-4 py-3 text-left text-slate-800">
-                        {item.service_type ? serviceTypeLabel(item.service_type) : '—'}
-                      </td>
-                      {/* One reading with the document: the Quantity column states the range the
-                          Charge was picked for, with the count beneath it where the measure asks
-                          for one — and no amount beside the range, which answers to Total Price
-                          alone (ADR-0027). */}
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-900">
-                        {item.service_range && (
-                          <div className="text-[11px] font-normal text-slate-500">
-                            {item.service_range}
+                      <tr className="bg-white transition-colors hover:bg-slate-50/60">
+                        <td className="px-4 py-3 align-top text-left">
+                          <div className="flex items-center">
+                            <ProductThumbnail
+                              imagePath={item.product_image_path}
+                              alt={item.product_name}
+                              sizeClass="h-9 w-9"
+                            />
                           </div>
-                        )}
-                        {serviceLineCountKind(item.unit) !== 'none' && item.quantity !== null && (
-                          <div>{serviceLineCountText(item.quantity, item.unit)}</div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right text-xs text-slate-600">
-                        {item.note || '—'}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-[#2a6f3b]">
-                        {formatCAD(item.line_total_cents)}
-                      </td>
-                    </tr>
+                        </td>
+                        {/* The name, and beneath it the Price per Unit where the Line's count
+                            multiplies its amount — the same line the document prints under the
+                            Service's name and Type (ADR-0028), in the muted ink a good's price
+                            line wears. */}
+                        <td className="px-4 py-3 align-top text-left">
+                          <div className="font-medium text-slate-900">{item.product_name}</div>
+                          <ServicePriceLine item={item} />
+                        </td>
+                        <td className="px-4 py-3 align-top text-left text-[11px] font-normal text-[#084091]">
+                          {item.service_type ? serviceTypeLabel(item.service_type) : '—'}
+                        </td>
+                        {/* One reading with the document: the Quantity column states the range the
+                            Charge was picked for, with the count beneath it where the measure asks
+                            for one — and no amount beside the range, which answers to Total Price
+                            alone (ADR-0027). */}
+                        <td className="px-4 py-3 align-top text-right tabular-nums text-slate-900">
+                          {item.service_range && (
+                            <div className="text-[11px] font-normal text-slate-500">
+                              {item.service_range}
+                            </div>
+                          )}
+                          {serviceLineCountKind(item.unit) !== 'none' && item.quantity !== null && (
+                            <div
+                              className={
+                                serviceLineCountKind(item.unit) === 'crew'
+                                  ? 'text-[11px] font-normal'
+                                  : 'font-mono tabular-nums'
+                              }
+                            >
+                              {serviceLineCountText(item.quantity, item.unit)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 align-top text-right text-xs text-slate-600">
+                          {item.note || '—'}
+                        </td>
+                        <td className="px-4 py-3 align-top text-right font-mono tabular-nums text-[#2a6f3b]">
+                          {formatCAD(item.line_total_cents)}
+                        </td>
+                      </tr>
 
                     {/* The goods this Service carried, and their own parts beneath them: the
-                        archive keeps the three tiers, and this window draws them as the
-                        document does — no columns of its own, a level smaller each step. */}
+                        archive keeps the three tiers. Icons and names share the Service's own
+                        column edges, Products View type roles step down by the PDF's 90%/80%
+                        scales, and only the left-edge blue accents mark the nested block. */}
                     {goodsOf(item.id).map((good) => (
                       <Fragment key={good.item.id}>
                         <ArchivedNestedRow row={good} level={1} />

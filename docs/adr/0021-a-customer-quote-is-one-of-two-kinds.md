@@ -26,4 +26,4 @@ The rows stand three deep — the **Service**, the **Product** beneath it, the *
 - `Include in Price` reaches a second level: a **Product** under a **Service** carries it, and a **Component** of a **Product** that is out of the price is locked out of it, since a cost can be inside only one amount at a time.
 - `MAX_QUOTE_ITEMS` counts every row the document prints, nested ones included: the limit bounds the document, and a nested row prints like any other.
 - The totals bar gains **Each**, which no **Product** can be sold in, so a wall washed twice reads `2 ea` beside the measures its products state.
-- Under **Without Quantity and Notes** a **Service Line** keeps the range of its **Charge** and loses the amount: the **Price** column is where a service's money stands, so it is where the figure goes missing.
+- Under **Empty invoice** a **Service Line** keeps the range of its **Charge** and loses the amount: the **Price** column is where a service's money stands, so it is where the figure goes missing.

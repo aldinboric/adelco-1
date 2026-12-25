@@ -1569,12 +1569,19 @@ describe('a Service Quote, priced end to end', () => {
     });
 
     // The invoice the customer receives prints the range in the Quantity column with the crew
-    // beneath it, and no amount beside the range: the amount a Charge buys answers to Total
-    // Price alone (ADR-0027), so $340.00 never prints as a line figure — and never as
-    // $340.00/wh, which would state an hourly figure nobody quoted (ADR-0022).
+    // beneath it, and no amount beside the range: the billed figure answers to Total Price
+    // alone (ADR-0027). Where the crew multiplies the Charge's amount, the document states
+    // that amount per unit under the Service's name — `($340.00/wh)`, `($200.00/wh)` — the
+    // true rate the customer verifies the total by (ADR-0028).
     const printed = await quotePdfText(issued.body.quote.id);
-    expect(printed).not.toContain('$340.00');
-    expect(printed).not.toContain('$340.00/wh');
+    expect(printed).toContain('($340.00/wh)');
+    expect(printed).toContain('($200.00/wh)');
+    // Each amount prints inside its price line and, where it is the Line's total, in Total
+    // Price — never as a bare figure beside the range. $340.00 bills $680.00 once multiplied,
+    // so it prints only inside its price line; $200.00 is one worker's whole bill and prints
+    // twice, in its price line and in Total Price.
+    expect(printed.match(/\$340\.00/g)).toHaveLength(1);
+    expect(printed.match(/\$200\.00/g)).toHaveLength(2);
     expect(printed).toContain('3 – 4 wh');
     expect(printed).toContain('×2');
     expect(printed).toContain('Labor');
@@ -1693,7 +1700,7 @@ describe('a Service Quote, priced end to end', () => {
     );
   });
 
-  it('keeps the range and drops the amount on a Service Quote that records no quantity', async () => {
+  it('keeps the range and drops the amount on a Service Quote as an Empty invoice', async () => {
     const pressureWashing = await saveService({
       name: 'Pressure Washing Scope',
       type: 'inclusive',
@@ -1704,17 +1711,17 @@ describe('a Service Quote, priced end to end', () => {
     const draft = await draftPdfText({
       kind: 'service',
       quote_date: QUOTE_DATE,
-      without_quantity_and_notes: true,
+      empty_invoice: true,
       items: [{ service_id: pressureWashing.id, ceiling_qty: 1500, note: 'North elevation' }],
     });
 
-    // The Price column is where a Service's money stands, so a quote that states no figure
-    // keeps the range alone there: what is quoted for, and nothing it costs.
+    // The Price column is where a Service's money stands, so an Empty invoice keeps the
+    // range alone there: what is quoted for, and nothing it costs.
     expect(draft).toContain('Up to 1500 sf');
     expect(draft).not.toContain('$280.00');
     expect(draft).toContain('GRAND TOTAL:');
     expect(draft).not.toMatch(/GRAND TOTAL:\$/);
-    // No DRAFT under the title either: a quote that prints no figure wears no draft stamp.
+    // No DRAFT under the title either: an Empty invoice wears no draft stamp.
     expect(draft).not.toContain('DRAFT');
   });
 
@@ -1801,8 +1808,12 @@ describe('a Service Quote, priced end to end', () => {
     expect(printed).toContain('Rack Install Print');
     // Every Service this catalog can quote charges in Each, so every Type states All-inclusive.
     expect(printed).toContain('All-inclusive');
-    // No unit Price prints anywhere: the amounts answer to Total Price alone (ADR-0027).
-    expect(printed).not.toContain('/ea');
+    // Each Line's count multiplies its Price, so the document states the Price per Unit under
+    // the Service's name — `($250.00/ea)`, `($1,250.00/ea)` — while the billed amounts still
+    // answer to Total Price alone, with no amount beside the count (ADR-0028, amending
+    // ADR-0027).
+    expect(printed).toContain('($250.00/ea)');
+    expect(printed).toContain('($1,250.00/ea)');
     expect(printed).toContain('$500.00');
     expect(printed).toContain('$1,250.00');
     expect(printed).toContain('2 ea');
@@ -1823,20 +1834,21 @@ describe('a Service Quote, priced end to end', () => {
     });
     expect(draft).toContain('DRAFT');
     expect(draft).toContain('Wall Washing Print');
-    // The draft prints no unit Price either: the amounts answer to Total Price alone (ADR-0027).
-    expect(draft).not.toContain('/ea');
+    // The draft prints the same Price per Unit under the Service's name (ADR-0028).
+    expect(draft).toContain('($250.00/ea)');
+    expect(draft).toContain('($1,250.00/ea)');
     expect(draft).toContain('$500.00');
     expect(totalsPrinted(draft)).toEqual(['GRAND TOTAL:$1,750.00']);
   });
 
-  it('prints a Service Quote that records no quantity and no figure', async () => {
+  it('prints a Service Quote as an Empty invoice', async () => {
     const wallWashing = await eachService('Wall Washing Scope', 25_000);
     // A scope sent before the money is settled: the document keeps the columns and the table,
-    // and prints no quantity, no note and no figure.
+    // and an Empty invoice prints no quantity, note or billing figure.
     const draft = await draftPdfText({
       kind: 'service',
       quote_date: QUOTE_DATE,
-      without_quantity_and_notes: true,
+      empty_invoice: true,
       items: [{ service_id: wallWashing.id, quantity: 1 }],
     });
 

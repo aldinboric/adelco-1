@@ -5,7 +5,7 @@
 // already priced, and every edit leaves as a patch against the row it was made on. That is what
 // lets the card and the window a Service opens for its goods draw one table, the same way.
 
-import { Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
 import { soleMaterialTypeName } from '../../shared/materialType.ts';
 import { noAvailableColorsReason } from '../../shared/productColor.ts';
@@ -23,8 +23,8 @@ import type {
   QuoteDraftProductLine,
 } from '../types';
 import {
+  componentCountLabel,
   componentNameLabel,
-  quoteComponentsAddedLabel,
   quoteComponentsColumnState,
 } from '../utils/components';
 import { formatCAD } from '../utils/format';
@@ -549,7 +549,8 @@ export function ProductLineTable({
 
                 {/* Step 2b: the Components this Product declares, in the column after
                     Color. A Product whose catalog declaration is empty says so and offers
-                    no window, so nothing opens onto nothing (ADR-0005). */}
+                    no window, so nothing opens onto nothing (ADR-0005). Once parts are added,
+                    the smaller count sits below the Edit action, outside the button's name. */}
                 <td className="px-4 py-3 align-top text-left">
                   {showProductDetails && product ? (
                     componentsColumn === 'none-declared' ? (
@@ -557,25 +558,35 @@ export function ProductLineTable({
                         No components defined
                       </span>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => onOpenComponents(item.rowKey)}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
-                          componentsColumn === 'added'
-                            ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b] hover:border-[#2a6f3b]'
-                            : 'border-[#084091] bg-white text-[#084091] hover:bg-[#084091] hover:text-white'
-                        }`}
-                        title="Add or adjust the components supplied with this product"
-                      >
-                        {componentsColumn === 'added' ? (
-                          quoteComponentsAddedLabel(row.components.length)
-                        ) : (
-                          <>
-                            <Plus className="h-3 w-3" />
-                            Add components
-                          </>
+                      <div className="flex flex-col items-start gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onOpenComponents(item.rowKey)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                            componentsColumn === 'added'
+                              ? 'border-yellow-300 bg-yellow-50 text-yellow-800 hover:border-yellow-500'
+                              : 'border-[#084091] bg-white text-[#084091] hover:bg-[#084091] hover:text-white'
+                          }`}
+                          title="Add or adjust the components supplied with this product"
+                        >
+                          {componentsColumn === 'added' ? (
+                            <>
+                              <Pencil className="h-3 w-3" aria-hidden="true" />
+                              Edit components
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="h-3 w-3" />
+                              Add components
+                            </>
+                          )}
+                        </button>
+                        {componentsColumn === 'added' && (
+                          <span className="text-[10px] font-medium text-slate-500">
+                            {`(${componentCountLabel(row.components.length)})`}
+                          </span>
                         )}
-                      </button>
+                      </div>
                     )
                   ) : (
                     <span className="block text-xs text-slate-400">Select product first</span>

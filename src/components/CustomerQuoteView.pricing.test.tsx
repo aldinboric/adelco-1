@@ -574,7 +574,8 @@ describe('the Customer Quote screen, priced', () => {
     expect(within(parts[0]).getByText('Brackets')).toBeInTheDocument();
     expect(within(parts[0]).getByText('$50.00')).toBeInTheDocument();
     expect(footerText(container)).toContain('Grand Total:$50.00');
-    expect(screen.getByRole('button', { name: '1 component added' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit components' })).toBeInTheDocument();
+    expect(screen.getByText('(1 component)')).toBeInTheDocument();
   });
 
   it('re-prices the Line and the Grand Total as the seller types a quantity', () => {
@@ -1976,6 +1977,53 @@ describe('the products a Service carries', () => {
     });
   }
 
+  it('states product and component totals below each Service edit action', () => {
+    renderQuote(
+      draft({
+        kind: 'service',
+        items: [
+          serviceLine({
+            rowKey: 'a',
+            quantity_input: '1',
+            products: [good({ rowKey: 'g1', quantity_input: '12' })],
+          }),
+          serviceLine({
+            rowKey: 'b',
+            quantity_input: '1',
+            products: [
+              good({
+                rowKey: 'g2',
+                quantity_input: '12',
+                components: [component(), component()],
+              }),
+              good({
+                rowKey: 'g3',
+                quantity_input: '12',
+                components: [component()],
+              }),
+            ],
+          }),
+        ],
+      })
+    );
+
+    const editButtons = screen.getAllByRole('button', {
+      name: /edit products & components/i,
+    });
+    expect(editButtons).toHaveLength(2);
+    for (const button of editButtons) {
+      const pencil = button.querySelector('svg.lucide-pencil');
+      expect(pencil).not.toBeNull();
+      expect(pencil?.getAttribute('aria-hidden')).toBe('true');
+    }
+    const noComponents = screen.getByText('(1 product · 0 components)');
+    const threeComponents = screen.getByText('(2 products · 3 components)');
+    expect(noComponents.className).toContain('text-[10px]');
+    expect(threeComponents.className).toContain('text-[10px]');
+    expect(editButtons[0].nextElementSibling).toBe(noComponents);
+    expect(editButtons[1].nextElementSibling).toBe(threeComponents);
+  });
+
   it('lists a Product beneath the Service, a cell under each header it answers to, at 90%', () => {
     const { container } = renderQuote(
       draft({
@@ -2115,8 +2163,13 @@ describe('the products a Service carries', () => {
     // Beneath an All-inclusive amount the goods are already paid for, so they start out of it.
     const merged = screen.getByRole('button', { name: /include in price for Fascia/i });
     expect(merged).toHaveAttribute('aria-pressed', 'false');
-    // And the column says it edits rather than starts.
-    expect(screen.getByRole('button', { name: /edit products & components/i })).toBeInTheDocument();
+    // And the column says it edits rather than starts, in yellow rather than the old green.
+    const editGoods = screen.getByRole('button', { name: /edit products & components/i });
+    expect(editGoods).toBeInTheDocument();
+    expect(editGoods.className).toContain('bg-yellow-50');
+    expect(editGoods.className).toContain('text-yellow-800');
+    expect(editGoods.className).not.toContain('bg-[#edf6f0]');
+    expect(screen.getByText('(1 product · 0 components)')).toBeInTheDocument();
   });
 
   it('starts a good in the price beneath a Labor Service', () => {
@@ -2267,7 +2320,7 @@ describe('the products a Service carries', () => {
     // While the good is in the price, its part's control stands open and still moves the part in.
     fireEvent.click(screen.getByRole('button', { name: /edit products & components/i }));
     let goods = within(screen.getByRole('dialog'));
-    fireEvent.click(goods.getByRole('button', { name: '1 component added' }));
+    fireEvent.click(goods.getByRole('button', { name: 'Edit components' }));
     let parts = within(screen.getAllByRole('dialog')[1]);
     fireEvent.click(parts.getByRole('checkbox', { name: 'Include in price for Brackets' }));
     fireEvent.click(parts.getByRole('button', { name: 'Confirm' }));
@@ -2282,7 +2335,7 @@ describe('the products a Service carries', () => {
     // figure it would bill is drawn grey rather than green.
     fireEvent.click(screen.getByRole('button', { name: /edit products & components/i }));
     goods = within(screen.getByRole('dialog'));
-    fireEvent.click(goods.getByRole('button', { name: '1 component added' }));
+    fireEvent.click(goods.getByRole('button', { name: 'Edit components' }));
     parts = within(screen.getAllByRole('dialog')[1]);
     const partControl = parts.getByRole('checkbox', { name: 'Include in price for Brackets' });
     expect(partControl).not.toBeChecked();

@@ -104,6 +104,25 @@ describe("the Issued Quotes list's Status column", () => {
     expect(screen.getByText('Finished').className).toContain('ui-badge-finished');
   });
 
+  it('shows a chevron and change hint on the editable badge, and turns the chevron while open', async () => {
+    mockApi([quote({ id: 1, quote_number: 'A1B2C', status: 'pending' })]);
+    renderView();
+
+    const button = await screen.findByRole('button', {
+      name: /Status of quote A1B2C: Pending/,
+    });
+    const chevron = button.querySelector('svg')!;
+    expect(button).toHaveAttribute('title', 'Click to change status');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(chevron.getAttribute('aria-hidden')).toBe('true');
+    expect(chevron.getAttribute('class')).not.toContain('rotate-180');
+
+    fireEvent.click(button);
+
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(chevron.getAttribute('class')).toContain('rotate-180');
+  });
+
   it('lists all four outcomes when the badge is clicked, the current one marked', async () => {
     mockApi([quote({ id: 1, quote_number: 'A1B2C', status: 'pending' })]);
     renderView();
@@ -228,6 +247,7 @@ describe("the Issued Quotes list's Status column", () => {
 
     const badge = await screen.findByText('Declined');
     expect(badge.tagName).toBe('SPAN');
+    expect(badge.querySelector('svg')).toBeNull();
     fireEvent.click(badge);
     expect(screen.queryByRole('listbox')).toBeNull();
   });

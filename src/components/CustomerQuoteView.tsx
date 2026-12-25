@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Info,
   Package,
+  Pencil,
   Plus,
   RotateCcw,
   Trash2,
@@ -57,6 +58,7 @@ import type {
   Service,
 } from '../types';
 import { apiFetch, downloadProtectedFile } from '../utils/api';
+import { componentCountLabel } from '../utils/components';
 import { downloadBlobResponse, formatCAD, splitCAD } from '../utils/format';
 import { computeProductRows, productRowRefusal, type ProductRowCatalog } from '../utils/productRows';
 import { pickerWidthFloors, servicePickerLabel, servicePickerWidthFloors } from '../utils/quotePickerWidths';
@@ -1418,6 +1420,15 @@ export function CustomerQuoteView({
                   const unquotableService = service !== null && row.serviceUnquotable;
                   const serviceName =
                     service?.name ?? item.fallbackServiceName ?? `#${item.service_id}`;
+                  const serviceProducts = item.products ?? [];
+                  const serviceProductCount = serviceProducts.length;
+                  const serviceComponentCount = serviceProducts.reduce(
+                    (sum, product) => sum + (product.components ?? []).length,
+                    0
+                  );
+                  const serviceGoodsSummary = `${serviceProductCount} ${
+                    serviceProductCount === 1 ? 'product' : 'products'
+                  } · ${componentCountLabel(serviceComponentCount) ?? '0 components'}`;
                   return (
                     <Fragment key={item.rowKey}>
                     <tr
@@ -1658,29 +1669,40 @@ export function CustomerQuoteView({
                       )}
 
                       {/* The goods the work uses: one button, which adds them while the Line
-                          carries none and edits them once it does (ADR-0021). The column stands
-                          between the Quantity and the Notes, and its header and content align
-                          right with the figures around it. */}
+                          carries none and edits them once it does (ADR-0021). Once goods are
+                          present, a smaller product-and-component count sits below the button.
+                          The column stands between the Quantity and the Notes, and its header
+                          and content align right with the figures around it. */}
                       <td className="px-4 py-3 align-top text-right">
-                        <button
-                          type="button"
-                          onClick={() => setGoodsRowKey(item.rowKey)}
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
-                            (item.products ?? []).length > 0
-                              ? 'border-[#2a6f3b]/40 bg-[#edf6f0] text-[#2a6f3b] hover:border-[#2a6f3b]'
-                              : 'border-[#084091] bg-white text-[#084091] hover:bg-[#084091] hover:text-white'
-                          }`}
-                          title="Add or adjust the goods this job uses"
-                        >
-                          {(item.products ?? []).length > 0 ? (
-                            'Edit products & components'
-                          ) : (
-                            <>
-                              <Plus className="h-3 w-3" />
-                              Add products
-                            </>
+                        <div className="flex flex-col items-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setGoodsRowKey(item.rowKey)}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                              serviceProductCount > 0
+                                ? 'border-yellow-300 bg-yellow-50 text-yellow-800 hover:border-yellow-500'
+                                : 'border-[#084091] bg-white text-[#084091] hover:bg-[#084091] hover:text-white'
+                            }`}
+                            title="Add or adjust the goods this job uses"
+                          >
+                            {serviceProductCount > 0 ? (
+                              <>
+                                <Pencil className="h-3 w-3" aria-hidden="true" />
+                                Edit products & components
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="h-3 w-3" />
+                                Add products
+                              </>
+                            )}
+                          </button>
+                          {serviceProductCount > 0 && (
+                            <span className="text-[10px] font-medium text-slate-500">
+                              {`(${serviceGoodsSummary})`}
+                            </span>
                           )}
-                        </button>
+                        </div>
                       </td>
 
                       {serviceColumnShown('notes', emptyInvoice) && (

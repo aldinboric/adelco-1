@@ -1,6 +1,7 @@
 import {
   ArrowUpDown,
   Check,
+  ChevronDown,
   Copy,
   Eye,
   FileText,
@@ -434,7 +435,7 @@ export function IssuedQuotesView({
                       <ArrowUpDown className="h-3 w-3 opacity-70" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 w-28 text-right">Status</th>
+                  <th className="px-4 py-3 w-32 text-right">Status</th>
                   <th className="px-4 py-3 w-72 text-right">Actions</th>
                 </tr>
               </thead>
@@ -502,16 +503,24 @@ export function IssuedQuotesView({
                     </td>
                     <td className="px-4 py-3 text-right">
                       {canManage ? (
+                        // The badge is the picker's button, so its affordance must be visible
+                        // without relying on a pointer cursor or a hover-only tooltip.
                         <button
                           type="button"
                           onClick={(e) => toggleStatusMenu(q, e.currentTarget)}
-                          className={`${STATUS_BADGE_CLASS[q.status]} cursor-pointer`}
+                          className={`${STATUS_BADGE_CLASS[q.status]} cursor-pointer transition-shadow hover:ring-2 hover:ring-[#084091]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#084091]/30 focus-visible:ring-offset-1`}
                           aria-haspopup="listbox"
                           aria-expanded={statusMenu?.quoteId === q.id}
                           aria-label={`Status of quote ${q.quote_number}: ${quoteStatusLabel(q.status)}. Change status`}
-                          title="Change status"
+                          title="Click to change status"
                         >
                           {quoteStatusLabel(q.status)}
+                          <ChevronDown
+                            className={`h-3 w-3 shrink-0 transition-transform duration-200 ${
+                              statusMenu?.quoteId === q.id ? 'rotate-180' : ''
+                            }`}
+                            aria-hidden="true"
+                          />
                         </button>
                       ) : (
                         <span className={STATUS_BADGE_CLASS[q.status]}>

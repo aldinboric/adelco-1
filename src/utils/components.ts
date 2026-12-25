@@ -38,8 +38,9 @@ type QuoteComponentsColumnState = 'none-declared' | 'none-added' | 'added';
 /**
  * What the quote's Components column shows for one Line: `No components defined` where the
  * catalog declares none, so no window opens onto nothing; a button where there is something
- * to add; the count once parts are on the Line (ADR-0005). Parts already on the Line are
- * counted even if the catalog has stopped declaring them, so the window stays reachable.
+ * to add; an Edit components action once parts are on the Line (ADR-0005). Parts already on
+ * the Line still count even if the catalog has stopped declaring them, so the window stays
+ * reachable.
  */
 export function quoteComponentsColumnState(
   declaredCount: number,

@@ -270,7 +270,7 @@ describe('the Product table, drawn from props alone', () => {
     const cells = Array.from(productRow.children);
     const colorCell = screen.getAllByRole('combobox')[3].closest('td')!;
     const componentsCell = screen
-      .getByRole('button', { name: /component added|add components/i })
+      .getByRole('button', { name: /edit components|add components/i })
       .closest('td')!;
     expect(cells.indexOf(colorCell)).toBe(4);
     expect(cells.indexOf(componentsCell)).toBe(5);
@@ -348,12 +348,35 @@ describe('the Product table, drawn from props alone', () => {
     expect(props.onOpenComponents).toHaveBeenCalledWith('row-fascia');
   });
 
-  it('opens that same window from the parts already added, counted beside the control', () => {
+  it('opens that same window from the yellow Edit components action once parts are added', () => {
     const { props } = renderTable();
 
-    fireEvent.click(screen.getByRole('button', { name: '1 component added' }));
+    const editComponents = screen.getByRole('button', { name: 'Edit components' });
+    const pencil = editComponents.querySelector('svg.lucide-pencil');
+    expect(pencil).not.toBeNull();
+    expect(pencil?.getAttribute('aria-hidden')).toBe('true');
+    expect(editComponents.className).toContain('bg-yellow-50');
+    expect(editComponents.className).toContain('text-yellow-800');
+    expect(editComponents.className).not.toContain('bg-[#edf6f0]');
+    const count = screen.getByText('(1 component)');
+    expect(count.className).toContain('text-[10px]');
+    expect(editComponents.nextElementSibling).toBe(count);
+    fireEvent.click(editComponents);
 
     expect(props.onOpenComponents).toHaveBeenCalledWith('row-fascia');
+  });
+
+  it('pluralizes the secondary component count', () => {
+    renderTable({
+      rows: [
+        fasciaRow({
+          components: [bracketsRow(), bracketsRow()],
+          componentsTotalCents: 10_000,
+        }),
+      ],
+    });
+
+    expect(screen.getByText('(2 components)')).toBeInTheDocument();
   });
 
   it('hands an edit back as a patch on the row it was made on', () => {

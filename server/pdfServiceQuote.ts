@@ -690,6 +690,9 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
    * its inks one step lighter than the level above it, so a Component parts cleanly from the
    * Product row it belongs to. Every ink the row prints goes through `nestedLevelInk`, which
    * is the identity at the Product level, so a Product row reads exactly as it always has.
+   * Every part of the row — the Photo tile, each line of the stack beside it, the quantity and
+   * the amount — is centred on the row's own vertical centre, so the row's content reads
+   * centred per row, the way the screen's goods rows sit `align-middle`.
    */
   const drawNestedRow = (
     index: number,
@@ -731,11 +734,18 @@ export async function buildServiceQuotePdf(quote: ExportServiceQuotePayload): Pr
         doc.font(line.font).fontSize(line.size).fillColor(line.ink);
         // Half a point of slack: a line measured to its exact width must not break on the boundary.
         const boxW = Math.min(doc.widthOfString(line.text) + 0.5, room);
-        drawCellText(doc, line.text, axis - boxW / 2, cursorY, lineH, {
+        // The line centred in its own band exactly, so every line of the stack stands on the
+        // row's vertical centre — the one centre the Photo tile, the quantity and the amount
+        // already stand on, and the screen's `align-middle` sets. The cell band's breathing
+        // floor is not applied here: a stack line nearly fills its band, and that floor would
+        // push the line off the row's centre. The band still caps the line, so a word too wide
+        // for the column ellipsises on the one line it prints.
+        const lineTextH = doc.currentLineHeight(false);
+        doc.text(line.text, axis - boxW / 2, cursorY + (lineH - lineTextH) / 2, {
           width: boxW,
           align: 'center',
           ellipsis: true,
-          height: lineH - 2,
+          height: lineH,
         });
         cursorY += lineH;
       }

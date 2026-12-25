@@ -195,7 +195,7 @@ export function ServiceGoodsModal({
           <div className="ui-modal-header shrink-0">
             <div className="min-w-0">
               <h3 id="goods-title" className="ui-modal-title">
-                Products &amp; components for {serviceName}
+                Products &amp; Components for {serviceName}
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-slate-500">
                 Pick the goods this job uses exactly as a product quote is picked. A Product of this

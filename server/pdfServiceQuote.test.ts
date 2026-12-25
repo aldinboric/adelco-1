@@ -23,11 +23,12 @@ import {
   documentTable,
   documentTotalsBar,
   nestedLevelInk,
+  nestedLevelScale,
   nestedLevelTint,
   nestedRowHeight,
 } from '../shared/documentStyle.ts';
-import { createDocument } from './pdfDocument.ts';
-import { pageCount, paintedRects, printedText, horizontalRules, rectFills, runsBelow, strokePaths, textRuns } from './testPdfText.ts';
+import { createDocument, finishDocument } from './pdfDocument.ts';
+import { pageCount, paintedRects, printedText, horizontalRules, rectFills, runsBelow, strokePaths, textRuns, type TextRun } from './testPdfText.ts';
 
 /** One Service Line, as the archive holds one: a Service, its Type, and its count. */
 function serviceLine(over: Partial<ExportServiceQuoteItem> = {}): ExportServiceQuoteItem {
@@ -520,6 +521,181 @@ describe('a Service Quote’s document', () => {
     expect(runs.filter((run) => run.text === 'incl.')).toHaveLength(2);
     // The block carries no caption of its own: the table's five headers are the only ones.
     expect(page.match(/Price/g) ?? []).toHaveLength(1); // `Price` under `Total Price`, and that is all.
+  });
+
+  it('sets every part of a good’s row on the row’s one vertical centre', async () => {
+    // A Service with three goods beneath it: a Product carrying a full three-line stack, a
+    // Component with a full stack, and a Component with its name alone. Every part of every
+    // goods row — the Photo tile, each line of the stack beside it, the quantity and the
+    // amount — is centred on the row's own vertical centre, the way the screen's goods rows
+    // sit align-middle: the tile and the figures on the centre itself, and each stack line on
+    // the centre of the line band it prints in, so a stack stands on the row's centre as one
+    // piece rather than hanging from the row's top.
+    const pdf = await buildServiceQuotePdf(
+      quote({
+        // $250.00 of work, $60.00 of fascia and $3.00 of clips; the brackets come inside the work.
+        total_cents: 31_300,
+        items: [
+          serviceLine({ product_name: 'Fascia Install' }),
+          good({
+            product_name: 'Fascia',
+            unit: 'ea',
+            quantity: 12,
+            in_total: 1,
+            line_total_cents: 6_000,
+          }),
+          good({
+            product_name: 'Brackets',
+            unit: 'ea',
+            quantity: 6,
+            in_total: 0,
+            line_total_cents: 750,
+            depth: 2,
+            material_type: 'Cedar',
+            product_price_per_lf_cents: 125,
+          }),
+          good({
+            product_name: 'Clip',
+            unit: 'ea',
+            quantity: 3,
+            in_total: 1,
+            line_total_cents: 300,
+            depth: 2,
+            material_type: null,
+            width_in: null,
+            gauge: null,
+            length_ft: null,
+            color_name: null,
+            color_hex: null,
+            product_price_per_lf_cents: null,
+          }),
+        ],
+      })
+    );
+    const runs = textRuns(pdf)[0];
+    const rects = paintedRects(pdf)[0];
+    const find = (text: string): TextRun => {
+      const run = runs.find((candidate) => candidate.text === text);
+      expect(run, text).toBeDefined();
+      return run!;
+    };
+
+    // The rows, read back from the bytes: each Component's row paints its own lighter band,
+    // whole, and the Product's row hangs from the block's top pad to the first rule that parts
+    // it from the Components beneath it.
+    const bandW = contentWidth() - documentComponentBlock.accentWidth - documentRules.hairline / 2;
+    const bands = rects
+      .filter((rect) => Math.abs(rect.w - bandW) < 0.01)
+      .sort((a, b) => a.y - b.y);
+    expect(bands).toHaveLength(2);
+    const field = rects.find(
+      (rect) =>
+        Math.abs(rect.w - contentWidth()) < 0.01 &&
+        rect.y <= bands[0].y &&
+        bands[0].y < rect.y + rect.h
+    )!;
+    const partings = horizontalRules(pdf)[0]
+      .filter((rule) => rule.y > field.y && rule.y < field.y + field.h)
+      .sort((a, b) => a.y - b.y);
+    expect(partings).toHaveLength(2);
+    const productTop = field.y + documentNestedLevels.padY;
+    const productBottom = partings[0].y;
+    const productCentre = (productTop + productBottom) / 2;
+    const bracketCentre = bands[0].y + bands[0].h / 2;
+    const clipCentre = bands[1].y + bands[1].h / 2;
+    // The rows stand at their floors: three lines at each level's scale for the first two.
+    expect(productBottom - productTop).toBeCloseTo(nestedRowHeight(1, 3), 1);
+    expect(bands[0].h).toBeCloseTo(nestedRowHeight(2, 3), 1);
+
+    // A run's visual centre, in points from the page's top: its baseline, less the ascent that
+    // stands above it, plus half the line's own height. Both are measured rather than assumed —
+    // the ascent read off a probe line printed at a known top, the line's height off the face
+    // itself — so the centre asserted is the one the reader sees.
+    const watched = [
+      'Fascia · Charcoal',
+      'Aluminum (26 ga 5" x 10\')',
+      '($5.00/ea)',
+      '12 ea',
+      '$60.00',
+      'Brackets · Charcoal',
+      'Cedar (26 ga 5" x 10\')',
+      '($1.25/ea)',
+      '6 ea',
+      'incl.',
+      'Clip',
+      '3 ea',
+      '$3.00',
+    ].map(find);
+    const probe = createDocument();
+    const keys: string[] = [];
+    const lineHeightOf = new Map<string, number>();
+    let probeTop = 100;
+    for (const run of watched) {
+      const key = `${run.family}|${run.size}`;
+      if (lineHeightOf.has(key)) continue;
+      probe.font(run.family).fontSize(run.size);
+      lineHeightOf.set(key, probe.currentLineHeight(false));
+      keys.push(key);
+      probe.text('X', documentPage.margin, probeTop, { lineBreak: false });
+      probeTop += 30;
+    }
+    const probeXs = textRuns(await finishDocument(probe))[0].filter((run) => run.text === 'X');
+    expect(probeXs).toHaveLength(keys.length);
+    const ascentOf = new Map<string, number>();
+    keys.forEach((key, index) => {
+      // The probe line's baseline, read back from the page's bottom, less the top it was
+      // printed at, is the ascent that stands above the baseline.
+      ascentOf.set(key, documentPage.height - probeXs[index].y - (100 + index * 30));
+    });
+    const centreOf = (run: TextRun): number => {
+      const key = `${run.family}|${run.size}`;
+      return documentPage.height - run.y - ascentOf.get(key)! + lineHeightOf.get(key)! / 2;
+    };
+
+    // A stack line's band is the level's scale applied to the block's one line height, so a
+    // three-line stack stands its middle line on the row's centre and its first and last one
+    // line above and below it.
+    const lineH = (level: number) => documentNestedLevels.lineHeight * nestedLevelScale(level);
+
+    // The Product's row: the name a line above the centre, the spec on it, the Price per Unit a
+    // line below — and the quantity and the amount on the centre itself.
+    expect(centreOf(find('Fascia · Charcoal'))).toBeCloseTo(productCentre - lineH(1), 1);
+    expect(centreOf(find('Aluminum (26 ga 5" x 10\')'))).toBeCloseTo(productCentre, 1);
+    expect(centreOf(find('($5.00/ea)'))).toBeCloseTo(productCentre + lineH(1), 1);
+    expect(centreOf(find('12 ea'))).toBeCloseTo(productCentre, 1);
+    expect(centreOf(find('$60.00'))).toBeCloseTo(productCentre, 1);
+
+    // The Component with a full stack reads the same way at its own level's line height.
+    expect(centreOf(find('Brackets · Charcoal'))).toBeCloseTo(bracketCentre - lineH(2), 1);
+    expect(centreOf(find('Cedar (26 ga 5" x 10\')'))).toBeCloseTo(bracketCentre, 1);
+    expect(centreOf(find('($1.25/ea)'))).toBeCloseTo(bracketCentre + lineH(2), 1);
+    expect(centreOf(find('6 ea'))).toBeCloseTo(bracketCentre, 1);
+    expect(centreOf(find('incl.'))).toBeCloseTo(bracketCentre, 1);
+
+    // The Component with its name alone: name, quantity and amount all on the one centre.
+    expect(centreOf(find('Clip'))).toBeCloseTo(clipCentre, 1);
+    expect(centreOf(find('3 ea'))).toBeCloseTo(clipCentre, 1);
+    expect(centreOf(find('$3.00'))).toBeCloseTo(clipCentre, 1);
+
+    // The Photo tiles stand on the same centres as the words beside them.
+    const tiles = rects.filter((rect) => rect.stroked && Math.abs(rect.w - rect.h) < 0.01);
+    const tileCentreIn = (band: { y: number; h: number }, size: number): number => {
+      const tile = tiles.find(
+        (rect) =>
+          Math.abs(rect.w - size) < 0.01 &&
+          rect.y + rect.h / 2 > band.y &&
+          rect.y + rect.h / 2 < band.y + band.h
+      );
+      expect(tile, 'the row’s Photo tile').toBeDefined();
+      return tile!.y + tile!.h / 2;
+    };
+    const tileSize = (level: number) =>
+      documentTable.thumbnail.width * nestedLevelScale(level) * documentNestedLevels.tileScale;
+    expect(
+      tileCentreIn({ y: productTop, h: productBottom - productTop }, tileSize(1))
+    ).toBeCloseTo(productCentre, 1);
+    expect(tileCentreIn(bands[0], tileSize(2))).toBeCloseTo(bracketCentre, 1);
+    expect(tileCentreIn(bands[1], tileSize(2))).toBeCloseTo(clipCentre, 1);
   });
 
   it('lights a Component’s row above the Product row it belongs to, in tint and in ink', async () => {

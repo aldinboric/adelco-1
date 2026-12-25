@@ -320,7 +320,7 @@ export function QuoteViewModal({
                           <div>{serviceLineCountText(item.quantity, item.unit)}</div>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-left text-xs text-slate-600">
+                      <td className="px-4 py-3 text-right text-xs text-slate-600">
                         {item.note || '—'}
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-[#2a6f3b]">
@@ -376,7 +376,7 @@ export function QuoteViewModal({
                       {/* The note as it was written at issue, in the column the document
                           prints it in. A Line nobody wrote a note on keeps the cell empty:
                           the archive states the note it holds and adds no mark of its own. */}
-                      <td className="px-4 py-3 text-left text-xs text-slate-600">{item.note}</td>
+                      <td className="px-4 py-3 text-right text-xs text-slate-600">{item.note}</td>
                       {/* The Product's figure in the brand green, as on the Customer Quote
                           table and in the PDF: the one number a row adds to the Grand Total. */}
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-[#2a6f3b]">
